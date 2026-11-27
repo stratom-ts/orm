@@ -1357,7 +1357,12 @@ async function introspectSqliteCatalog(
   const trackedExecutor = trackSqliteExecutorErrors(executor, queryErrors)
   const snapshot = await readSqliteCatalog(trackedExecutor, request, queryErrors)
 
-  return request.observeRenameDependencies
+  const observeDependencies =
+    typeof request.observeRenameDependencies === 'function'
+      ? request.observeRenameDependencies(snapshot)
+      : request.observeRenameDependencies
+
+  return observeDependencies
     ? observeSqliteRenameDependencies(executor, snapshot)
     : snapshot
 }

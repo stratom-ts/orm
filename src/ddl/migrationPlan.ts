@@ -2997,19 +2997,22 @@ function planMigration(
       },
     }
   } catch (cause) {
-    if (
-      isErrorTag(cause, 'MigrationError') ||
-      cause instanceof MigrationOwnershipSchemaError
-    )
-      throw cause
+    throw migrationPlanningError(cause)
+  }
+}
 
-    if (!isErrorTag(cause, 'SchemaError')) throw cause
-
-    throw new MigrationError({
+/** Preserves authored ownership errors and normalizes schema failures during planning. */
+function migrationPlanningError(cause: unknown): unknown {
+  if (
+    isErrorTag(cause, 'SchemaError') &&
+    !(cause instanceof MigrationOwnershipSchemaError)
+  )
+    return new MigrationError({
       message: `Migration planning failed: ${cause.message}`,
       cause,
     })
-  }
+
+  return cause
 }
 
 /**
@@ -3903,4 +3906,4 @@ export type {
   PlannedMigration,
 }
 
-export { planMigration }
+export { planMigration, migrationPlanningError }

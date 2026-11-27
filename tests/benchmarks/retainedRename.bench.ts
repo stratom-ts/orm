@@ -114,10 +114,48 @@ function retainedRenameBenchmarks(open: typeof sqliteFixture) {
   }
 }
 
+/** Restores a real pending rename before each sample and checks all values afterwards. */
+function pendingRenameBenchmark(open: typeof sqliteFixture) {
+  let state: State
+  bench(
+    'pending rename execute / 10 tables / 1000 rows',
+    async () => {
+      await state.retained.execute()
+    },
+    {
+      time: 1000,
+      warmupTime: 300,
+      iterations: 20,
+      throws: true,
+      setup: async (task) => {
+        await drainCleanup()
+        state = await prepareRetainedRename(open)
+
+        task.opts.beforeEach = async () => {
+          await state.fixture.executor.execute({
+            sql: 'alter table bench_rename rename column label to old_label',
+            params: [],
+          })
+
+          assert.deepEqual(
+            (await state.retained.plan()).steps.map((step) => step.kind),
+            ['rename_column'],
+          )
+        }
+
+        task.opts.afterEach = () => verifyRetainedRename(state)
+      },
+      teardown: () => queueCleanup(state.fixture.close),
+    },
+  )
+}
+
 describe('SQLite after column rename', () => {
   retainedRenameBenchmarks(sqliteFixture)
+  pendingRenameBenchmark(sqliteFixture)
 })
 
 describe.skipIf(!process.env.POSTGRESQL_URL)('PostgreSQL after column rename', () => {
   retainedRenameBenchmarks(postgresFixture)
+  pendingRenameBenchmark(postgresFixture)
 })

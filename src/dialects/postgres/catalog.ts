@@ -1561,7 +1561,12 @@ async function introspectPostgresCatalog(
     diagnostics,
   )
 
-  return request.observeRenameDependencies
+  const observeDependencies =
+    typeof request.observeRenameDependencies === 'function'
+      ? request.observeRenameDependencies(snapshot)
+      : request.observeRenameDependencies
+
+  return observeDependencies
     ? observePostgresRenameDependencies(executor, snapshot, identities)
     : snapshot
 }
