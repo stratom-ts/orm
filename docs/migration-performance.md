@@ -101,13 +101,47 @@ A CPU profile of the 50-table SQLite catalog identified two remaining costs:
 
 The result summary keeps the committed baseline, each candidate, and confirmation
 runs separately. Small-workload fluctuations are recorded rather than treated as
-proof that an unrelated path improved. PostgreSQL runtime code is unchanged.
+proof that an unrelated path improved. PostgreSQL was unchanged in that pass.
 
 Against commit `f2a7d00`, the combined candidate reduced the 50-table SQLite
 catalog mean from 75.08 ms to 41.86 ms and no-op execution from 185.46 ms to
 104.27 ms. A confirmation run measured 35.85 ms and 102.96 ms respectively.
 These are local results. The smaller add-column workload was approximately
 unchanged in the controlled repeat. Creation timings varied between runs.
+
+## PostgreSQL catalog lookup pass
+
+Native query timings and `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` identified the
+constraint and index queries as the largest catalog costs. Their correlated
+joins repeatedly scanned operator classes and relation attributes. The queries
+now use scalar lookups through the existing catalog keys for operator-class
+properties and column collations. Key ordering, missing-row behavior, and the
+two catalog observations retain their existing meaning.
+
+Native tests cover ordinary indexes, nondefault operator classes, explicit
+collations, descending keys, partial indexes, INCLUDE columns, expressions, and
+composite unique constraints. Column-specific collation checks also cover an
+index whose collation matches its column but differs from the database default.
+
+The [PostgreSQL result summary](postgres-migration-performance-results.json)
+records full benchmark runs and two interleaved comparisons against `23df5cb`.
+The initial separate-process runs were noisy, so the diagnostic alternated the
+original and candidate constraint/index SELECTs at the operation-session
+boundary. Each method ran 20 original and 20 candidate invocations after warmup,
+against the same 50-table schema and one physical session. Every other query
+used the current execution path. This isolates the SQL change without changing
+coordination or validation.
+
+The first paired run measured public planning at 119.51 ms before and 107.94 ms
+after, and no-op execution at 371.99 ms before and 330.56 ms after. The repeat
+measured 114.52/102.48 ms and 337.23/306.04 ms respectively. These local results
+support a reduction in planning and no-op latency. They do not establish a
+portable latency target or a precise gain for the changing-schema workloads.
+
+The diagnostic also compared whole-row JSON removal and per-key lateral column
+lookups. Neither was included: the retained scalar lookup change avoids version
+branches and SQL optimization fences. The existing version-compatible metadata
+queries continue to collect every consistency observation.
 
 ## Further workloads
 

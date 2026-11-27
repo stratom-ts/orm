@@ -36,6 +36,8 @@ import {
 const UNPAIRED_SURROGATE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 
+// Scalar catalog probes avoid repeated joins over operator classes and attributes.
+// An absent catalog row still contributes no mismatching entry.
 const POSTGRES_CONSTRAINT_CATALOG_SQL = `
       select n.nspname as schema, tbl.relname as table_name, con.conname as constraint_name,
              con.contype as constraint_type, con.convalidated as is_valid,
@@ -59,17 +61,18 @@ const POSTGRES_CONSTRAINT_CATALOG_SQL = `
                and not exists (
                  select 1
                  from unnest(backing_index.indclass) as opclass(oid)
-                 join pg_opclass opc on opc.oid = opclass.oid
-                 where not opc.opcdefault or opc.opcmethod <> backing_am.oid
+                 where (select not opc.opcdefault or opc.opcmethod <> backing_am.oid
+                          from pg_opclass opc where opc.oid = opclass.oid)
                )
                and not exists (
                  select 1
                  from unnest(backing_index.indcollation, backing_index.indkey)
                    as indexed(collation_oid, attnum)
-                 join pg_attribute a
-                   on a.attrelid = tbl.oid and a.attnum = indexed.attnum
                  where indexed.collation_oid <> 0
-                   and indexed.collation_oid <> a.attcollation
+                   and indexed.collation_oid <> (
+                     select a.attcollation from pg_attribute a
+                     where a.attrelid = tbl.oid and a.attnum = indexed.attnum
+                   )
                )
              ) as has_supported_backing_index_semantics,
              (select coalesce(array_agg(a.attname order by x.ordinality), '{}')
@@ -111,16 +114,17 @@ const POSTGRES_INDEX_CATALOG_SQL = `
                and not exists (
                  select 1
                  from unnest(i.indclass) as opclass(oid)
-                 join pg_opclass opc on opc.oid = opclass.oid
-                 where not opc.opcdefault or opc.opcmethod <> am.oid
+                 where (select not opc.opcdefault or opc.opcmethod <> am.oid
+                          from pg_opclass opc where opc.oid = opclass.oid)
                )
                and not exists (
                  select 1
                  from unnest(i.indcollation, i.indkey) as indexed(collation_oid, attnum)
-                 join pg_attribute a
-                   on a.attrelid = tbl.oid and a.attnum = indexed.attnum
                  where indexed.collation_oid <> 0
-                   and indexed.collation_oid <> a.attcollation
+                   and indexed.collation_oid <> (
+                     select a.attcollation from pg_attribute a
+                     where a.attrelid = tbl.oid and a.attnum = indexed.attnum
+                   )
                )
              ) as has_supported_semantics,
              (select coalesce(array_agg(a.attname order by x.ordinality), '{}')
