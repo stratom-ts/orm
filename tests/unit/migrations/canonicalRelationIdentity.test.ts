@@ -236,6 +236,24 @@ describe('canonical relation identity: models PostgreSQL as database/schema/rela
 })
 
 describe('canonical SQLite relation identity', () => {
+  it.each([
+    ['already_lower_123', 'already_lower_123'],
+    ['AZ_Users', 'az_users'],
+    ['@AZ[az`{', '@az[az`{'],
+    ['ÉΣİK你好🚀', 'ÉΣİK你好🚀'],
+    ['ÉAΣZ🚀', 'ÉaΣz🚀'],
+  ])('should fold only ASCII uppercase in native identifiers: %s', (spelling, key) => {
+    const identities = createCanonicalRelationIdentityModule({
+      policy: BUILTIN_SQLITE_POLICY,
+      context: SQLITE_CONTEXT,
+    })
+
+    expect(identities.resolve({ relation: spelling }).relation).toEqual({
+      spelling,
+      comparisonKey: key,
+    })
+  })
+
   it('should model SQLite as database-alias/relation with ASCII-insensitive keys', () => {
     const identities = createCanonicalRelationIdentityModule({
       policy: SQLITE_IDENTITY_POLICY,

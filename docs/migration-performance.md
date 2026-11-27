@@ -255,6 +255,59 @@ source column makes the same builder request dependencies again. Both tests fail
 against `46fc256` at the expected completed-rename observation check. Existing
 tests retain inbound, opaque-dependency, rollback, and invalid-intent coverage.
 
+## Larger schemas and real changes
+
+```sh
+pnpm bench:migrations tests/benchmarks/migrationScaling.bench.ts --outputJson .benchmarks/scaling.json
+```
+
+This workload registers 10, 50, or 100 tables on each engine. It adds one nullable
+column to a populated table beside a related table graph. Every timed execution
+performs real DDL: the new column is dropped outside timing before the next
+iteration. Setup asserts exactly one `add_column` step. Each execution is followed
+by untimed convergence and value checks for all 1,000 rows, including the new NULL
+values. Catalog acquisition and planning against a captured catalog are measured
+independently. Their timings must not be summed to reconstruct public execution.
+
+Separate untimed traced executions record physical call counts and durations in
+`.benchmarks/migration-scaling-profile.json`. They do not enable tracing on timed
+executions. Cleanup is queued as soon as setup owns a prepared fixture, including
+when subsequent tracing or verification fails.
+
+The [scaling results](migration-scaling-results.json) record both engines and a
+100-table repeat. At that size, the traced SQLite operation makes 2,602 catalog
+calls; PostgreSQL makes 45. Counts are unchanged by the optimization. PostgreSQL
+spends most traced time in catalog calls, with little time in the single native
+DDL statement. SQLite also spends substantial time outside physical calls. These
+trace durations are diagnostics from individual executions, not sampled latency
+estimates or exact CPU measurements.
+
+A SQLite CPU profile highlighted index decoding and owner validation, where
+identifiers are repeatedly compared. SQLite's ASCII folding helper now returns
+names without uppercase ASCII unchanged. Names requiring folding retain the
+existing path. Non-ASCII letters keep their original meaning; there is no Unicode
+case conversion. This follows the existing fast-path pattern in physical naming.
+It does not cache catalog evidence or remove a consistency read.
+
+The first 100-table SQLite comparison measured real execution at 201.84 ms before
+and 171.17 ms after. The repeat measured 204.31 and 177.27 ms. Pure planning fell
+from 9.75 to 6.92 ms in the first comparison and from 9.45 to 8.06 ms in the repeat.
+Catalog-only timings were noisier, so this pass does not claim a consistent
+catalog-only gain. These are warmed local measurements from separate processes,
+not randomized paired trials or portable targets.
+The fixture uses lowercase ASCII identifiers; mixed-case and Unicode tests verify
+comparison semantics rather than schema-level performance for those names.
+
+PostgreSQL was profiled at all three sizes and retained as an unchanged control
+in the repeat. No PostgreSQL runtime change is included. Its control timings
+varied between runs; this pass makes no PostgreSQL improvement claim. Further
+work there should target a measured catalog-query cost, while preserving all
+evidence and authoritative re-observation.
+
+Verification passed all 2,420 unit tests and all 315 SQLite integration tests,
+plus typechecking, type-aware lint, and formatting. New identity examples cover
+unchanged names, ASCII boundary punctuation, mixed case, and non-ASCII letters.
+
 ## Further workloads
 
 The suite does not yet measure concurrent index builds, file-backed durability,

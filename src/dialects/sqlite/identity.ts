@@ -11,6 +11,8 @@ const SQLITE_IDENTITY = 'sqlite' as const
 
 /** SQLite compares only ASCII letters without regard to case. */
 function asciiFoldSqliteIdentifier(spelling: string): string {
+  if (!/[A-Z]/.test(spelling)) return spelling
+
   let key = ''
 
   for (const character of spelling) {

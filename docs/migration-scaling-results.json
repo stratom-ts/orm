@@ -1,0 +1,600 @@
+{
+  "recordedAt": "2026-11-27T11:57:36.216923+00:00",
+  "baselineCommit": "fb85092",
+  "candidate": "Return identifiers without uppercase ASCII unchanged; preserve the existing SQLite folding path otherwise",
+  "environment": {
+    "node": "v24.12.0",
+    "platform": "win32",
+    "sqlite": "3.50.4",
+    "postgresql": "18.4"
+  },
+  "methodology": {
+    "sizes": [10, 50, 100],
+    "populatedRows": 1000,
+    "change": "One nullable column added to populated storage alongside a related graph",
+    "measurement": "Independent native catalog acquisition, captured-catalog planning, and public execute()",
+    "reset": "Drop added column outside every timed execution; assert exactly one add_column step during setup",
+    "verification": "After every execution assert convergence and all 1000 id/label/added values against independently seeded data",
+    "sampling": {
+      "minimumTimeMs": 1000,
+      "warmupMs": 300,
+      "minimumIterations": 20
+    },
+    "tracing": "Separate untimed executions with withTracing(), once per Tinybench setup cycle; two traces per workload. Physical times cover the session call, not decoding or planning.",
+    "repeat": "Original identity.ts restored from fb85092 for 100-table baseline repeat; candidate restored in finally; identical benchmark code",
+    "limitations": [
+      "Warmed local, separate-process runs, not randomized pairs",
+      "SQLite is in memory; no durability claim",
+      "Stage timings are independent and must not be summed",
+      "PostgreSQL runtime is unchanged; control timings vary and establish no improvement",
+      "Single untimed trace executions are diagnostic, not sampled latency estimates",
+      "No claim of consistent catalog-only improvement: confirmation catalog timings are noisy",
+      "The scaling fixture uses lowercase ASCII identifiers; mixed-case and Unicode tests verify semantics, not schema-level performance for those names"
+    ]
+  },
+  "baseline": [
+    {
+      "workload": "SQLite scaling / 10 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 6.0169748502993965,
+          "medianMs": 5.886700000000019,
+          "relativeMarginOfErrorPercent": 1.587869927210008,
+          "sampleCount": 167
+        },
+        {
+          "name": "planning",
+          "meanMs": 0.809247006472494,
+          "medianMs": 0.7204499999998006,
+          "relativeMarginOfErrorPercent": 1.7543636115775845,
+          "sampleCount": 1236
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 19.626498039215612,
+          "medianMs": 17.912899999999354,
+          "relativeMarginOfErrorPercent": 5.629449139846942,
+          "sampleCount": 51
+        }
+      ]
+    },
+    {
+      "workload": "PostgreSQL scaling / 10 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 36.87561785714284,
+          "medianMs": 37.04344999999921,
+          "relativeMarginOfErrorPercent": 1.852584787946197,
+          "sampleCount": 28
+        },
+        {
+          "name": "planning",
+          "meanMs": 0.8612707401032496,
+          "medianMs": 0.8033000000004904,
+          "relativeMarginOfErrorPercent": 0.9934800184360039,
+          "sampleCount": 1162
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 128.94032000000007,
+          "medianMs": 120.50885000000017,
+          "relativeMarginOfErrorPercent": 8.322610624610695,
+          "sampleCount": 20
+        }
+      ]
+    },
+    {
+      "workload": "SQLite scaling / 50 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 33.34659354838744,
+          "medianMs": 33.52219999999943,
+          "relativeMarginOfErrorPercent": 1.0219608886018385,
+          "sampleCount": 31
+        },
+        {
+          "name": "planning",
+          "meanMs": 4.025883132530129,
+          "medianMs": 3.9455999999991036,
+          "relativeMarginOfErrorPercent": 0.8948999915026585,
+          "sampleCount": 249
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 95.43812999999973,
+          "medianMs": 90.5430499999984,
+          "relativeMarginOfErrorPercent": 3.6768269641199662,
+          "sampleCount": 20
+        }
+      ]
+    },
+    {
+      "workload": "PostgreSQL scaling / 50 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 88.52299500000045,
+          "medianMs": 87.81614999999874,
+          "relativeMarginOfErrorPercent": 2.7789933191745604,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 4.905055392156921,
+          "medianMs": 4.648000000001048,
+          "relativeMarginOfErrorPercent": 2.483415732539645,
+          "sampleCount": 204
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 305.22337999999945,
+          "medianMs": 302.2045500000022,
+          "relativeMarginOfErrorPercent": 3.0853404416697066,
+          "sampleCount": 20
+        }
+      ]
+    },
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 75.73925999999992,
+          "medianMs": 75.24335000000065,
+          "relativeMarginOfErrorPercent": 1.5958240061840478,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 9.749858252427515,
+          "medianMs": 9.047299999998359,
+          "relativeMarginOfErrorPercent": 4.161499516434859,
+          "sampleCount": 103
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 201.84339000000074,
+          "medianMs": 198.6978999999992,
+          "relativeMarginOfErrorPercent": 2.1393304381545035,
+          "sampleCount": 20
+        }
+      ]
+    },
+    {
+      "workload": "PostgreSQL scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 149.90289000000013,
+          "medianMs": 151.66040000000066,
+          "relativeMarginOfErrorPercent": 2.9474673147674757,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 9.350064814815427,
+          "medianMs": 9.199250000001484,
+          "relativeMarginOfErrorPercent": 1.481521260444033,
+          "sampleCount": 108
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 502.7902550000006,
+          "medianMs": 492.6903499999971,
+          "relativeMarginOfErrorPercent": 2.260898825090918,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "sqliteCandidate": [
+    {
+      "workload": "SQLite scaling / 10 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 5.7962265895953795,
+          "medianMs": 5.541600000000017,
+          "relativeMarginOfErrorPercent": 1.6058122552668512,
+          "sampleCount": 173
+        },
+        {
+          "name": "planning",
+          "meanMs": 0.6307222572509498,
+          "medianMs": 0.5898000000004231,
+          "relativeMarginOfErrorPercent": 1.0111212935149794,
+          "sampleCount": 1586
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 17.15197966101689,
+          "medianMs": 16.385999999999513,
+          "relativeMarginOfErrorPercent": 3.3779496424578683,
+          "sampleCount": 59
+        }
+      ]
+    },
+    {
+      "workload": "SQLite scaling / 50 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 33.37893333333322,
+          "medianMs": 31.92769999999973,
+          "relativeMarginOfErrorPercent": 4.10951611931122,
+          "sampleCount": 30
+        },
+        {
+          "name": "planning",
+          "meanMs": 3.7137440740740204,
+          "medianMs": 3.450749999999971,
+          "relativeMarginOfErrorPercent": 2.3299059197223446,
+          "sampleCount": 270
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 86.9548600000001,
+          "medianMs": 85.98510000000078,
+          "relativeMarginOfErrorPercent": 2.634382111548876,
+          "sampleCount": 20
+        }
+      ]
+    },
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 63.93196999999991,
+          "medianMs": 61.745099999999184,
+          "relativeMarginOfErrorPercent": 3.8362461583075,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 6.922641379310441,
+          "medianMs": 6.762000000002445,
+          "relativeMarginOfErrorPercent": 1.604076479458178,
+          "sampleCount": 145
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 171.167195,
+          "medianMs": 169.64184999999816,
+          "relativeMarginOfErrorPercent": 1.9783704945280491,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "baselineRepeat100": [
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 80.45985499999992,
+          "medianMs": 79.88064999999983,
+          "relativeMarginOfErrorPercent": 2.0434056768171236,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 9.444994339622596,
+          "medianMs": 8.908799999999701,
+          "relativeMarginOfErrorPercent": 2.5442190478940847,
+          "sampleCount": 106
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 204.31255500000034,
+          "medianMs": 200.60030000000097,
+          "relativeMarginOfErrorPercent": 2.3234731585652266,
+          "sampleCount": 20
+        }
+      ]
+    },
+    {
+      "workload": "PostgreSQL scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 150.3739349999998,
+          "medianMs": 149.70094999999856,
+          "relativeMarginOfErrorPercent": 2.4714721929833283,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 10.219156122448966,
+          "medianMs": 9.84545000000071,
+          "relativeMarginOfErrorPercent": 2.3778246577913444,
+          "sampleCount": 98
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 510.4363849999998,
+          "medianMs": 504.09909999999945,
+          "relativeMarginOfErrorPercent": 2.850024164991465,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "confirmation100": [
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 75.6423700000001,
+          "medianMs": 72.19175000000018,
+          "relativeMarginOfErrorPercent": 7.942563832843685,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 8.055727199999957,
+          "medianMs": 7.543099999999868,
+          "relativeMarginOfErrorPercent": 2.6599594805424642,
+          "sampleCount": 125
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 177.27437500000005,
+          "medianMs": 174.09590000000026,
+          "relativeMarginOfErrorPercent": 2.627530544065194,
+          "sampleCount": 20
+        }
+      ]
+    },
+    {
+      "workload": "PostgreSQL scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 149.1380200000007,
+          "medianMs": 148.6511500000015,
+          "relativeMarginOfErrorPercent": 2.0066814404012865,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 9.980182178217754,
+          "medianMs": 9.489299999997456,
+          "relativeMarginOfErrorPercent": 1.99319252074139,
+          "sampleCount": 101
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 549.2890350000004,
+          "medianMs": 523.7420999999995,
+          "relativeMarginOfErrorPercent": 6.577494939754177,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "baselineTrace100": [
+    {
+      "dialect": "sqlite",
+      "tables": 100,
+      "elapsedMs": 236.1362999999992,
+      "sources": {
+        "coordination": {
+          "calls": 4,
+          "physicalMs": 0.07129999999961001
+        },
+        "lifecycle": {
+          "calls": 6,
+          "physicalMs": 0.1518000000014581
+        },
+        "catalog": {
+          "calls": 2602,
+          "physicalMs": 80.1605999999947
+        },
+        "ddl": {
+          "calls": 1,
+          "physicalMs": 0.7622000000001208
+        }
+      }
+    },
+    {
+      "dialect": "sqlite",
+      "tables": 100,
+      "elapsedMs": 253.9341000000004,
+      "sources": {
+        "coordination": {
+          "calls": 4,
+          "physicalMs": 0.14570000000094296
+        },
+        "lifecycle": {
+          "calls": 6,
+          "physicalMs": 0.22650000000248838
+        },
+        "catalog": {
+          "calls": 2602,
+          "physicalMs": 83.11179999998785
+        },
+        "ddl": {
+          "calls": 1,
+          "physicalMs": 1.1763000000009924
+        }
+      }
+    },
+    {
+      "dialect": "postgresql",
+      "tables": 100,
+      "elapsedMs": 698.0908999999992,
+      "sources": {
+        "coordination": {
+          "calls": 2,
+          "physicalMs": 2.490799999999581
+        },
+        "catalog": {
+          "calls": 45,
+          "physicalMs": 558.6479000000036
+        },
+        "lifecycle": {
+          "calls": 2,
+          "physicalMs": 6.1512000000002445
+        },
+        "ddl": {
+          "calls": 1,
+          "physicalMs": 2.307699999997567
+        }
+      }
+    },
+    {
+      "dialect": "postgresql",
+      "tables": 100,
+      "elapsedMs": 517.5313999999998,
+      "sources": {
+        "coordination": {
+          "calls": 2,
+          "physicalMs": 2.7318000000013853
+        },
+        "catalog": {
+          "calls": 45,
+          "physicalMs": 420.5006999999823
+        },
+        "lifecycle": {
+          "calls": 2,
+          "physicalMs": 6.110099999998056
+        },
+        "ddl": {
+          "calls": 1,
+          "physicalMs": 1.4752000000007683
+        }
+      }
+    }
+  ],
+  "confirmationTrace100": [
+    {
+      "dialect": "sqlite",
+      "tables": 100,
+      "elapsedMs": 194.64429999999993,
+      "sources": {
+        "coordination": {
+          "calls": 4,
+          "physicalMs": 0.1470999999992273
+        },
+        "lifecycle": {
+          "calls": 6,
+          "physicalMs": 0.17810000000008586
+        },
+        "catalog": {
+          "calls": 2602,
+          "physicalMs": 78.99799999996776
+        },
+        "ddl": {
+          "calls": 1,
+          "physicalMs": 0.7692999999999302
+        }
+      }
+    },
+    {
+      "dialect": "sqlite",
+      "tables": 100,
+      "elapsedMs": 173.85230000000047,
+      "sources": {
+        "coordination": {
+          "calls": 4,
+          "physicalMs": 0.05940000000009604
+        },
+        "lifecycle": {
+          "calls": 6,
+          "physicalMs": 0.24729999999908614
+        },
+        "catalog": {
+          "calls": 2602,
+          "physicalMs": 68.4607000000542
+        },
+        "ddl": {
+          "calls": 1,
+          "physicalMs": 0.7481999999999971
+        }
+      }
+    },
+    {
+      "dialect": "postgresql",
+      "tables": 100,
+      "elapsedMs": 485.65509999999995,
+      "sources": {
+        "coordination": {
+          "calls": 2,
+          "physicalMs": 1.5331999999980326
+        },
+        "catalog": {
+          "calls": 45,
+          "physicalMs": 388.2906000000039
+        },
+        "lifecycle": {
+          "calls": 2,
+          "physicalMs": 5.65309999999954
+        },
+        "ddl": {
+          "calls": 1,
+          "physicalMs": 1.392199999998411
+        }
+      }
+    },
+    {
+      "dialect": "postgresql",
+      "tables": 100,
+      "elapsedMs": 530.3884999999973,
+      "sources": {
+        "coordination": {
+          "calls": 2,
+          "physicalMs": 1.6843000000008033
+        },
+        "catalog": {
+          "calls": 45,
+          "physicalMs": 432.1374999999971
+        },
+        "lifecycle": {
+          "calls": 2,
+          "physicalMs": 5.564299999998184
+        },
+        "ddl": {
+          "calls": 1,
+          "physicalMs": 1.48240000000078
+        }
+      }
+    }
+  ],
+  "cpuProfile": {
+    "workload": "SQLite native catalog, 100 tables",
+    "leadingJavaScriptFrames": [
+      "decodeCatalogIndex",
+      "validateOwnerIndexes",
+      "serializeSqliteObservation"
+    ],
+    "interpretation": "Repeated comparison-key construction in index decoding and owner validation suggested the folding fast path; native before/after runs support retaining it"
+  },
+  "verification": {
+    "unit": {
+      "files": 116,
+      "passed": 2420
+    },
+    "sqliteIntegration": {
+      "files": 34,
+      "passed": 315,
+      "workers": 1
+    },
+    "static": [
+      "typecheck passed",
+      "targeted type-aware lint passed",
+      "format check passed"
+    ],
+    "benchmarks": [
+      "All six baseline scaling groups passed",
+      "All three SQLite candidate groups passed",
+      "100-table before/after repeats passed on both engines",
+      "Final queued-cleanup path verified at 10 tables on both engines"
+    ]
+  }
+}
