@@ -36,37 +36,32 @@ import {
 const UNPAIRED_SURROGATE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 
-// Scalar catalog probes avoid repeated joins over operator classes and attributes.
-// An absent catalog row still contributes no mismatching entry.
-const POSTGRES_CONSTRAINT_CATALOG_SQL = `
-      select n.nspname as schema, tbl.relname as table_name, con.conname as constraint_name,
-             con.contype as constraint_type, con.convalidated as is_valid,
-             con.condeferrable as is_deferrable, con.condeferred as initially_deferred,
-             con.confmatchtype as match_type,
-             case
-               when jsonb_typeof(to_jsonb(con) -> 'confdelsetcols') = 'array'
-                 then jsonb_array_length(to_jsonb(con) -> 'confdelsetcols') > 0
-               else false
-             end as has_column_specific_delete_action,
-             (backing_index.indisvalid and backing_index.indisready) as backing_index_is_valid,
-             coalesce((to_jsonb(backing_index) ->> 'indnullsnotdistinct')::boolean, false) as backing_index_nulls_not_distinct,
-             (backing_am.amname = 'btree' and backing_index.indpred is null
-               and backing_index.indexprs is null
-               and backing_index.indnkeyatts = backing_index.indnatts
-               and not coalesce((to_jsonb(backing_index) ->> 'indnullsnotdistinct')::boolean, false)
+/** Reads optional index metadata directly when the server exposes its native field. */
+function postgresNullsNotDistinctSql(index: string, version: number): string {
+  return version >= 150000
+    ? `coalesce(${index}.indnullsnotdistinct, false)`
+    : `coalesce((to_jsonb(${index}) ->> 'indnullsnotdistinct')::boolean, false)`
+}
+
+/** Uses scalar probes to preserve absent-row semantics for standalone and backing indexes. */
+function postgresIndexSemanticsSql(index: string, am: string, version: number): string {
+  return `(${am}.amname = 'btree' and ${index}.indpred is null
+               and ${index}.indexprs is null
+               and ${index}.indnkeyatts = ${index}.indnatts
+               and not ${postgresNullsNotDistinctSql(index, version)}
                and not exists (
-                 select 1 from unnest(backing_index.indoption) as option(value)
+                 select 1 from unnest(${index}.indoption) as option(value)
                  where option.value <> 0
                )
                and not exists (
                  select 1
-                 from unnest(backing_index.indclass) as opclass(oid)
-                 where (select not opc.opcdefault or opc.opcmethod <> backing_am.oid
+                 from unnest(${index}.indclass) as opclass(oid)
+                 where (select not opc.opcdefault or opc.opcmethod <> ${am}.oid
                           from pg_opclass opc where opc.oid = opclass.oid)
                )
                and not exists (
                  select 1
-                 from unnest(backing_index.indcollation, backing_index.indkey)
+                 from unnest(${index}.indcollation, ${index}.indkey)
                    as indexed(collation_oid, attnum)
                  where indexed.collation_oid <> 0
                    and indexed.collation_oid <> (
@@ -74,7 +69,29 @@ const POSTGRES_CONSTRAINT_CATALOG_SQL = `
                      where a.attrelid = tbl.oid and a.attnum = indexed.attnum
                    )
                )
-             ) as has_supported_backing_index_semantics,
+             )`
+}
+
+/** Builds version-compatible constraint evidence without whole-row JSON on PostgreSQL 15+. */
+function postgresConstraintCatalogSql(version: number): string {
+  const columnSpecificDeleteAction =
+    version >= 150000
+      ? 'coalesce(array_length(con.confdelsetcols, 1) > 0, false)'
+      : `case
+               when jsonb_typeof(to_jsonb(con) -> 'confdelsetcols') = 'array'
+                 then jsonb_array_length(to_jsonb(con) -> 'confdelsetcols') > 0
+               else false
+             end`
+
+  return `
+      select n.nspname as schema, tbl.relname as table_name, con.conname as constraint_name,
+             con.contype as constraint_type, con.convalidated as is_valid,
+             con.condeferrable as is_deferrable, con.condeferred as initially_deferred,
+             con.confmatchtype as match_type,
+             ${columnSpecificDeleteAction} as has_column_specific_delete_action,
+             (backing_index.indisvalid and backing_index.indisready) as backing_index_is_valid,
+             ${postgresNullsNotDistinctSql('backing_index', version)} as backing_index_nulls_not_distinct,
+             ${postgresIndexSemanticsSql('backing_index', 'backing_am', version)} as has_supported_backing_index_semantics,
              (select coalesce(array_agg(a.attname order by x.ordinality), '{}')
                 from unnest(con.conkey) with ordinality as x(attnum, ordinality)
                 join pg_attribute a on a.attrelid = tbl.oid and a.attnum = x.attnum) as columns,
@@ -99,34 +116,15 @@ const POSTGRES_CONSTRAINT_CATALOG_SQL = `
         and n.nspname = any($1::text[])
       order by n.nspname, tbl.relname, con.conname
     `
+}
 
-const POSTGRES_INDEX_CATALOG_SQL = `
+/** Builds standalone-index evidence using fields available on the observed server. */
+function postgresIndexCatalogSql(version: number): string {
+  return `
       select n.nspname as schema, tbl.relname as table_name, idx.relname as index_name,
              i.indisunique as is_unique, (i.indisvalid and i.indisready) as is_valid,
-             coalesce((to_jsonb(i) ->> 'indnullsnotdistinct')::boolean, false) as nulls_not_distinct,
-             (am.amname = 'btree' and i.indpred is null and i.indexprs is null
-               and i.indnkeyatts = i.indnatts
-               and not coalesce((to_jsonb(i) ->> 'indnullsnotdistinct')::boolean, false)
-               and not exists (
-                 select 1 from unnest(i.indoption) as option(value)
-                 where option.value <> 0
-               )
-               and not exists (
-                 select 1
-                 from unnest(i.indclass) as opclass(oid)
-                 where (select not opc.opcdefault or opc.opcmethod <> am.oid
-                          from pg_opclass opc where opc.oid = opclass.oid)
-               )
-               and not exists (
-                 select 1
-                 from unnest(i.indcollation, i.indkey) as indexed(collation_oid, attnum)
-                 where indexed.collation_oid <> 0
-                   and indexed.collation_oid <> (
-                     select a.attcollation from pg_attribute a
-                     where a.attrelid = tbl.oid and a.attnum = indexed.attnum
-                   )
-               )
-             ) as has_supported_semantics,
+             ${postgresNullsNotDistinctSql('i', version)} as nulls_not_distinct,
+             ${postgresIndexSemanticsSql('i', 'am', version)} as has_supported_semantics,
              (select coalesce(array_agg(a.attname order by x.ordinality), '{}')
                 from unnest(i.indkey) with ordinality as x(attnum, ordinality)
                 join pg_attribute a on a.attrelid = tbl.oid and a.attnum = x.attnum) as columns,
@@ -142,6 +140,7 @@ const POSTGRES_INDEX_CATALOG_SQL = `
         and not exists (select 1 from pg_constraint con where con.conindid = i.indexrelid and con.conrelid = i.indrelid and con.contype in ('p', 'u', 'x'))
       order by n.nspname, tbl.relname, idx.relname
     `
+}
 
 const POSTGRES_OPAQUE_CATALOG_SQL = `
       select n.nspname as schema, c.relname as table_name, 'trigger' as object_kind,
@@ -1124,9 +1123,9 @@ function appendColumns(
 }
 
 /** Builds the PostgreSQL constraint evidence query for the requested schemas. */
-function createConstraintQuery(scopeSchemas: readonly string[]) {
+function createConstraintQuery(scopeSchemas: readonly string[], version: number) {
   const constraintQuery = {
-    sql: POSTGRES_CONSTRAINT_CATALOG_SQL,
+    sql: postgresConstraintCatalogSql(version),
     params: [scopeSchemas],
   }
 
@@ -1134,7 +1133,7 @@ function createConstraintQuery(scopeSchemas: readonly string[]) {
 }
 
 /** Builds the queries for the requested PostgreSQL schemas. */
-function createCatalogQueries(scopeSchemas: readonly string[]) {
+function createCatalogQueries(scopeSchemas: readonly string[], version: number) {
   const namespaceQuery = {
     sql: POSTGRES_NAMESPACE_CATALOG_SQL,
     params: [scopeSchemas],
@@ -1150,10 +1149,10 @@ function createCatalogQueries(scopeSchemas: readonly string[]) {
     params: [scopeSchemas],
   }
 
-  const constraintQuery = createConstraintQuery(scopeSchemas)
+  const constraintQuery = createConstraintQuery(scopeSchemas, version)
 
   const indexQuery = {
-    sql: POSTGRES_INDEX_CATALOG_SQL,
+    sql: postgresIndexCatalogSql(version),
     params: [scopeSchemas],
   }
 
@@ -1542,7 +1541,7 @@ async function introspectPostgresCatalog(
 
   const rows = await readCatalogEvidence(
     executor,
-    createCatalogQueries(scopeSchemas),
+    createCatalogQueries(scopeSchemas, versionNumber),
     scopeNamespaces,
     relationRequested,
     identities,

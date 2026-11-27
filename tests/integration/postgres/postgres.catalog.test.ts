@@ -8,6 +8,7 @@ import type {
   CatalogRelation,
   CatalogSet,
   CatalogSnapshot,
+  CatalogTable,
 } from '@/dialects/catalog'
 import type { CanonicalNamespaceSegment } from '@/index'
 import { column, defineTable, postgresDialect, reference } from '@/index'
@@ -105,6 +106,62 @@ function assertCatalogRelations(namespace: CatalogNamespace | undefined): void {
 
   assertForeignKeyEvidence(namespace)
 }
+
+/** Checks that optional native features retain their unsupported semantic classification. */
+function assertOptionalFeatureEvidence(table: CatalogTable): void {
+  const constraint = table.uniqueConstraints.items.find(
+    (key) => key.name.state === 'present' && key.name.value === 'feature_nnd',
+  )
+
+  const index = table.indexes.items.find(
+    (entry) => entry.name.state === 'present' && entry.name.value === 'feature_nnd_index',
+  )
+
+  expect(constraint?.semantics.state).toBe('unsupported')
+  expect(index?.semantics.state).toBe('unsupported')
+
+  expect(
+    table.foreignKeys.items.map((key) => [
+      key.name.state === 'present' ? key.name.value : undefined,
+      key.semantics.state,
+    ]),
+  ).toEqual([
+    ['feature_subset', 'unsupported'],
+    ['feature_whole', 'present'],
+  ])
+}
+
+describe('PostgreSQL catalog optional features', () => {
+  beforeAll(waitForPostgres)
+
+  it('should preserve optional-feature evidence across direct and compatibility query paths', async (context) => {
+    await withPostgresDatabase([CatalogLookup], async ({ db, admin, schema }) => {
+      const version = await admin.query<{ version: string }>(
+        "select current_setting('server_version_num') as version",
+      )
+
+      if (Number(version.rows[0].version) < 150000) context.skip()
+
+      await db.migrate().execute()
+      const relation = `${quoteIdentifier(schema)}.catalog_lookup`
+      await admin.query(`
+        create table ${quoteIdentifier(schema)}.feature_parent (a text, b text, primary key (a,b));
+        alter table ${relation} add constraint feature_nnd unique nulls not distinct (a,b);
+        create unique index feature_nnd_index on ${relation} (a) nulls not distinct;
+        alter table ${relation} add constraint feature_subset foreign key (a,b)
+          references ${quoteIdentifier(schema)}.feature_parent (a,b) on delete set null (a);
+        alter table ${relation} add constraint feature_whole foreign key (a,b)
+          references ${quoteIdentifier(schema)}.feature_parent (a,b) on delete set null;
+      `)
+
+      const direct = await readLookupTable(admin, schema)
+      const compatibility = await readLookupTable(admin, schema, '140000')
+      expect(direct).toEqual(compatibility)
+
+      assertOptionalFeatureEvidence(direct)
+    })
+  })
+})
 
 describe('PostgreSQL catalog index semantics', () => {
   beforeAll(waitForPostgres)
@@ -210,12 +267,15 @@ describe('PostgreSQL catalog integration', () => {
   })
 })
 
-/** Reads native index and key evidence for the dedicated lookup fixture. */
-async function readLookupTable(admin: Client, schema: string) {
+/** Reads lookup evidence; a reported version selects compatibility SQL on the same server. */
+async function readLookupTable(admin: Client, schema: string, reportedVersion?: string) {
   const snapshot = await postgresDialect.catalog.introspectCatalog(
     {
       async execute({ sql, params }) {
-        return (await admin.query<Record<string, unknown>>(sql, [...params])).rows
+        const rows = (await admin.query<Record<string, unknown>>(sql, [...params])).rows
+        return reportedVersion && sql.includes('current_database()')
+          ? rows.map((row) => ({ ...row, version: reportedVersion }))
+          : rows
       },
     },
     createCatalogRequest([CatalogLookup], [], [{ role: 'schema', spelling: schema }]),
