@@ -143,6 +143,39 @@ lookups. Neither was included: the retained scalar lookup change avoids version
 branches and SQL optimization fences. The existing version-compatible metadata
 queries continue to collect every consistency observation.
 
+## Shared naming and planning pass
+
+A CPU profile of pure PostgreSQL planning identified UTF-8 encoding during
+physical-name measurement as its largest sampled function cost. Name generation
+measured a growing prefix one scalar at a time even when the complete readable
+prefix fit. Validation also encoded ordinary ASCII identifiers to count bytes.
+
+The naming helper now returns a fitting prefix immediately and counts ASCII
+strings by their code-unit length, which equals both their UTF-8 byte count and
+their Unicode-scalar count. Non-ASCII measurement and truncation use the existing
+paths. Digest input, generated-name format, and name limits retain their existing
+meaning. Tests cover exact-fit and overflowing ASCII, accented text, emoji, and
+a finite Unicode-scalar profile, alongside the existing fixed digest vectors.
+
+The [naming result summary](migration-naming-performance-results.json) records
+separate-process runs and paired comparisons with `e26f93a`, including a final
+confirmation with the lint-approved implementation. The paired
+diagnostic alternated the committed and candidate naming adapters against the
+same captured catalog. Each of 30 pairs measured five complete plans per variant,
+with pair order alternating to balance warmup and cache effects. Fresh-database
+Migration Plans were also compared for exact equality in both dialects.
+
+These measurements support lower planning CPU cost. Full no-op execution timings
+did not establish a consistent PostgreSQL latency improvement. This pass makes
+no such claim. A version-neutral JSON-extraction experiment was also recorded
+and rejected because its constraint-query results were inconsistent.
+
+Verification passed 169 unit tests and 201 native tests with one worker. One
+earlier parallel run encountered an advisory-lock conflict in a NOWAIT locking
+test. That file passed in isolation, and the committed revision passed the same
+parallel selection. The transient failure was not reproduced consistently. The
+result summary records the failure and the serial verification separately.
+
 ## Further workloads
 
 The suite does not yet measure retained rename intent, concurrent index builds,
