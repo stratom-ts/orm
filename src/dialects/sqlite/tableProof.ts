@@ -2757,6 +2757,13 @@ function validateOwnerIndexes(
 ): void {
   /** Resolves a native relation name under the current catalog namespace. */
   const scopeIdentity = (name: string) => identities.resolve(relationInput('main', name))
+  const ownerKey = scopeIdentity(owner.name).relation.comparisonKey
+  const ownerSchemas = schemaRows.filter(
+    (schema) =>
+      schema.type === 'index' &&
+      scopeIdentity(schema.tbl_name).relation.comparisonKey === ownerKey,
+  )
+
   const listed = new Set(
     indexes.map((entry) => identities.member('index', entry.name).comparisonKey),
   )
@@ -2769,13 +2776,9 @@ function validateOwnerIndexes(
 
     if (entry.origin !== 'c') continue
 
-    const matches = schemaRows.filter(
-      (schema) =>
-        schema.type === 'index' &&
-        identities.member('index', schema.name).comparisonKey ===
-          identities.member('index', entry.name).comparisonKey &&
-        scopeIdentity(schema.tbl_name).relation.comparisonKey ===
-          scopeIdentity(owner.name).relation.comparisonKey,
+    const indexKey = identities.member('index', entry.name).comparisonKey
+    const matches = ownerSchemas.filter(
+      (schema) => identities.member('index', schema.name).comparisonKey === indexKey,
     )
 
     if (matches.length !== 1 || matches[0].sql === null)
@@ -2784,12 +2787,7 @@ function validateOwnerIndexes(
       )
   }
 
-  for (const schema of schemaRows.filter(
-    (entry) =>
-      entry.type === 'index' &&
-      scopeIdentity(entry.tbl_name).relation.comparisonKey ===
-        scopeIdentity(owner.name).relation.comparisonKey,
-  ))
+  for (const schema of ownerSchemas)
     if (!listed.has(identities.member('index', schema.name).comparisonKey))
       throw new SqliteTableMetadataError(
         `SQLite sqlite_schema index ${JSON.stringify(schema.name)} is missing from index_list`,

@@ -43,6 +43,7 @@
     "test:integration:postgres": "vitest run --config vitest.integration.config.ts tests/integration/postgres",
     "test:integration:sqlite": "vitest run --config vitest.integration.config.ts tests/integration/sqlite",
     "test:coverage": "vitest run --config vitest.coverage.config.ts --coverage",
+    "bench:migrations": "vitest bench --run --config vitest.bench.config.ts",
     "typecheck": "tsc",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
