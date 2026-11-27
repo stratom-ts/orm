@@ -1,5 +1,5 @@
-import type { QueryResult } from 'pg'
-import { integer, number, pipe, string } from 'valibot'
+import type { Client, QueryResult } from 'pg'
+import { integer, nullable, number, pipe, string } from 'valibot'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import type {
@@ -42,6 +42,12 @@ const CatalogChildren = defineTable(
     primaryKey: 'id',
     indexes: [{ name: 'catalog_children_label_idx', columns: ['label'] }],
   },
+)
+
+const CatalogLookup = defineTable(
+  'catalog_lookup',
+  { id: string(), a: nullable(string()), b: nullable(string()) },
+  { primaryKey: 'id' },
 )
 
 /**
@@ -100,6 +106,72 @@ function assertCatalogRelations(namespace: CatalogNamespace | undefined): void {
   assertForeignKeyEvidence(namespace)
 }
 
+describe('PostgreSQL catalog index semantics', () => {
+  beforeAll(waitForPostgres)
+
+  it('should distinguish simple indexes from rich operator-class and column semantics', async () => {
+    await withPostgresDatabase([CatalogLookup], async ({ db, admin, schema }) => {
+      await db.migrate().execute()
+      const relation = `${quoteIdentifier(schema)}.catalog_lookup`
+      await admin.query(`
+        create index lookup_simple on ${relation} (a, b);
+        create index lookup_pattern on ${relation} (a text_pattern_ops);
+        create index lookup_collation on ${relation} (a collate "C");
+        create index lookup_desc on ${relation} (a desc);
+        create index lookup_partial on ${relation} (a) where a is not null;
+        create index lookup_include on ${relation} (a) include (b);
+        create index lookup_expression on ${relation} (lower(a));
+      `)
+
+      const table = await readLookupTable(admin, schema)
+      expect(table.primaryKey).toMatchObject({
+        state: 'present',
+        value: { semantics: { state: 'present' } },
+      })
+
+      expect(
+        table.indexes.items.map((index) => [
+          index.name.state === 'present' ? index.name.value : undefined,
+          index.semantics.state,
+        ]),
+      ).toEqual([
+        ['lookup_collation', 'unsupported'],
+        ['lookup_desc', 'unsupported'],
+        ['lookup_expression', 'unsupported'],
+        ['lookup_include', 'unsupported'],
+        ['lookup_partial', 'unsupported'],
+        ['lookup_pattern', 'unsupported'],
+        ['lookup_simple', 'present'],
+      ])
+    })
+  })
+})
+
+describe('PostgreSQL catalog column collations', () => {
+  beforeAll(waitForPostgres)
+
+  it('should compare index collations with their columns rather than the database default', async () => {
+    await withPostgresDatabase([CatalogLookup], async ({ db, admin, schema }) => {
+      await db.migrate().execute()
+      const relation = `${quoteIdentifier(schema)}.catalog_lookup`
+      await admin.query(`
+        alter table ${relation} alter column a type text collate "C";
+        alter table ${relation} add constraint lookup_unique unique (a, b);
+        create index lookup_matching on ${relation} (a collate "C");
+      `)
+
+      const table = await readLookupTable(admin, schema)
+      expect(table.uniqueConstraints.items).toMatchObject([
+        { columns: ['a', 'b'], semantics: { state: 'present' } },
+      ])
+
+      expect(table.indexes.items).toMatchObject([
+        { columns: ['a'], semantics: { state: 'present' } },
+      ])
+    })
+  })
+})
+
 describe('PostgreSQL catalog integration', () => {
   beforeAll(waitForPostgres)
 
@@ -137,6 +209,27 @@ describe('PostgreSQL catalog integration', () => {
     )
   })
 })
+
+/** Reads native index and key evidence for the dedicated lookup fixture. */
+async function readLookupTable(admin: Client, schema: string) {
+  const snapshot = await postgresDialect.catalog.introspectCatalog(
+    {
+      async execute({ sql, params }) {
+        return (await admin.query<Record<string, unknown>>(sql, [...params])).rows
+      },
+    },
+    createCatalogRequest([CatalogLookup], [], [{ role: 'schema', spelling: schema }]),
+  )
+
+  const table = snapshot.namespaces.items
+    .flatMap((namespace) => namespace.relations.items)
+    .find((relation) => relation.identity.relation.spelling === 'catalog_lookup')?.table
+
+  if (table?.state !== 'present')
+    throw new Error('Expected catalog_lookup table evidence')
+
+  return table.value
+}
 
 /**
  * Checks ordered foreign-key source and target columns with their native referential
