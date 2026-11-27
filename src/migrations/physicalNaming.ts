@@ -108,6 +108,8 @@ function physicalNameDigest(seed: PhysicalNameSeed): string {
  * @param profile - Physical naming profile.
  */
 function measuredLength(value: string, profile: PhysicalNamingProfile): number {
+  if (!/[\u0080-\uFFFF]/.test(value)) return value.length
+
   return profile.lengthUnit === 'utf8Bytes'
     ? UTF8_ENCODER.encode(value).length
     : Array.from(value).length
@@ -125,6 +127,9 @@ function truncatePrefix(
   available: number,
   profile: PhysicalNamingProfile,
 ): string {
+  if (prefix.length <= available && measuredLength(prefix, profile) <= available)
+    return prefix
+
   let result = ''
 
   for (const scalar of prefix) {
