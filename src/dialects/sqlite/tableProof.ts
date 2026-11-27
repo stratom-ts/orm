@@ -1794,15 +1794,15 @@ function decodeCatalogIndex(
 ): SqliteIndexEvidence {
   const keyEntries = validateIndexSequence(info, index)
 
-  const indexSql =
-    schemaRows.find(
-      (entry) =>
-        entry.type === 'index' &&
-        identities.member('index', entry.name).comparisonKey ===
-          identities.member('index', index.name).comparisonKey,
-    )?.sql ?? null
-
   if (index.origin === 'c') {
+    const indexKey = identities.member('index', index.name).comparisonKey
+    const indexSql =
+      schemaRows.find(
+        (entry) =>
+          entry.type === 'index' &&
+          identities.member('index', entry.name).comparisonKey === indexKey,
+      )?.sql ?? null
+
     if (indexSql === null)
       throw new SqliteTableMetadataError(
         `SQLite user index ${JSON.stringify(index.name)} is missing sqlite_schema definition`,

@@ -967,3 +967,37 @@ function createNodeSqliteExecutor(database: DatabaseSync): CatalogExecutor {
       ),
   }
 }
+
+it('should deduplicate physical reservations and preserve ASCII-folded and Unicode name order', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const database = new DatabaseSync(':memory:')
+  try {
+    database.exec(`
+      create table "Zed" (id text not null primary key);
+      create index "ä_idx" on "Zed"(id);
+      create index "a.Index" on "Zed"(id);
+      create index "Ä_idx" on "Zed"(id);
+    `)
+
+    const snapshot = await sqliteCatalog.introspectCatalog(
+      createNodeSqliteExecutor(database),
+      {
+        relations: [],
+        absentRelations: [],
+        completeNamespaces: [[{ role: 'database', spelling: 'main' }]],
+      },
+    )
+
+    expect(snapshot.nameReservations.coverage.state).toBe('complete')
+
+    expect(snapshot.nameReservations.items.map(({ name }) => name)).toEqual([
+      'a.Index',
+      'sqlite_autoindex_Zed_1',
+      'Zed',
+      'Ä_idx',
+      'ä_idx',
+    ])
+  } finally {
+    database.close()
+  }
+})

@@ -748,36 +748,23 @@ function collectNameReservations(
  * @returns Physical-name reservations in deterministic identity order.
  */
 function normalizeNameReservations(names: CatalogNameReservation[]) {
-  const seenNameSpellings = new Map<string, string>()
+  const reservations = new Map<string, CatalogNameReservation>()
 
   for (const entry of names) {
     const key = asciiFoldSqliteIdentifier(entry.name)
-    const previous = seenNameSpellings.get(key)
+    const previous = reservations.get(key)
 
-    if (previous !== undefined && previous !== entry.name)
+    if (previous !== undefined && previous.name !== entry.name)
       throw new InvariantError(
-        `Conflicting SQLite catalog reservations ${JSON.stringify(previous)} and ${JSON.stringify(entry.name)}`,
+        `Conflicting SQLite catalog reservations ${JSON.stringify(previous.name)} and ${JSON.stringify(entry.name)}`,
       )
 
-    seenNameSpellings.set(key, entry.name)
+    if (previous === undefined) reservations.set(key, entry)
   }
 
-  const uniqueNames = names
-    .filter(
-      (entry, index, values) =>
-        values.findIndex(
-          (other) =>
-            asciiFoldSqliteIdentifier(other.name) ===
-            asciiFoldSqliteIdentifier(entry.name),
-        ) === index,
-    )
-    .sort(
-      (a, b) =>
-        compare(asciiFoldSqliteIdentifier(a.name), asciiFoldSqliteIdentifier(b.name)) ||
-        compare(a.name, b.name),
-    )
-
-  return uniqueNames
+  return [...reservations]
+    .sort(([left], [right]) => compare(left, right))
+    .map(([, entry]) => entry)
 }
 
 /** Determines initial relation management and preserves opaque dependencies. */
