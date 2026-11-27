@@ -176,7 +176,7 @@ test. That file passed in isolation, and the committed revision passed the same
 parallel selection. The transient failure was not reproduced consistently. The
 result summary records the failure and the serial verification separately.
 
-## Retained rename intent and stopping point
+## Retained rename investigation
 
 ```sh
 pnpm bench:migrations tests/benchmarks/retainedRename.bench.ts --outputJson .benchmarks/retained-rename.json
@@ -194,7 +194,7 @@ native runs. The confirmation measured plain/retained execution at 18.66/34.99 m
 on SQLite and 122.00/304.36 ms on PostgreSQL. These are warmed local measurements
 of this specific schema, not cold-start or portable latency targets.
 
-Retained intent requests rename dependency evidence on each observation. Avoiding
+At `bea9361`, retained intent requested rename dependency evidence on each observation. Avoiding
 unnecessary dependency work for satisfied intent is a larger design opportunity.
 It must retain authoritative re-observation, ownership, and dependency coverage
 when an actual rename remains pending. This pass does not change that contract.
@@ -210,10 +210,50 @@ and wide schemas. The ordinary schema saved less than one millisecond per query,
 while the wide-schema paired interval included no improvement. The candidate was
 not adopted or advanced to an end-to-end optimization claim.
 
-The runtime remains at `bea9361`. Stop small implementation tweaks here until a
-measured startup budget or a new workload justifies a larger change. Retained
-rename dependency observation is the clearest remaining design candidate from
-this pass.
+This investigation stopped small implementation tweaks at `bea9361`. The next
+pass addresses the larger retained-intent opportunity below.
+
+## Conditional rename dependency observation
+
+Catalog requests can now decide whether wider dependency evidence is needed after
+the normal owned snapshot is complete. The builder uses the existing rename
+resolver for this decision. Destination-only storage skips the wider read; any
+pending rename retains complete dependency observation. Fresh tables also avoid
+unnecessary dependency reads. Every snapshot resolves intent again, including
+the authoritative observation and final convergence check. No result is cached
+between observations or invocations.
+
+Normal catalog consistency checks, ownership, whole-plan lowering, permissions,
+relation locks, and final validation remain in place. Invalid intent still fails
+at the planning stage. The extension contract retains boolean requests and adds
+an optional predicate over owned evidence.
+
+The [dependency result summary](migration-rename-dependency-results.json) compares
+the previous runtime at `46fc256` with this change. In the confirmation run,
+retained-intent execution fell from 39.33 to 19.03 ms on SQLite and from 320.27 to
+124.94 ms on PostgreSQL. The first candidate run measured 18.69 and 118.82 ms.
+Plain execution controls varied between runs; this change claims a reduction in
+retained-intent overhead, not a separate improvement for plain migrations.
+
+The benchmark now also resets a native rename before every timed iteration,
+including warmup. Reset SQL and the assertion that exactly one rename is pending
+run outside timing. Each iteration then checks convergence, an empty retained
+preview, and all 1,000 stored values outside timing. This real pending-rename
+workload fell from 35.00 to 28.50 ms on SQLite and from 320.68 to 254.85 ms on
+PostgreSQL. Pending observations still fetch dependencies; final observation can
+skip them after the rename succeeds.
+
+These are warmed local, separate-process measurements with identical workload
+code and settings, not randomized paired trials or portable latency targets.
+The retained-intent result has two candidate runs; the pending-rename result has
+one before/after run. An exploratory run that overlapped a test build was excluded.
+
+Verification passed 1,442 migration-related unit tests and 207 native tests across
+both engines, including coordination and concurrent indexes. New native tests
+prove that satisfied intent skips dependency observation and that restoring the
+source column makes the same builder request dependencies again. Both tests fail
+against `46fc256` at the expected completed-rename observation check. Existing
+tests retain inbound, opaque-dependency, rollback, and invalid-intent coverage.
 
 ## Further workloads
 

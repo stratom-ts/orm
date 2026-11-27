@@ -27,6 +27,16 @@ type RenameOptions = {
   renames?: readonly MigrationColumnRename[]
 }
 
+/** Resolves intent against owned storage before requesting wider dependency evidence. */
+function hasPendingColumnRenames(
+  schemas: readonly TableHandle[],
+  catalog: CatalogSnapshot,
+  planning: MigrationPlanningContext,
+  options: RenameOptions,
+): boolean {
+  return new RenameProjection(schemas, catalog, planning, options).resolve().length > 0
+}
+
 /** Resolves the entire intent set before projecting any member. */
 function projectColumnRenames(
   schemas: readonly TableHandle[],
@@ -439,4 +449,4 @@ function originalColumnName(
 }
 
 export type { MigrationColumnRename }
-export { projectColumnRenames, originalColumnName }
+export { hasPendingColumnRenames, projectColumnRenames, originalColumnName }

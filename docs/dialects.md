@@ -924,9 +924,16 @@ canonical source identifier `from` on the same relation. Lowerers must support n
 rename or reject the complete plan. Add/drop is never a substitute. The public
 `MigrationColumnRename` input carries physical strings and a registered table handle.
 
-A `CatalogRequest` with `observeRenameDependencies` requests separate complete
-`CatalogSnapshot.renameDependencies` evidence. It does not change requested migration
-ownership. Observe inbound foreign keys outside normal requested tables. Do not mark
+A `CatalogRequest` with `observeRenameDependencies: true` requests separate complete
+`CatalogSnapshot.renameDependencies` evidence. The request can instead carry a predicate.
+Evaluate it against the owned snapshot on the same session, before acquiring wider
+dependency evidence. A false result skips that wider observation only; it does not skip
+normal catalog consistency checks or planning. The migration builder uses the existing
+rename resolver to request dependencies only when at least one rename remains pending.
+Re-evaluate the predicate for each snapshot, including authoritative and final observation.
+
+Dependency observation does not change requested migration ownership.
+Observe inbound foreign keys outside normal requested tables. Do not mark
 coverage complete when privileges, engine versions, or opaque objects prevent proof.
 The planner retains `originalCatalogSnapshot` separately from projected
 `catalogSnapshot`. SQL strings and dependent names remain original evidence.

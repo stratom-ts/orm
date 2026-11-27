@@ -1,7 +1,7 @@
 import { nullable, pipe, string } from 'valibot'
-import { beforeAll, expect, it } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 
-import { column, defineTable, reference } from '@/index'
+import { column, defineTable, postgresDialect, reference } from '@/index'
 
 import { waitForPostgres } from './postgres.setup'
 import { quoteIdentifier, withPostgresDatabase } from './postgresIntegration'
@@ -12,6 +12,58 @@ const User = defineTable(
   { id: string(), fullName: nullable(string()) },
   { primaryKey: 'id', indexes: [{ columns: ['fullName', 'id'] }] },
 )
+
+it('should observe dependencies only while a rename is pending and recheck storage on each run', async () => {
+  const observations: boolean[] = []
+  const catalog = postgresDialect.migration.catalog
+  const introspect = catalog.introspectCatalog.bind(catalog)
+
+  const spy = vi
+    .spyOn(catalog, 'introspectCatalog')
+    .mockImplementation(async (...args) => {
+      const snapshot = await introspect(...args)
+      observations.push(snapshot.renameDependencies !== undefined)
+      return snapshot
+    })
+
+  try {
+    await withPostgresDatabase([User], async ({ db, admin, schema }) => {
+      const table = `${quoteIdentifier(schema)}.rename_users`
+      await admin.query(
+        `create table ${table}(id TEXT primary key not null, "displayName" TEXT); insert into ${table} values ('1','kept'); create index historical_name on ${table}("displayName",id)`,
+      )
+
+      const migration = db
+        .migrate()
+        .renameColumn({ table: User, from: 'displayName', to: 'fullName' })
+
+      expect((await migration.plan()).steps.map((step) => step.kind)).toEqual([
+        'rename_column',
+      ])
+
+      expect(observations).toEqual([true])
+      await migration.execute()
+      observations.length = 0
+
+      expect(await migration.plan()).toEqual({ steps: [] })
+      expect((await migration.dryRun()).actions).toEqual([])
+      await migration.execute()
+      expect(observations.length).toBeGreaterThan(0)
+      expect(observations.every((observed) => !observed)).toBe(true)
+
+      await admin.query(`alter table ${table} rename column "fullName" to "displayName"`)
+      observations.length = 0
+      await migration.execute()
+      expect(observations).toContain(true)
+
+      expect((await admin.query(`select "fullName" from ${table}`)).rows).toEqual([
+        { fullName: 'kept' },
+      ])
+    })
+  } finally {
+    spy.mockRestore()
+  }
+})
 
 it('should preserve native values and historical indexes and converge without retained intent', async () => {
   await withPostgresDatabase([User], async ({ db, admin, schema }) => {
