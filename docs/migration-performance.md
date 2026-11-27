@@ -308,6 +308,45 @@ Verification passed all 2,420 unit tests and all 315 SQLite integration tests,
 plus typechecking, type-aware lint, and formatting. New identity examples cover
 unchanged names, ASCII boundary punctuation, mixed case, and non-ASCII letters.
 
+## SQLite index-schema lookup
+
+The next SQLite pass replaces repeated full-schema searches during index decoding
+and owner validation with two lookup maps built from one ordered proof batch.
+Index names use canonical index comparison keys; owners use canonical main
+relation keys. Each map retains arrays of original rows, including duplicates.
+Decoding retains the original first matching definition. Owner validation still
+requires exactly one matching row, non-null native SQL, and agreement with the
+native index inventory. The lookup is rebuilt for every observation.
+
+The [index-lookup results](migration-index-lookup-results.json) compare `6e50969`
+with the candidate. Separate-process results were mixed: the first 100-table
+public execution comparison was noisy, including a long candidate outlier. The
+repeat measured 172.53 ms before and 161.98 ms after. These runs alone do not
+establish a precise improvement.
+
+A diagnostic therefore alternated original and candidate catalog modules against
+the same 100-table native fixture. The modules differ only in table-proof code.
+Full catalog snapshots were compared for equality before timing. After five
+warmup pairs, 30 pairs per stage alternated invocation order. Public executions
+performed a real nullable-column addition; native reset, convergence checks, and
+verification of all 1,000 values ran outside timing.
+
+Paired native catalog acquisition averaged 65.34 ms before and 59.50 ms after.
+Public execution averaged 174.45 and 169.89 ms. The paired saving interval was
+4.54–7.15 ms for catalog acquisition and 1.20–7.93 ms for public execution.
+These local diagnostic intervals use paired elapsed-time differences. They are
+not portable latency bounds. The supported public gain is modest; this pass does
+not claim the larger separate-process result as a general improvement.
+
+New tests cover case-equivalent names, duplicate schema rows, wrong owners,
+missing SQL, unlisted definitions, input immutability, deterministic failures,
+and a second observation after metadata changes. The targeted 92 tests pass
+against both implementations. Verification also passed all 2,425 unit tests and
+315 SQLite integration tests. The first full unit run found an extra top-level
+test suite; placing the new cases in the existing documented suite resolved it.
+Catalog SQL, consistency observations, ownership, and migration safety checks
+are unchanged. PostgreSQL code is unchanged.
+
 ## Further workloads
 
 The suite does not yet measure concurrent index builds, file-backed durability,
