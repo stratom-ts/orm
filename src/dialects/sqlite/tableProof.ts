@@ -1786,7 +1786,7 @@ function decodeCatalogIndex(
   index: IndexListRow,
   info: IndexInfoRow[],
   columns: XInfoRow[],
-  schemaRows: readonly SchemaRow[],
+  indexSchemas: SqliteIndexSchemas,
   identities: ReturnType<typeof sqliteIdentity.create>,
   constraintName: CatalogFact<string>,
   createSql: string | null,
@@ -1796,12 +1796,7 @@ function decodeCatalogIndex(
 
   if (index.origin === 'c') {
     const indexKey = identities.member('index', index.name).comparisonKey
-    const indexSql =
-      schemaRows.find(
-        (entry) =>
-          entry.type === 'index' &&
-          identities.member('index', entry.name).comparisonKey === indexKey,
-      )?.sql ?? null
+    const indexSql = indexSchemas.byName.get(indexKey)?.[0]?.sql ?? null
 
     if (indexSql === null)
       throw new SqliteTableMetadataError(
@@ -2598,7 +2593,7 @@ function decodeTableIndexes(input: SqliteIndexDecoding) {
     indexInfos,
     row,
     columns,
-    schemaRows,
+    indexSchemas,
     identities,
     constraintName,
     createSql,
@@ -2621,7 +2616,7 @@ function decodeTableIndexes(input: SqliteIndexDecoding) {
       index,
       members,
       columns,
-      schemaRows,
+      indexSchemas,
       identities,
       constraintName,
       createSql,
@@ -2713,6 +2708,7 @@ function buildCatalogRelation(
   evidence: SqliteTableObservations,
   identities: ReturnType<typeof sqliteIdentity.create>,
   decisions: TableProofDecisions,
+  indexSchemas: SqliteIndexSchemas,
 ): CatalogRelation {
   const identity = identities.resolve(relationInput('main', row.name))
   const schema = schemaForTable(schemaRows, row.name)
@@ -2728,7 +2724,7 @@ function buildCatalogRelation(
       ? buildCatalogTable({
           row,
           mainTables,
-          schemaRows,
+          indexSchemas,
           evidence,
           identities,
           schema,
@@ -2752,17 +2748,13 @@ function buildCatalogRelation(
 function validateOwnerIndexes(
   owner: TableRow,
   indexes: readonly IndexListRow[],
-  schemaRows: readonly SchemaRow[],
+  indexSchemas: SqliteIndexSchemas,
   identities: ReturnType<typeof sqliteIdentity.create>,
 ): void {
   /** Resolves a native relation name under the current catalog namespace. */
   const scopeIdentity = (name: string) => identities.resolve(relationInput('main', name))
   const ownerKey = scopeIdentity(owner.name).relation.comparisonKey
-  const ownerSchemas = schemaRows.filter(
-    (schema) =>
-      schema.type === 'index' &&
-      scopeIdentity(schema.tbl_name).relation.comparisonKey === ownerKey,
-  )
+  const ownerSchemas = indexSchemas.byOwner.get(ownerKey) ?? []
 
   const listed = new Set(
     indexes.map((entry) => identities.member('index', entry.name).comparisonKey),
@@ -2777,8 +2769,8 @@ function validateOwnerIndexes(
     if (entry.origin !== 'c') continue
 
     const indexKey = identities.member('index', entry.name).comparisonKey
-    const matches = ownerSchemas.filter(
-      (schema) => identities.member('index', schema.name).comparisonKey === indexKey,
+    const matches = (indexSchemas.byName.get(indexKey) ?? []).filter(
+      (schema) => scopeIdentity(schema.tbl_name).relation.comparisonKey === ownerKey,
     )
 
     if (matches.length !== 1 || matches[0].sql === null)
@@ -2809,6 +2801,36 @@ type SqliteProofBatchResult = {
   acquisitionErrors: Map<string, string>
 }
 
+type SqliteIndexSchemas = {
+  byName: ReadonlyMap<string, readonly SchemaRow[]>
+  byOwner: ReadonlyMap<string, readonly SchemaRow[]>
+}
+
+/** Indexes one ordered observation without collapsing duplicates or changing row order. */
+function collectIndexSchemas(
+  schemaRows: readonly SchemaRow[],
+  identities: CanonicalRelationIdentityModule,
+): SqliteIndexSchemas {
+  const byName = new Map<string, SchemaRow[]>()
+  const byOwner = new Map<string, SchemaRow[]>()
+  for (const row of schemaRows) {
+    if (row.type !== 'index') continue
+
+    const name = identities.member('index', row.name).comparisonKey
+    const owner = identities.resolve(relationInput('main', row.tbl_name)).relation
+      .comparisonKey
+
+    const names = byName.get(name) ?? []
+    const owners = byOwner.get(owner) ?? []
+    names.push(row)
+    owners.push(row)
+    byName.set(name, names)
+    byOwner.set(owner, owners)
+  }
+
+  return { byName, byOwner }
+}
+
 function orderedMap<T>(observations: ReadonlyMap<string, T[]>): Map<string, T[]> {
   return new Map([...observations].map(([name, rows]) => [name, sortSqliteRows(rows)]))
 }
@@ -2836,6 +2858,7 @@ function orderedProofInput(input: SqliteProofBatchInput): SqliteProofBatchInput 
 function ownerIndexFailure(
   owner: TableRow,
   input: SqliteProofBatchInput,
+  indexSchemas: SqliteIndexSchemas,
 ): string | undefined {
   try {
     validateOwnerIndexes(
@@ -2843,7 +2866,7 @@ function ownerIndexFailure(
       input.evidence.indexLists.get(owner.name) ??
         input.reservationIndexLists?.get(owner.name) ??
         [],
-      input.schemaRows,
+      indexSchemas,
       input.identities,
     )
   } catch (error) {
@@ -2872,6 +2895,7 @@ function proveRelation(
   input: SqliteProofBatchInput,
   errors: Map<string, string>,
   decisions: TableProofDecisions,
+  indexSchemas: SqliteIndexSchemas,
 ): CatalogRelation {
   const { mainTables, schemaRows, evidence, identities } = input
   const invalid = errors.get(row.name)
@@ -2894,6 +2918,7 @@ function proveRelation(
       evidence,
       identities,
       decisions,
+      indexSchemas,
     )
   } catch (error) {
     if (!(error instanceof SqliteTableMetadataError)) throw error
@@ -2949,11 +2974,12 @@ function downgradeInvalidParents(
 function proveSqliteTables(input: SqliteProofBatchInput): SqliteProofBatchResult {
   const ordered = orderedProofInput(input)
   const { scopeRows, schemaRows, evidence, identities } = ordered
+  const indexSchemas = collectIndexSchemas(schemaRows, identities)
   const errors = new Map(evidence.errors)
   for (const owner of scopeRows) {
     if (errors.has(owner.name)) continue
 
-    const failure = ownerIndexFailure(owner, ordered)
+    const failure = ownerIndexFailure(owner, ordered, indexSchemas)
 
     if (failure) errors.set(owner.name, failure)
   }
@@ -2972,7 +2998,7 @@ function proveSqliteTables(input: SqliteProofBatchInput): SqliteProofBatchResult
     )
 
     decisionsByRow.set(row.name, decisions)
-    return proveRelation(row, ordered, errors, decisions)
+    return proveRelation(row, ordered, errors, decisions, indexSchemas)
   })
 
   downgradeInvalidParents(rows, relations, ordered, errors, decisionsByRow)
@@ -3352,7 +3378,7 @@ function decodeTableStructure(input: SqliteTableStructure) {
 type SqliteTableAssembly = {
   row: TableRow
   mainTables: readonly TableRow[]
-  schemaRows: readonly SchemaRow[]
+  indexSchemas: SqliteIndexSchemas
   evidence: SqliteTableObservations
   identities: ReturnType<typeof sqliteIdentity.create>
   schema: SchemaRow | undefined
@@ -3377,7 +3403,7 @@ type SqliteIndexDecoding = {
   indexInfos: Map<string, IndexInfoRow[]>
   row: TableRow
   columns: XInfoRow[]
-  schemaRows: readonly SchemaRow[]
+  indexSchemas: SqliteIndexSchemas
   identities: CanonicalRelationIdentityModule
   constraintName: CatalogNoEvidence | { readonly state: 'absent' }
   createSql: string | null
