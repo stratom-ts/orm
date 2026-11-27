@@ -1117,18 +1117,16 @@ function assertPostgresCatalogQueries(executedSql: string[]) {
   expect(indexSql).toContain('unnest(i.indoption)')
   expect(indexSql).toContain('unnest(i.indclass)')
   expect(indexSql).toContain('unnest(i.indcollation, i.indkey)')
-  expect(indexSql).toContain("to_jsonb(i) ->> 'indnullsnotdistinct'")
-  expect(indexSql).not.toContain('i.indnullsnotdistinct')
+  expect(indexSql).toContain('i.indnullsnotdistinct')
+  expect(indexSql).not.toContain('to_jsonb(i)')
   const constraintSql = executedSql.find((sql) => sql.includes('from pg_constraint con'))
 
   expect(constraintSql).toContain('con.conindid')
-  expect(constraintSql).toContain("to_jsonb(backing_index) ->> 'indnullsnotdistinct'")
+  expect(constraintSql).toContain('backing_index.indnullsnotdistinct')
 
-  expect(constraintSql).toContain(
-    "jsonb_typeof(to_jsonb(con) -> 'confdelsetcols') = 'array'",
-  )
+  expect(constraintSql).toContain('array_length(con.confdelsetcols, 1) > 0')
 
-  expect(constraintSql).not.toContain('backing_index.indnullsnotdistinct')
+  expect(constraintSql).not.toContain('to_jsonb(backing_index)')
   expect(constraintSql).toContain('backing_index.indnkeyatts = backing_index.indnatts')
   const columnSql = executedSql.find((sql) => sql.includes('-- catalog:column'))
   expect(columnSql).not.toContain('information_schema.columns')
@@ -1807,7 +1805,52 @@ function registerCatalogGroup12() {
   })
 }
 
+function registerVersionedCatalogQueries() {
+  it.each([
+    ['120000', false],
+    ['140023', false],
+    ['149999', false],
+    ['150000', true],
+    ['180004', true],
+  ] as const)(
+    'should use supported catalog fields for server %s on both observations',
+    async (version, direct) => {
+      const queries: string[] = []
+      const delegate = executor({ version })
+      await postgresDialect.catalog.introspectCatalog(
+        {
+          execute(query) {
+            queries.push(query.sql)
+            return delegate.execute(query)
+          },
+        },
+        request,
+      )
+
+      const indexes = queries.filter((sql) => sql.includes('as has_supported_semantics'))
+      const constraints = queries.filter((sql) =>
+        sql.includes('as has_column_specific_delete_action'),
+      )
+
+      expect(indexes).toHaveLength(2)
+      expect(constraints).toHaveLength(2)
+
+      for (const sql of indexes) {
+        expect(sql.includes('i.indnullsnotdistinct')).toBe(direct)
+        expect(sql.includes('to_jsonb(i)')).toBe(!direct)
+      }
+
+      for (const sql of constraints) {
+        expect(sql.includes('backing_index.indnullsnotdistinct')).toBe(direct)
+        expect(sql.includes('array_length(con.confdelsetcols, 1)')).toBe(direct)
+        expect(sql.includes('to_jsonb(con)')).toBe(!direct)
+      }
+    },
+  )
+}
+
 describe('PostgreSQL catalog', () => {
+  registerVersionedCatalogQueries()
   registerCatalogGroup1()
   registerCatalogGroup2()
   registerCatalogGroup3()

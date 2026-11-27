@@ -347,6 +347,49 @@ test suite; placing the new cases in the existing documented suite resolved it.
 Catalog SQL, consistency observations, ownership, and migration safety checks
 are unchanged. PostgreSQL code is unchanged.
 
+## PostgreSQL catalog acquisition
+
+The next acquisition pass avoids whole-row JSON conversion when reading optional
+constraint and index fields on PostgreSQL 15+. The already-observed server version
+selects direct field access. PostgreSQL 12–14 retain the existing JSON expressions,
+so generated SQL never directly names a field absent from those catalogs. The
+minimum supported version is unchanged. The relevant PostgreSQL 15 fields are
+documented in [pg_constraint](https://www.postgresql.org/docs/15/catalog-pg-constraint.html)
+and [pg_index](https://www.postgresql.org/docs/15/catalog-pg-index.html).
+
+Index semantic checks now share one SQL fragment for standalone and backing
+indexes. This retains operator-class, collation, ordering, expression, partial,
+INCLUDE, and validity evidence. Column-specific delete actions still differ from
+whole-key actions, and NULLS NOT DISTINCT remains unsupported portable semantics.
+No catalog query, repeated observation, or final migration validation is removed.
+
+The [acquisition results](postgres-catalog-acquisition-results.json) record a native
+prototype and before/after benchmarks against `2afd668`. The prototype compared
+full native catalog snapshots and raw constraint/index query rows for equality.
+Thirty alternating pairs per query, following five warmup pairs, measured lower
+query latency after replacing the JSON probes. These paired query measurements
+isolate acquisition work; they are not paired public-execution timings.
+
+For the 100-table real nullable-column workload, catalog acquisition measured
+137.83 ms before, 125.90 ms in the first candidate run, and 126.01 ms in the
+confirmation. Public execution measured 495.00, 439.13, and 436.76 ms respectively.
+Every execution reset storage outside timing and verified convergence plus all
+1,000 populated rows afterwards. These are warmed local PostgreSQL 18.4 results
+from separate processes. Two candidate runs share one baseline; they do not
+establish portable latency targets.
+
+Unit coverage checks PostgreSQL 12, 14, the 15 boundary, and 18, including both
+consistency observations. A native test creates NULLS NOT DISTINCT indexes and
+constraints plus whole-key and column-specific SET NULL foreign keys, then
+compares direct and compatibility table evidence for equality. The compatibility
+test overrides the reported version on the same PostgreSQL 18.4 server; no native
+PostgreSQL 12–14 instance was run. SQLite acquisition remains unchanged in this
+pass. Batching its per-table reads requires separate treatment of per-relation
+acquisition failures and consistency evidence.
+
+Verification passed all 2,430 unit tests and all 136 PostgreSQL integration tests,
+plus typechecking, type-aware lint, and formatting.
+
 ## Further workloads
 
 The suite does not yet measure concurrent index builds, file-backed durability,
