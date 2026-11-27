@@ -176,10 +176,49 @@ test. That file passed in isolation, and the committed revision passed the same
 parallel selection. The transient failure was not reproduced consistently. The
 result summary records the failure and the serial verification separately.
 
+## Retained rename intent and stopping point
+
+```sh
+pnpm bench:migrations tests/benchmarks/retainedRename.bench.ts --outputJson .benchmarks/retained-rename.json
+```
+
+This workload performs a real physical rename before sampling, then compares
+repeated migrations with and without the already-satisfied intent. It registers
+ten tables and preserves 1,000 renamed values, including NULLs, plus a named
+index. Before and after each benchmark cycle, both semantic plans must be empty,
+the retained preview must have no actions, and every stored value must match.
+Initial DDL, seeding, verification, and cleanup occur outside measured iterations.
+
+The [retained-rename results](migration-retained-rename-results.json) contain two
+native runs. The confirmation measured plain/retained execution at 18.66/34.99 ms
+on SQLite and 122.00/304.36 ms on PostgreSQL. These are warmed local measurements
+of this specific schema, not cold-start or portable latency targets.
+
+Retained intent requests rename dependency evidence on each observation. Avoiding
+unnecessary dependency work for satisfied intent is a larger design opportunity.
+It must retain authoritative re-observation, ownership, and dependency coverage
+when an actual rename remains pending. This pass does not change that contract.
+Callers can remove obsolete intent once all target databases have completed the
+rename and the rollout no longer needs it. Do not remove intent still needed by
+older databases. The README also requires removing obsolete intent before reusing
+its old physical name.
+
+One final PostgreSQL SQL experiment bypassed backing-index semantic checks only
+when both the backing index and access method were absent, preserving their NULL
+result and all catalog rows. Original and candidate results matched on ordinary
+and wide schemas. The ordinary schema saved less than one millisecond per query,
+while the wide-schema paired interval included no improvement. The candidate was
+not adopted or advanced to an end-to-end optimization claim.
+
+The runtime remains at `bea9361`. Stop small implementation tweaks here until a
+measured startup budget or a new workload justifies a larger change. Retained
+rename dependency observation is the clearest remaining design candidate from
+this pass.
+
 ## Further workloads
 
-The suite does not yet measure retained rename intent, concurrent index builds,
-file-backed durability, or competing migration clients. Add separate workloads
+The suite does not yet measure concurrent index builds, file-backed durability,
+or competing migration clients. Add separate workloads
 for these cases before making performance claims about them. Changing workloads
 must reset native storage outside each timed operation and verify data
 preservation and convergence. Repeating `execute()` after one change otherwise
