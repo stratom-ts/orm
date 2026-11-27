@@ -450,5 +450,515 @@
         }
       ]
     }
-  ]
+  ],
+  "hillClimb": {
+    "baseCommit": "f2a7d00",
+    "recordedAt": "2026-11-27T05:40:42.528Z",
+    "profileFindings": [
+      "Quadratic normalizeNameReservations callback was the largest sampled JavaScript cost",
+      "decodeCatalogIndex repeatedly searched automatic-index schema definitions whose result was unused"
+    ],
+    "experiments": {
+      "before": [
+        {
+          "workload": "SQLite matching schema / 50 tables",
+          "stages": [
+            {
+              "name": "catalog inspection (native SQL + decoding + consistency checks)",
+              "meanMs": 75.07820999999994,
+              "medianMs": 75.75139999999965,
+              "p99Ms": 97.36449999999968,
+              "relativeMarginOfErrorPercent": 5.219032862848882,
+              "sampleCount": 20
+            },
+            {
+              "name": "planning (captured catalog, no SQL)",
+              "meanMs": 5.954798214285737,
+              "medianMs": 5.496550000000298,
+              "p99Ms": 10.925799999999981,
+              "relativeMarginOfErrorPercent": 3.5669541664700524,
+              "sampleCount": 168
+            },
+            {
+              "name": "lowering (captured plan, no SQL)",
+              "meanMs": 0.378381309118409,
+              "medianMs": 0.33109999999942374,
+              "p99Ms": 0.7538000000004104,
+              "relativeMarginOfErrorPercent": 1.153274971513679,
+              "sampleCount": 2643
+            },
+            {
+              "name": "public plan()",
+              "meanMs": 77.96728999999986,
+              "medianMs": 77.38439999999991,
+              "p99Ms": 85.72009999999864,
+              "relativeMarginOfErrorPercent": 2.6300841827209873,
+              "sampleCount": 20
+            },
+            {
+              "name": "public dryRun()",
+              "meanMs": 80.71030999999985,
+              "medianMs": 78.80240000000049,
+              "p99Ms": 97.83319999999912,
+              "relativeMarginOfErrorPercent": 3.419984611593193,
+              "sampleCount": 20
+            },
+            {
+              "name": "public execute()",
+              "meanMs": 185.46367,
+              "medianMs": 185.69874999999865,
+              "p99Ms": 216.28459999999905,
+              "relativeMarginOfErrorPercent": 4.219045518667655,
+              "sampleCount": 20
+            }
+          ]
+        }
+      ],
+      "reservationMap": [
+        {
+          "workload": "SQLite matching schema / 50 tables",
+          "stages": [
+            {
+              "name": "catalog inspection (native SQL + decoding + consistency checks)",
+              "meanMs": 50.320245000000114,
+              "medianMs": 49.63435000000027,
+              "p99Ms": 59.496000000000095,
+              "relativeMarginOfErrorPercent": 3.955933132713435,
+              "sampleCount": 20
+            },
+            {
+              "name": "planning (captured catalog, no SQL)",
+              "meanMs": 7.340971532846709,
+              "medianMs": 7.035299999999552,
+              "p99Ms": 13.869700000000194,
+              "relativeMarginOfErrorPercent": 4.060107135538731,
+              "sampleCount": 137
+            },
+            {
+              "name": "lowering (captured plan, no SQL)",
+              "meanMs": 0.3501494397759122,
+              "medianMs": 0.3146999999999025,
+              "p99Ms": 0.6837999999997919,
+              "relativeMarginOfErrorPercent": 0.9627462766409649,
+              "sampleCount": 2856
+            },
+            {
+              "name": "public plan()",
+              "meanMs": 58.34903000000004,
+              "medianMs": 56.8453499999996,
+              "p99Ms": 75.36390000000029,
+              "relativeMarginOfErrorPercent": 4.30344288373677,
+              "sampleCount": 20
+            },
+            {
+              "name": "public dryRun()",
+              "meanMs": 55.33617499999982,
+              "medianMs": 54.969750000000204,
+              "p99Ms": 61.606700000000274,
+              "relativeMarginOfErrorPercent": 2.115542750911843,
+              "sampleCount": 20
+            },
+            {
+              "name": "public execute()",
+              "meanMs": 116.04250499999998,
+              "medianMs": 115.43404999999984,
+              "p99Ms": 128.22550000000047,
+              "relativeMarginOfErrorPercent": 2.198253302403957,
+              "sampleCount": 20
+            }
+          ]
+        }
+      ],
+      "reservationMapAndIndexLookup": [
+        {
+          "workload": "SQLite matching schema / 50 tables",
+          "stages": [
+            {
+              "name": "catalog inspection (native SQL + decoding + consistency checks)",
+              "meanMs": 41.85519583333333,
+              "medianMs": 39.777900000000045,
+              "p99Ms": 59.75529999999981,
+              "relativeMarginOfErrorPercent": 5.811895193881783,
+              "sampleCount": 24
+            },
+            {
+              "name": "planning (captured catalog, no SQL)",
+              "meanMs": 5.758445977011497,
+              "medianMs": 5.060800000000199,
+              "p99Ms": 12.281299999999646,
+              "relativeMarginOfErrorPercent": 5.530768363666415,
+              "sampleCount": 174
+            },
+            {
+              "name": "lowering (captured plan, no SQL)",
+              "meanMs": 0.35840168398423966,
+              "medianMs": 0.3247000000001208,
+              "p99Ms": 0.6718000000000757,
+              "relativeMarginOfErrorPercent": 0.9737841966588742,
+              "sampleCount": 2791
+            },
+            {
+              "name": "public plan()",
+              "meanMs": 50.537220000000346,
+              "medianMs": 50.291549999999916,
+              "p99Ms": 59.17590000000018,
+              "relativeMarginOfErrorPercent": 2.6992577230287833,
+              "sampleCount": 20
+            },
+            {
+              "name": "public dryRun()",
+              "meanMs": 63.534324999999896,
+              "medianMs": 65.71274999999878,
+              "p99Ms": 73.37229999999909,
+              "relativeMarginOfErrorPercent": 5.4019928467749825,
+              "sampleCount": 20
+            },
+            {
+              "name": "public execute()",
+              "meanMs": 104.2713499999998,
+              "medianMs": 103.58489999999892,
+              "p99Ms": 120.53279999999904,
+              "relativeMarginOfErrorPercent": 3.043509666773727,
+              "sampleCount": 20
+            }
+          ]
+        }
+      ],
+      "confirmation": [
+        {
+          "workload": "SQLite matching schema / 1 tables",
+          "stages": [
+            {
+              "name": "catalog inspection (native SQL + decoding + consistency checks)",
+              "meanMs": 0.4820476144578284,
+              "medianMs": 0.41380000000026484,
+              "p99Ms": 2.2242999999998574,
+              "relativeMarginOfErrorPercent": 2.442753670695351,
+              "sampleCount": 2075
+            },
+            {
+              "name": "planning (captured catalog, no SQL)",
+              "meanMs": 0.0247019588469256,
+              "medianMs": 0.02050000000053842,
+              "p99Ms": 0.08280000000013388,
+              "relativeMarginOfErrorPercent": 0.7558908957111994,
+              "sampleCount": 40483
+            },
+            {
+              "name": "lowering (captured plan, no SQL)",
+              "meanMs": 0.004243046928039291,
+              "medianMs": 0.0036000000000058208,
+              "p99Ms": 0.00889999999981228,
+              "relativeMarginOfErrorPercent": 0.4978876005810982,
+              "sampleCount": 235680
+            },
+            {
+              "name": "public plan()",
+              "meanMs": 0.7798753702260179,
+              "medianMs": 0.6873999999997977,
+              "p99Ms": 3.615700000000288,
+              "relativeMarginOfErrorPercent": 2.998192297346808,
+              "sampleCount": 1283
+            },
+            {
+              "name": "public dryRun()",
+              "meanMs": 0.8152603096984555,
+              "medianMs": 0.7134999999998399,
+              "p99Ms": 3.665499999999156,
+              "relativeMarginOfErrorPercent": 3.049244169967603,
+              "sampleCount": 1227
+            },
+            {
+              "name": "public execute()",
+              "meanMs": 2.1077808421052606,
+              "medianMs": 1.8482999999996537,
+              "p99Ms": 6.482700000000477,
+              "relativeMarginOfErrorPercent": 3.671689317766154,
+              "sampleCount": 475
+            }
+          ]
+        },
+        {
+          "workload": "SQLite matching schema / 10 tables",
+          "stages": [
+            {
+              "name": "catalog inspection (native SQL + decoding + consistency checks)",
+              "meanMs": 8.878257522123906,
+              "medianMs": 8.358100000001286,
+              "p99Ms": 14.475200000000768,
+              "relativeMarginOfErrorPercent": 4.346321561338872,
+              "sampleCount": 113
+            },
+            {
+              "name": "planning (captured catalog, no SQL)",
+              "meanMs": 1.1549448036951262,
+              "medianMs": 1.026600000000144,
+              "p99Ms": 2.2906000000002678,
+              "relativeMarginOfErrorPercent": 2.132269444039742,
+              "sampleCount": 866
+            },
+            {
+              "name": "lowering (captured plan, no SQL)",
+              "meanMs": 0.05887376074414518,
+              "medianMs": 0.053299999999580905,
+              "p99Ms": 0.14459999999962747,
+              "relativeMarginOfErrorPercent": 0.5905821518398375,
+              "sampleCount": 16986
+            },
+            {
+              "name": "public plan()",
+              "meanMs": 9.766050485437006,
+              "medianMs": 9.451199999999517,
+              "p99Ms": 14.420600000001286,
+              "relativeMarginOfErrorPercent": 2.874615518240662,
+              "sampleCount": 103
+            },
+            {
+              "name": "public dryRun()",
+              "meanMs": 9.773784466019615,
+              "medianMs": 9.413399999997637,
+              "p99Ms": 14.474899999997433,
+              "relativeMarginOfErrorPercent": 2.633315727216946,
+              "sampleCount": 103
+            },
+            {
+              "name": "public execute()",
+              "meanMs": 20.36526799999949,
+              "medianMs": 19.88785000000098,
+              "p99Ms": 27.770300000000134,
+              "relativeMarginOfErrorPercent": 3.234653064974051,
+              "sampleCount": 50
+            }
+          ]
+        },
+        {
+          "workload": "SQLite matching schema / 50 tables",
+          "stages": [
+            {
+              "name": "catalog inspection (native SQL + decoding + consistency checks)",
+              "meanMs": 35.85133928571447,
+              "medianMs": 35.65875000000051,
+              "p99Ms": 44.43689999999697,
+              "relativeMarginOfErrorPercent": 2.097686362096779,
+              "sampleCount": 28
+            },
+            {
+              "name": "planning (captured catalog, no SQL)",
+              "meanMs": 4.935864532019819,
+              "medianMs": 4.796399999999267,
+              "p99Ms": 7.5715000000018335,
+              "relativeMarginOfErrorPercent": 1.8443650793909723,
+              "sampleCount": 203
+            },
+            {
+              "name": "lowering (captured plan, no SQL)",
+              "meanMs": 0.43739632706598786,
+              "medianMs": 0.4055000000007567,
+              "p99Ms": 0.9369000000006054,
+              "relativeMarginOfErrorPercent": 1.3911651439887909,
+              "sampleCount": 2287
+            },
+            {
+              "name": "public plan()",
+              "meanMs": 52.311394999999905,
+              "medianMs": 52.55419999999867,
+              "p99Ms": 60.45720000000074,
+              "relativeMarginOfErrorPercent": 3.985065365333116,
+              "sampleCount": 20
+            },
+            {
+              "name": "public dryRun()",
+              "meanMs": 49.409842857142,
+              "medianMs": 48.83060000000114,
+              "p99Ms": 58.69550000000163,
+              "relativeMarginOfErrorPercent": 2.9027913428145773,
+              "sampleCount": 21
+            },
+            {
+              "name": "public execute()",
+              "meanMs": 102.95764499999987,
+              "medianMs": 98.35775000000103,
+              "p99Ms": 123.89679999999862,
+              "relativeMarginOfErrorPercent": 4.872246171335282,
+              "sampleCount": 20
+            }
+          ]
+        }
+      ]
+    },
+    "changingWorkloads": {
+      "before": [
+        {
+          "workload": "SQLite changing schema",
+          "stages": [
+            {
+              "name": "create 10 tables",
+              "meanMs": 14.176580281690086,
+              "medianMs": 13.685299999999643,
+              "p99Ms": 23.033300000000054,
+              "relativeMarginOfErrorPercent": 3.603436190476871,
+              "sampleCount": 71
+            },
+            {
+              "name": "add nullable column / 1000 rows",
+              "meanMs": 2.9180434402331827,
+              "medianMs": 2.717000000000553,
+              "p99Ms": 5.068500000000313,
+              "relativeMarginOfErrorPercent": 1.9708363775078304,
+              "sampleCount": 343
+            },
+            {
+              "name": "rebuild nullable column / 1000 rows",
+              "meanMs": 3.6930490774908167,
+              "medianMs": 3.4794999999994616,
+              "p99Ms": 6.1207999999987805,
+              "relativeMarginOfErrorPercent": 1.9502870901528073,
+              "sampleCount": 271
+            }
+          ]
+        },
+        {
+          "workload": "PostgreSQL changing schema",
+          "stages": [
+            {
+              "name": "create 10 tables",
+              "meanMs": 188.77725500000042,
+              "medianMs": 184.9642500000009,
+              "p99Ms": 240.64950000000135,
+              "relativeMarginOfErrorPercent": 4.516646735258969,
+              "sampleCount": 20
+            },
+            {
+              "name": "add nullable column / 1000 rows",
+              "meanMs": 119.33806499999973,
+              "medianMs": 105.70639999999912,
+              "p99Ms": 171.48559999999998,
+              "relativeMarginOfErrorPercent": 9.043407833270793,
+              "sampleCount": 20
+            }
+          ]
+        }
+      ],
+      "after": [
+        {
+          "workload": "SQLite changing schema",
+          "stages": [
+            {
+              "name": "create 10 tables",
+              "meanMs": 12.64417249999995,
+              "medianMs": 12.382399999999734,
+              "p99Ms": 17.401100000000042,
+              "relativeMarginOfErrorPercent": 2.302677845872685,
+              "sampleCount": 80
+            },
+            {
+              "name": "add nullable column / 1000 rows",
+              "meanMs": 3.5553854609929174,
+              "medianMs": 3.1831499999998414,
+              "p99Ms": 7.383100000000013,
+              "relativeMarginOfErrorPercent": 3.559517954606662,
+              "sampleCount": 282
+            },
+            {
+              "name": "rebuild nullable column / 1000 rows",
+              "meanMs": 3.842081609195399,
+              "medianMs": 3.5898999999990338,
+              "p99Ms": 5.866600000001199,
+              "relativeMarginOfErrorPercent": 2.0911983437863313,
+              "sampleCount": 261
+            }
+          ]
+        },
+        {
+          "workload": "PostgreSQL changing schema",
+          "stages": [
+            {
+              "name": "create 10 tables",
+              "meanMs": 198.9773850000003,
+              "medianMs": 189.76294999999936,
+              "p99Ms": 268.3250000000007,
+              "relativeMarginOfErrorPercent": 6.851482214419542,
+              "sampleCount": 20
+            },
+            {
+              "name": "add nullable column / 1000 rows",
+              "meanMs": 114.38856000000014,
+              "medianMs": 110.0319500000005,
+              "p99Ms": 150.48729999999705,
+              "relativeMarginOfErrorPercent": 5.486918506550139,
+              "sampleCount": 20
+            }
+          ]
+        }
+      ],
+      "repeatedBefore": [
+        {
+          "workload": "SQLite changing schema",
+          "stages": [
+            {
+              "name": "create 10 tables",
+              "meanMs": 18.020585714285737,
+              "medianMs": 18.214050000000043,
+              "p99Ms": 28.29489999999987,
+              "relativeMarginOfErrorPercent": 4.543474938978355,
+              "sampleCount": 56
+            },
+            {
+              "name": "add nullable column / 1000 rows",
+              "meanMs": 2.8841697406340203,
+              "medianMs": 2.701799999999821,
+              "p99Ms": 5.30159999999978,
+              "relativeMarginOfErrorPercent": 2.204893335830319,
+              "sampleCount": 347
+            },
+            {
+              "name": "rebuild nullable column / 1000 rows",
+              "meanMs": 3.8336065134099533,
+              "medianMs": 3.5992000000005646,
+              "p99Ms": 6.241100000001097,
+              "relativeMarginOfErrorPercent": 2.274090143771196,
+              "sampleCount": 261
+            }
+          ]
+        }
+      ],
+      "repeatedAfter": [
+        {
+          "workload": "SQLite changing schema",
+          "stages": [
+            {
+              "name": "create 10 tables",
+              "meanMs": 13.17696578947375,
+              "medianMs": 12.666200000000345,
+              "p99Ms": 23.351300000000265,
+              "relativeMarginOfErrorPercent": 3.785224374575598,
+              "sampleCount": 76
+            },
+            {
+              "name": "add nullable column / 1000 rows",
+              "meanMs": 2.9042075362318904,
+              "medianMs": 2.717799999998533,
+              "p99Ms": 4.941100000000006,
+              "relativeMarginOfErrorPercent": 2.1113870656721456,
+              "sampleCount": 345
+            },
+            {
+              "name": "rebuild nullable column / 1000 rows",
+              "meanMs": 3.6088348920863003,
+              "medianMs": 3.4625999999998385,
+              "p99Ms": 5.289600000000064,
+              "relativeMarginOfErrorPercent": 1.4617043302631891,
+              "sampleCount": 278
+            }
+          ]
+        }
+      ]
+    },
+    "conclusions": [
+      "Clear reduction in 50-table SQLite catalog and no-op execution time",
+      "Small add-column slowdown was not reproduced in the controlled repeat",
+      "Creation timings vary between runs; do not infer a portable percentage",
+      "PostgreSQL code is unchanged; its measurements establish workload baselines only"
+    ]
+  }
 }

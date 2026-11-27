@@ -65,15 +65,53 @@ catalog inspection at 90.19 ms before and 75.55 ms after the change. Public no-o
 execution measured 192.18 ms before and 177.02 ms after. Each case used 20 samples,
 with relative margins of error of approximately 3–4%.
 
-These
-measurements guide the next experiment, rather than defining portable latency
+These measurements guide the next experiment, rather than defining portable latency
 targets. Repeat comparisons on the same idle machine and database service.
 Compare error bounds and repeat promising changes before keeping them.
 
+## Changing-schema workloads
+
+```sh
+pnpm bench:migrations tests/benchmarks/migrationChanges.bench.ts --outputJson .benchmarks/changes.json
+```
+
+Both dialects measure creation of ten related tables and addition of a nullable
+column to a table with 1,000 existing rows. SQLite also measures a table rebuild
+that removes a NOT NULL constraint while preserving an index and all 1,000 rows.
+
+Every timed iteration gets a fresh isolated fixture, including warmup iterations.
+Preparation creates the previous physical schema directly and inserts known
+values. A preflight assertion checks that the expected semantic change is still
+pending. Only public `execute()` is timed. Postflight assertions check an empty
+Migration Plan, every retained id/value pair, and NULL values in the added column.
+Setup, verification, and cleanup remain outside the measured time. The suite
+installs Tinybench's per-iteration task hooks through its cycle setup callback.
+
+## Subsequent hill climb
+
+A CPU profile of the 50-table SQLite catalog identified two remaining costs:
+
+- Reserved-name normalization used `filter` with `findIndex`, repeatedly folding
+  and comparing the same names. A map now deduplicates in one pass and sorts the
+  cached comparison keys. First-observed entries and collision diagnostics remain
+  unchanged. The map lives only for one catalog observation.
+- Index decoding searched schema definitions for automatic primary-key and unique
+  indexes even though those paths never used the result. Only authored indexes
+  now perform that lookup, with the requested comparison key computed once.
+
+The result summary keeps the committed baseline, each candidate, and confirmation
+runs separately. Small-workload fluctuations are recorded rather than treated as
+proof that an unrelated path improved. PostgreSQL runtime code is unchanged.
+
+Against commit `f2a7d00`, the combined candidate reduced the 50-table SQLite
+catalog mean from 75.08 ms to 41.86 ms and no-op execution from 185.46 ms to
+104.27 ms. A confirmation run measured 35.85 ms and 102.96 ms respectively.
+These are local results. The smaller add-column workload was approximately
+unchanged in the controlled repeat. Creation timings varied between runs.
+
 ## Further workloads
 
-This initial baseline does not measure fresh database creation, incremental DDL,
-populated SQLite rebuilds, retained rename intent, concurrent index builds,
+The suite does not yet measure retained rename intent, concurrent index builds,
 file-backed durability, or competing migration clients. Add separate workloads
 for these cases before making performance claims about them. Changing workloads
 must reset native storage outside each timed operation and verify data
