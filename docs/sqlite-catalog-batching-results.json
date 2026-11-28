@@ -1,0 +1,612 @@
+{
+  "recordedAt": "2026-11-28T00:28:52.637710+00:00",
+  "baselineCommit": "3d820a9",
+  "candidate": [
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 57.636099999999985,
+          "medianMs": 57.599249999999984,
+          "relativeMarginOfErrorPercent": 3.050490528012385,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 7.77662015503874,
+          "medianMs": 7.127799999999297,
+          "relativeMarginOfErrorPercent": 3.362765897591944,
+          "sampleCount": 129
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 155.37140499999995,
+          "medianMs": 150.3099000000002,
+          "relativeMarginOfErrorPercent": 5.453178897534884,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "environment": {
+    "node": "v24.12.0",
+    "platform": "win32",
+    "sqlite": "3.50.4"
+  },
+  "methodology": {
+    "workload": "100-table graph, one real nullable-column addition, 1000 populated rows",
+    "verification": "Full native catalog snapshots compared for equality before paired timing; reset, convergence and every stored value checked outside timed public executions",
+    "paired": "Two actual catalog modules differing only in acquisition code, same native fixture and session path; five warmup pairs then 30 measured pairs per stage, alternating order",
+    "singleton": "Separate one-table matching-schema control, ten warmup pairs then 100 measured pairs; no-op public execution",
+    "sampled": "Independent catalog, captured planning, and public execution cases; 300ms warmup, 1000ms minimum, at least 20 samples",
+    "limits": [
+      "Warmed in-memory native SQLite; no file durability claim",
+      "Paired saving intervals are diagnostic t intervals, not portable latency bounds",
+      "Sampled runs are separate processes and can be noisy",
+      "Singleton control does not establish a public gain or a material regression",
+      "No native SQLite 3.37 server or custom lowered parameter limits tested",
+      "PostgreSQL runtime is unchanged"
+    ]
+  },
+  "protocol": {
+    "maxTablesPerBatch": 128,
+    "singletonParameters": ["table", "main"],
+    "sameKindOnly": ["table_xinfo", "index_list", "foreign_key_list"],
+    "indexMembers": "Per-index index_xinfo acquisition is unchanged",
+    "scope": "Owned table columns/foreign keys only; index inventories also cover existing name reservations",
+    "errors": "Payload decoders retain per-table first-error order. Unassignable initial routing withholds affected batch relations; final routing errors invalidate observation. Driver awaits remain outside metadata parser catches.",
+    "consistency": "Initial and repeated observations issue fresh reads; reservation index inventory is independently checked; no cross-observation cache"
+  },
+  "baseline": [
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 64.67722999999998,
+          "medianMs": 61.19249999999988,
+          "relativeMarginOfErrorPercent": 5.066255169911045,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 9.815700980392096,
+          "medianMs": 9.380399999999554,
+          "relativeMarginOfErrorPercent": 4.988858791174308,
+          "sampleCount": 102
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 165.68651000000017,
+          "medianMs": 163.60150000000067,
+          "relativeMarginOfErrorPercent": 2.360692005760048,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "confirmation": [
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 57.53037000000002,
+          "medianMs": 55.59604999999988,
+          "relativeMarginOfErrorPercent": 4.558329297212496,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 8.437977310924419,
+          "medianMs": 7.78269999999975,
+          "relativeMarginOfErrorPercent": 3.2106875851973236,
+          "sampleCount": 119
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 141.7543200000003,
+          "medianMs": 138.41165,
+          "relativeMarginOfErrorPercent": 2.496355187175319,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "actualPairedSummary": [
+    {
+      "stage": "catalog",
+      "pairs": 30,
+      "baselineMeanMs": 62.56850333333345,
+      "candidateMeanMs": 55.94763999999993,
+      "elapsedReductionPercent": 10.581783134656265,
+      "meanPairedSavingMs": 6.6208633333335305,
+      "pairedSaving95PercentIntervalMs": [4.6792536746363655, 8.562472992030695]
+    },
+    {
+      "stage": "execute",
+      "pairs": 30,
+      "baselineMeanMs": 162.21085333333292,
+      "candidateMeanMs": 141.78887333333302,
+      "elapsedReductionPercent": 12.589774099784833,
+      "meanPairedSavingMs": 20.421979999999895,
+      "pairedSaving95PercentIntervalMs": [16.548145274213955, 24.295814725785835]
+    }
+  ],
+  "actualPairedSamples": [
+    {
+      "stage": "catalog",
+      "pair": 0,
+      "baselineMs": 63.95659999999998,
+      "candidateMs": 59.839300000000094
+    },
+    {
+      "stage": "catalog",
+      "pair": 1,
+      "baselineMs": 63.08430000000044,
+      "candidateMs": 63.891099999999824
+    },
+    {
+      "stage": "catalog",
+      "pair": 2,
+      "baselineMs": 61.79800000000023,
+      "candidateMs": 58.64730000000009
+    },
+    {
+      "stage": "catalog",
+      "pair": 3,
+      "baselineMs": 60.44579999999996,
+      "candidateMs": 53.510699999999815
+    },
+    {
+      "stage": "catalog",
+      "pair": 4,
+      "baselineMs": 60.70880000000034,
+      "candidateMs": 55.1253999999999
+    },
+    {
+      "stage": "catalog",
+      "pair": 5,
+      "baselineMs": 75.35680000000002,
+      "candidateMs": 56.367399999999634
+    },
+    {
+      "stage": "catalog",
+      "pair": 6,
+      "baselineMs": 64.63470000000007,
+      "candidateMs": 55.50999999999976
+    },
+    {
+      "stage": "catalog",
+      "pair": 7,
+      "baselineMs": 65.50379999999996,
+      "candidateMs": 59.21979999999985
+    },
+    {
+      "stage": "catalog",
+      "pair": 8,
+      "baselineMs": 67.75880000000006,
+      "candidateMs": 57.44840000000022
+    },
+    {
+      "stage": "catalog",
+      "pair": 9,
+      "baselineMs": 62.51060000000052,
+      "candidateMs": 57.02979999999934
+    },
+    {
+      "stage": "catalog",
+      "pair": 10,
+      "baselineMs": 76.4988000000003,
+      "candidateMs": 56.37079999999969
+    },
+    {
+      "stage": "catalog",
+      "pair": 11,
+      "baselineMs": 60.595800000000054,
+      "candidateMs": 54.20430000000033
+    },
+    {
+      "stage": "catalog",
+      "pair": 12,
+      "baselineMs": 58.76860000000033,
+      "candidateMs": 53.760299999999916
+    },
+    {
+      "stage": "catalog",
+      "pair": 13,
+      "baselineMs": 58.992699999999786,
+      "candidateMs": 52.410799999999654
+    },
+    {
+      "stage": "catalog",
+      "pair": 14,
+      "baselineMs": 59.25560000000041,
+      "candidateMs": 51.367599999999584
+    },
+    {
+      "stage": "catalog",
+      "pair": 15,
+      "baselineMs": 56.801800000000185,
+      "candidateMs": 53.253999999999905
+    },
+    {
+      "stage": "catalog",
+      "pair": 16,
+      "baselineMs": 59.48660000000018,
+      "candidateMs": 53.784599999999955
+    },
+    {
+      "stage": "catalog",
+      "pair": 17,
+      "baselineMs": 59.6226000000006,
+      "candidateMs": 51.596299999999246
+    },
+    {
+      "stage": "catalog",
+      "pair": 18,
+      "baselineMs": 57.534200000000055,
+      "candidateMs": 53.06450000000041
+    },
+    {
+      "stage": "catalog",
+      "pair": 19,
+      "baselineMs": 58.278299999999945,
+      "candidateMs": 51.829899999999725
+    },
+    {
+      "stage": "catalog",
+      "pair": 20,
+      "baselineMs": 60.3131999999996,
+      "candidateMs": 54.778699999999844
+    },
+    {
+      "stage": "catalog",
+      "pair": 21,
+      "baselineMs": 59.66069999999945,
+      "candidateMs": 53.1875
+    },
+    {
+      "stage": "catalog",
+      "pair": 22,
+      "baselineMs": 58.98080000000027,
+      "candidateMs": 55.1292999999996
+    },
+    {
+      "stage": "catalog",
+      "pair": 23,
+      "baselineMs": 56.95690000000013,
+      "candidateMs": 53.05419999999958
+    },
+    {
+      "stage": "catalog",
+      "pair": 24,
+      "baselineMs": 60.084499999999935,
+      "candidateMs": 54.65549999999985
+    },
+    {
+      "stage": "catalog",
+      "pair": 25,
+      "baselineMs": 60.97990000000027,
+      "candidateMs": 57.443600000000515
+    },
+    {
+      "stage": "catalog",
+      "pair": 26,
+      "baselineMs": 71.04030000000057,
+      "candidateMs": 56.95259999999962
+    },
+    {
+      "stage": "catalog",
+      "pair": 27,
+      "baselineMs": 66.18589999999949,
+      "candidateMs": 73.59740000000056
+    },
+    {
+      "stage": "catalog",
+      "pair": 28,
+      "baselineMs": 70.29790000000048,
+      "candidateMs": 56.498500000000604
+    },
+    {
+      "stage": "catalog",
+      "pair": 29,
+      "baselineMs": 60.96180000000004,
+      "candidateMs": 54.899600000000646
+    },
+    {
+      "stage": "execute",
+      "pair": 0,
+      "baselineMs": 157.66879999999946,
+      "candidateMs": 138.37209999999868
+    },
+    {
+      "stage": "execute",
+      "pair": 1,
+      "baselineMs": 160.3750999999993,
+      "candidateMs": 138.22549999999865
+    },
+    {
+      "stage": "execute",
+      "pair": 2,
+      "baselineMs": 156.70539999999892,
+      "candidateMs": 137.2511999999988
+    },
+    {
+      "stage": "execute",
+      "pair": 3,
+      "baselineMs": 157.72849999999926,
+      "candidateMs": 135.27289999999994
+    },
+    {
+      "stage": "execute",
+      "pair": 4,
+      "baselineMs": 160.68089999999938,
+      "candidateMs": 145.95789999999943
+    },
+    {
+      "stage": "execute",
+      "pair": 5,
+      "baselineMs": 156.5082999999995,
+      "candidateMs": 149.23500000000058
+    },
+    {
+      "stage": "execute",
+      "pair": 6,
+      "baselineMs": 189.67129999999997,
+      "candidateMs": 142.6175000000003
+    },
+    {
+      "stage": "execute",
+      "pair": 7,
+      "baselineMs": 160.744200000001,
+      "candidateMs": 167.41509999999835
+    },
+    {
+      "stage": "execute",
+      "pair": 8,
+      "baselineMs": 160.11559999999918,
+      "candidateMs": 136.5722999999998
+    },
+    {
+      "stage": "execute",
+      "pair": 9,
+      "baselineMs": 163.77800000000025,
+      "candidateMs": 135.82220000000052
+    },
+    {
+      "stage": "execute",
+      "pair": 10,
+      "baselineMs": 157.41589999999997,
+      "candidateMs": 138.1823999999997
+    },
+    {
+      "stage": "execute",
+      "pair": 11,
+      "baselineMs": 153.45399999999972,
+      "candidateMs": 136.1286
+    },
+    {
+      "stage": "execute",
+      "pair": 12,
+      "baselineMs": 159.64649999999892,
+      "candidateMs": 136.78459999999905
+    },
+    {
+      "stage": "execute",
+      "pair": 13,
+      "baselineMs": 162.9899000000005,
+      "candidateMs": 140.28410000000076
+    },
+    {
+      "stage": "execute",
+      "pair": 14,
+      "baselineMs": 161.77640000000065,
+      "candidateMs": 137.51759999999922
+    },
+    {
+      "stage": "execute",
+      "pair": 15,
+      "baselineMs": 164.23309999999947,
+      "candidateMs": 151.6298999999999
+    },
+    {
+      "stage": "execute",
+      "pair": 16,
+      "baselineMs": 164.21900000000096,
+      "candidateMs": 137.0080999999991
+    },
+    {
+      "stage": "execute",
+      "pair": 17,
+      "baselineMs": 166.58589999999822,
+      "candidateMs": 145.83480000000054
+    },
+    {
+      "stage": "execute",
+      "pair": 18,
+      "baselineMs": 156.89789999999994,
+      "candidateMs": 133.84130000000005
+    },
+    {
+      "stage": "execute",
+      "pair": 19,
+      "baselineMs": 167.96039999999994,
+      "candidateMs": 140.90949999999793
+    },
+    {
+      "stage": "execute",
+      "pair": 20,
+      "baselineMs": 170.9346000000005,
+      "candidateMs": 152.78559999999925
+    },
+    {
+      "stage": "execute",
+      "pair": 21,
+      "baselineMs": 165.67629999999917,
+      "candidateMs": 140.0692999999992
+    },
+    {
+      "stage": "execute",
+      "pair": 22,
+      "baselineMs": 163.84739999999874,
+      "candidateMs": 138.05069999999978
+    },
+    {
+      "stage": "execute",
+      "pair": 23,
+      "baselineMs": 168.36899999999878,
+      "candidateMs": 130.41749999999956
+    },
+    {
+      "stage": "execute",
+      "pair": 24,
+      "baselineMs": 157.78189999999813,
+      "candidateMs": 139.7412000000004
+    },
+    {
+      "stage": "execute",
+      "pair": 25,
+      "baselineMs": 155.15620000000126,
+      "candidateMs": 135.54880000000048
+    },
+    {
+      "stage": "execute",
+      "pair": 26,
+      "baselineMs": 161.1273000000001,
+      "candidateMs": 164.03540000000066
+    },
+    {
+      "stage": "execute",
+      "pair": 27,
+      "baselineMs": 156.98089999999866,
+      "candidateMs": 135.3882999999987
+    },
+    {
+      "stage": "execute",
+      "pair": 28,
+      "baselineMs": 157.91179999999804,
+      "candidateMs": 152.09540000000197
+    },
+    {
+      "stage": "execute",
+      "pair": 29,
+      "baselineMs": 169.3850999999995,
+      "candidateMs": 140.67139999999927
+    }
+  ],
+  "nativeQueryCounts": [
+    {
+      "variant": "baseline",
+      "queryCounts": {
+        "coordination": 4,
+        "lifecycle": 6,
+        "catalog": 2602,
+        "ddl": 1
+      }
+    },
+    {
+      "variant": "candidate",
+      "queryCounts": {
+        "coordination": 4,
+        "lifecycle": 6,
+        "catalog": 1216,
+        "ddl": 1
+      }
+    }
+  ],
+  "prototypeTrials": {
+    "rejectedPaddedUnion": [
+      {
+        "stage": "catalog",
+        "pairs": 30,
+        "baselineMeanMs": 67.09088999999999,
+        "candidateMeanMs": 79.66971000000011,
+        "elapsedReductionPercent": -18.748924034246862,
+        "meanPairedSavingMs": -12.578820000000118,
+        "pairedSaving95PercentIntervalMs": [-15.79284952017455, -9.364790479825686]
+      },
+      {
+        "stage": "execute",
+        "pairs": 30,
+        "baselineMeanMs": 168.75016000000056,
+        "candidateMeanMs": 192.11988333333363,
+        "elapsedReductionPercent": -13.848711807640957,
+        "meanPairedSavingMs": -23.36972333333306,
+        "pairedSaving95PercentIntervalMs": [-32.63784635604713, -14.10160031061899]
+      }
+    ],
+    "perKindPrototype": [
+      {
+        "stage": "catalog",
+        "pairs": 30,
+        "baselineMeanMs": 63.48574333333331,
+        "candidateMeanMs": 57.326386666666544,
+        "elapsedReductionPercent": 9.701952506607547,
+        "meanPairedSavingMs": 6.159356666666766,
+        "pairedSaving95PercentIntervalMs": [5.1255711455444155, 7.193142187789117]
+      },
+      {
+        "stage": "execute",
+        "pairs": 30,
+        "baselineMeanMs": 164.2181833333333,
+        "candidateMeanMs": 142.39001999999988,
+        "elapsedReductionPercent": 13.29217196918211,
+        "meanPairedSavingMs": 21.828163333333396,
+        "pairedSaving95PercentIntervalMs": [16.18952037989721, 27.466806286769582]
+      }
+    ]
+  },
+  "singletonControl": [
+    {
+      "stage": "catalog",
+      "pairs": 100,
+      "baselineMeanMs": 0.582329999999979,
+      "candidateMeanMs": 0.6459709999999632,
+      "elapsedReductionPercent": -10.928683049127885,
+      "meanPairedSavingMs": -0.06364099999998415,
+      "pairedSaving95PercentIntervalMs": [-0.13683787508922507, 0.00955587508925676]
+    },
+    {
+      "stage": "execute",
+      "pairs": 100,
+      "baselineMeanMs": 2.129349000000025,
+      "candidateMeanMs": 2.152805000000044,
+      "elapsedReductionPercent": -1.1015573304338,
+      "meanPairedSavingMs": -0.02345600000001923,
+      "pairedSaving95PercentIntervalMs": [-0.21396046175199468, 0.1670484617519562]
+    }
+  ],
+  "initialSingletonCteTrial": {
+    "status": "Rejected; added a singleton legacy-query path",
+    "summaryOnly": true,
+    "catalogBeforeMs": 0.5498199999999815,
+    "catalogAfterMs": 0.6285160000000269,
+    "executeBeforeMs": 1.834211999999984,
+    "executeAfterMs": 2.075696999999973
+  },
+  "verification": {
+    "catalogUnitTests": 67,
+    "nativeCatalogTests": 34,
+    "fullUnit": {
+      "files": 116,
+      "passed": 2430
+    },
+    "sqliteIntegration": {
+      "files": 34,
+      "passed": 322,
+      "workers": 1
+    },
+    "addedNativeCases": [
+      "129-table batch boundary including empty inventories and quoted/dotted names",
+      "Payload error local to non-first table",
+      "Missing batch owner",
+      "Unexpected owner outside request",
+      "Member changed on second observation",
+      "Driver invariant identity on first observation",
+      "Driver invariant identity on second observation"
+    ],
+    "fixtureAdjustment": "Existing scalar-row fixture mutations are adapted to the batch envelope. Initial native run exposed one injected UNIQUE row missing its new owner envelope; fixed the injector, with original assertions retained."
+  }
+}
