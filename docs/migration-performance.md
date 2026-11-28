@@ -390,6 +390,57 @@ acquisition failures and consistency evidence.
 Verification passed all 2,430 unit tests and all 136 PostgreSQL integration tests,
 plus typechecking, type-aware lint, and formatting.
 
+## SQLite catalog acquisition batches
+
+SQLite now reads columns, index inventories, and foreign-key inventories in
+same-kind batches of at most 128 table names. Names remain bound parameters,
+including quoted and dotted names. Each response carries its requested owner;
+known empty inventories are retained explicitly. Singleton targets use the
+original PRAGMA query shape, avoiding unnecessary CTE overhead. The queries do
+not require SQLite JSON functions.
+
+The existing field decoders still run in their original per-table order. Payload
+errors remain local to their relation. An initial response whose owner cannot
+be determined withholds the affected batch rather than assigning it elsewhere;
+invalid final ownership evidence invalidates the observation. Driver awaits are
+outside parser catches, preserving driver failures by identity. Native tests
+exercise both the initial and repeated-read failure paths.
+
+Every consistency observation performs fresh reads, including the separate
+reservation-index check. Per-index `index_xinfo` reads, ownership, lowering,
+coordination, and final convergence checks remain intact. There is no catalog
+cache across observations or invocations.
+
+The [batching results](sqlite-catalog-batching-results.json) compare `3d820a9` with
+this change. An initial padded UNION prototype matched native catalog evidence
+but was slower, and was rejected. A same-kind prototype improved timing without
+wide rows. The actual implementation was then compared with the original module
+against the same 100-table native fixture. Full catalog snapshots matched before
+timing. Five warmup pairs preceded 30 measured pairs per stage, alternating order.
+Public execution performed a real nullable-column addition; reset, convergence,
+and checks of all 1,000 stored rows were outside timing.
+
+Paired catalog acquisition averaged 62.57 ms before and 55.95 ms after. Public
+execution averaged 162.21 and 141.79 ms. Their diagnostic paired-saving intervals
+were 4.68-8.56 ms and 16.55-24.30 ms respectively. A separate traced execution
+counted 2,602 catalog queries before and 1,216 after; coordination, lifecycle,
+and DDL counts were unchanged. Batching reduces statement dispatches while
+retaining the underlying metadata observations.
+
+Separate-process public execution measured 165.69 ms before, 155.37 ms in the
+first candidate run, and 141.75 ms in the final confirmation. The first candidate
+was noisier; the paired result is the stronger evidence. A one-table control
+motivated the singleton path. Its final public timing difference was within
+measurement noise; no small-schema gain is claimed. These are warmed in-memory
+SQLite 3.50.4 measurements, not file-backed durability or portable latency targets.
+
+Verification passed all 2,430 unit tests and 322 SQLite integration tests. Native
+cases cover 129-table chunk boundaries, empty inventories, quoted/dotted names,
+payload isolation, missing and unexpected owners, changed second observations,
+and driver invariant failures by identity. Existing scalar fixture responses are
+packed into the batch envelope for unit tests; native tests execute the actual
+batched SQL. Typechecking, type-aware lint, and formatting also passed.
+
 ## Further workloads
 
 The suite does not yet measure concurrent index builds, file-backed durability,

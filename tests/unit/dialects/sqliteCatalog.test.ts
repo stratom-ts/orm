@@ -9,9 +9,60 @@ import type {
   CatalogTable,
 } from '@/dialects'
 import type { CatalogColumn } from '@/dialects/catalog'
-import { sqliteCatalog } from '@/dialects/sqlite/catalog'
+import { sqliteCatalog as nativeSqliteCatalog } from '@/dialects/sqlite/catalog'
 import { sqliteDialect } from '@/dialects/sqlite/dialect'
 import { InvariantError } from '@/utils/error'
+
+// Keep relation-specific fixture mutations; native integration tests execute the batched SQL itself.
+const fixtureMetadataSql = {
+  pragma_table_xinfo:
+    'select cid, name, type, "notnull" as column_notnull, dflt_value, pk, hidden from pragma_table_xinfo(?, ?) order by cid, name',
+  pragma_index_list:
+    'select seq, name, "unique", origin, partial from pragma_index_list(?, ?) order by seq, name',
+  pragma_foreign_key_list:
+    'select id, seq, "table", "from", "to", on_update, on_delete, "match" from pragma_foreign_key_list(?, ?) order by id, seq',
+}
+
+/** Packs relation-specific fixture responses into the native batch ownership envelope. */
+function batchedFixtureExecutor(executor: CatalogExecutor): CatalogExecutor {
+  return {
+    async execute(query) {
+      if (!query.sql.startsWith('with requested(')) return executor.execute(query)
+
+      const entry = Object.entries(fixtureMetadataSql).find(([pragma]) =>
+        query.sql.includes(`join ${pragma}(`),
+      )
+
+      if (!entry) throw new Error('Unexpected SQLite fixture batch')
+
+      const rows: unknown[] = []
+      for (const table of query.params) {
+        const observed = await executor.execute({
+          sql: entry[1],
+          params: [table, 'main'],
+        })
+
+        rows.push(
+          ...observed.map((row) => ({
+            ...(row as Record<string, unknown>),
+            catalog_table: table,
+          })),
+        )
+      }
+
+      return rows
+    },
+  }
+}
+
+const sqliteCatalog: typeof nativeSqliteCatalog = {
+  introspectCatalog(executor, request) {
+    return nativeSqliteCatalog.introspectCatalog(
+      batchedFixtureExecutor(executor),
+      request,
+    )
+  },
+}
 
 const rejectsMalformedAndInconsistentIndexObservationsWithStableMessagesData = [
   ['index-invalid-origin', 'Malformed SQLite index_list row 0: invalid origin'],
