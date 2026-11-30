@@ -1,6 +1,6 @@
 {
   "recordedAt": "2026-11-27T10:31:47.257Z",
-  "runtimeCommit": "bea9361",
+  "runtimeCommit": "bea93617427169ab29ff40cadd8414983e6ce9cb",
   "environment": {
     "node": "v24.12.0",
     "platform": "win32",
@@ -390,5 +390,11 @@
     "checks": ["typecheck", "lint", "format", "git diff --check"],
     "runtimeModified": false
   },
-  "nextStep": "A separate design for conditional rename dependency observation, preserving authoritative execution and pending-rename coverage"
+  "nextStep": "A separate design for conditional rename dependency observation, preserving authoritative execution and pending-rename coverage",
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "46fc25659bc7f0589591d62f6bdb77c049bc0898",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
+  }
 }

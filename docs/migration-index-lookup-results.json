@@ -1,6 +1,6 @@
 {
   "recordedAt": "2026-11-27T12:07:56.931042+00:00",
-  "baselineCommit": "6e50969",
+  "baselineCommit": "6e50969d5bfc6e927a6a3fb4847b2b35788cf819",
   "candidate": [
     {
       "workload": "SQLite scaling / 10 tables",
@@ -98,7 +98,9 @@
       "Paired public saving is modest and smaller than the separate-process confirmation",
       "No PostgreSQL runtime change or performance claim",
       "Lowercase ASCII scaling fixture; mixed-case names and malformed evidence verified by tests",
-      "Catalog SQL and consistency reads are unchanged"
+      "Catalog SQL and consistency reads are unchanged",
+      "The 10- and 50-table separate-process candidate runs were slower for catalog acquisition and planning; these measurements do not establish a general latency reduction.",
+      "At 100 tables the separate-process catalog confirmation was 63.16 ms versus 63.34/64.95 ms baseline. Only the paired 100-table diagnostic supports a catalog reduction; do not extrapolate it to smaller schemas."
     ]
   },
   "baseline": [
@@ -644,5 +646,11 @@
       "passed": 2425
     },
     "static": ["typecheck passed", "type-aware lint passed", "format check passed"]
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "2afd6688599e9947ae650262a9cc141496cdf32d",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
   }
 }

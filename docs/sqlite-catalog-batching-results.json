@@ -1,6 +1,6 @@
 {
   "recordedAt": "2026-11-28T00:28:52.637710+00:00",
-  "baselineCommit": "3d820a9",
+  "baselineCommit": "3d820a9950bd01b40884019a2a1e81f90aceb0fb",
   "candidate": [
     {
       "workload": "SQLite scaling / 100 tables",
@@ -608,5 +608,11 @@
       "Driver invariant identity on second observation"
     ],
     "fixtureAdjustment": "Existing scalar-row fixture mutations are adapted to the batch envelope. Initial native run exposed one injected UNIQUE row missing its new owner envelope; fixed the injector, with original assertions retained."
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "aa985187182946c3ba5fd833210d1eb41de66301",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
   }
 }

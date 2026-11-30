@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 
 import { planMigration } from '@/ddl/migrationPlan'
 import type { MigrationColumnRename } from '@/ddl/renameColumn'
+import { hasPendingColumnRenames } from '@/ddl/renameColumn'
 import type { CatalogSnapshot } from '@/dialects/catalog'
 import type { TableHandle } from '@/index'
 import { column, defineTable, postgresDialect } from '@/index'
@@ -62,6 +63,29 @@ function catalog(
 function plan(renames: readonly MigrationColumnRename[], snapshot = catalog()) {
   return planMigration([User], snapshot, postgresDialect, { renames })
 }
+
+it.each([
+  [['id', 'displayName', 'second'], true],
+  [['id', 'fullName', 'second'], false],
+] as const)(
+  'should detect pending storage from %j without lowering the desired graph',
+  (names, pending) => {
+    const planning = {
+      ...postgresDialect,
+      schema: {
+        ...postgresDialect.schema,
+        lowerDesiredSchema() {
+          throw new Error('Dependency preflight must not lower the desired graph')
+        },
+      },
+    }
+
+    const snapshot = catalog([...names])
+    expect(hasPendingColumnRenames(snapshot, planning, { renames: [intent] })).toBe(
+      pending,
+    )
+  },
+)
 
 it('should project without modifying original evidence and use a structured destination target', () => {
   const original = catalog()

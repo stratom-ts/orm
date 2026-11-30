@@ -1,5 +1,29 @@
 # Migration performance
 
+## Measurement provenance
+
+The result files below record successive historical experiments, not one comparison
+of the final PR head against `main`. Their validation counts also belong to the
+individual experiments: the PostgreSQL scalar-lookup pass ran 90 selected unit
+tests and 44 selected native PostgreSQL tests; the later direct-field pass ran
+2,430 full unit tests and 136 full PostgreSQL integration tests.
+
+The original measured revisions are preserved on
+[`benchmarks/migration-performance-history`](https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history).
+Fetch that branch to resolve the original full baseline and candidate SHAs in each
+result file. The PR was subsequently rebased onto a newer `main`; rebased commits
+are not substituted for the revisions actually measured. Baseline runtimes that
+predate a workload need that experiment's benchmark harness carried back without
+changing the runtime under comparison. Local paired diagnostics are described in
+the result files and are not all standalone committed benchmark commands.
+
+On rebased head `e38ff6b`, local verification passed 2,456 unit tests, 323 SQLite
+integration tests, typecheck, lint, and formatting. The local PostgreSQL recheck
+was blocked by ECONNREFUSED with Docker Desktop stopped. GitHub CI subsequently
+passed both PostgreSQL integration jobs (Node 22.5.0 and 24) on that same head:
+[CI run](https://github.com/stratom-ts/orm/actions/runs/46365345543).
+These checks do not rerun or extend the historical performance measurements.
+
 Run the native migration benchmarks separately from correctness tests:
 
 ```sh
@@ -171,10 +195,15 @@ no such claim. A version-neutral JSON-extraction experiment was also recorded
 and rejected because its constraint-query results were inconsistent.
 
 Verification passed 169 unit tests and 201 native tests with one worker. One
-earlier parallel run encountered an advisory-lock conflict in a NOWAIT locking
-test. That file passed in isolation, and the committed revision passed the same
-parallel selection. The transient failure was not reproduced consistently. The
-result summary records the failure and the serial verification separately.
+earlier parallel run encountered a database-wide advisory-lock conflict in a
+NOWAIT relation-lock test. Unique test schemas still share the database-wide
+migration lock. With `lockTimeoutMs: 0`, another worker can cause rejection before
+the intentional relation conflict, including on the final retry after rollback.
+That file passed in isolation, and the committed revision passed the same
+parallel selection, but those passes do not resolve the structural race. The
+result summary records the root-cause analysis and serial verification separately.
+Reliable parallel verification needs test-database isolation or harness
+coordination; this pass does not change production locking.
 
 ## Retained rename investigation
 
@@ -216,8 +245,10 @@ pass addresses the larger retained-intent opportunity below.
 ## Conditional rename dependency observation
 
 Catalog requests can now decide whether wider dependency evidence is needed after
-the normal owned snapshot is complete. The builder uses the existing rename
-resolver for this decision. Destination-only storage skips the wider read; any
+the normal owned snapshot is complete. The builder inspects the original column
+evidence for this decision, using the same active-mapping check as the planner
+without lowering the desired schema graph. The planner still validates the full
+intent set before writes. Destination-only storage skips the wider read; any
 pending rename retains complete dependency observation. Fresh tables also avoid
 unnecessary dependency reads. Every snapshot resolves intent again, including
 the authoritative observation and final convergence check. No result is cached
@@ -323,6 +354,12 @@ with the candidate. Separate-process results were mixed: the first 100-table
 public execution comparison was noisy, including a long candidate outlier. The
 repeat measured 172.53 ms before and 161.98 ms after. These runs alone do not
 establish a precise improvement.
+
+The 10- and 50-table separate-process candidate runs were slower for catalog
+acquisition and planning. At 100 tables the catalog confirmation was 63.16 ms,
+versus 63.34/64.95 ms in the baseline runs. Only the paired 100-table diagnostic
+below supports a catalog reduction. These results do not establish a general
+latency reduction across schema sizes.
 
 A diagnostic therefore alternated original and candidate catalog modules against
 the same 100-table native fixture. The modules differ only in table-proof code.

@@ -1,6 +1,6 @@
 {
   "recordedAt": "2026-11-27T10:15:16.613Z",
-  "baseCommit": "e26f93a",
+  "baseCommit": "e26f93ad954ad8df628a8bcd0a0b9df16775e345",
   "environment": {
     "node": "v24.12.0",
     "platform": "win32",
@@ -514,14 +514,26 @@
     },
     "isolatedMigrationFilePassed": 13,
     "committedRevisionParallelNativeTestsPassed": 201,
-    "note": "The transient parallel failure was not reproduced consistently. No coordination or locking implementation was changed.",
+    "note": "The NOWAIT test remains structurally racy under parallel database-wide migration activity. Serial, isolated, and successful parallel runs are observations, not evidence that this race was fixed. No coordination or locking implementation was changed.",
     "checks": [
       "typecheck",
       "lint",
       "format",
       "package build through integration setup",
       "git diff --check"
-    ]
+    ],
+    "rootCauseAnalysis": {
+      "evidence": "Code inspection of postgres.migration.test.ts and migration/coordination.ts, together with the recorded advisory-lock failure.",
+      "cause": "Unique test schemas share one database-wide migration advisory lock (class 0x7363686d, id 0x6f726d00). lockTimeoutMs: 0 can fail on that lock before reaching the intentional table-lock conflict, including on the final retry after the blocker rolls back.",
+      "limit": "Serial execution removes other test workers in that run, but does not prove isolation from other database clients or repair the parallel race.",
+      "followUp": "Isolate the NOWAIT test in a dedicated database or coordinate the test harness before treating parallel runs as reliable. Changing production coordination is outside this naming experiment."
+    }
   },
-  "conclusion": "Consistent planning CPU improvement; no consistent full PostgreSQL execute latency improvement established"
+  "conclusion": "Consistent planning CPU improvement; no consistent full PostgreSQL execute latency improvement established",
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "bea93617427169ab29ff40cadd8414983e6ce9cb",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
+  }
 }

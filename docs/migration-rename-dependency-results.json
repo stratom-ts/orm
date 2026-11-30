@@ -1,6 +1,6 @@
 {
   "recordedAt": "2026-11-27T11:40:55.868272+00:00",
-  "baselineCommit": "46fc256",
+  "baselineCommit": "46fc25659bc7f0589591d62f6bdb77c049bc0898",
   "candidate": [
     {
       "workload": "SQLite after column rename",
@@ -242,5 +242,11 @@
         "PostgreSQL catalog, migrations, renames, coordination, concurrent indexes, and namespaces"
       ]
     }
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "fb85092327fd5a62eeebbb598886d3aa9ea0431f",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
   }
 }

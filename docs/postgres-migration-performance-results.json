@@ -1,6 +1,6 @@
 {
   "recordedAt": "2026-11-27T09:52:12.057Z",
-  "baseCommit": "23df5cb",
+  "baseCommit": "23df5cb4b8392ff39c4fcd0872377dfad2ac0130",
   "environment": {
     "node": "v24.12.0",
     "platform": "win32",
@@ -694,14 +694,46 @@
     }
   ],
   "validation": {
-    "unitTests": 90,
-    "nativePostgresTests": 44,
+    "scope": "Historical scalar catalog lookup pass, before rebase; not a claim about the current PR head.",
+    "revision": "e26f93ad954ad8df628a8bcd0a0b9df16775e345",
+    "unitTests": {
+      "status": "passed",
+      "count": 90,
+      "scope": "Selected unit tests for this pass, not the full unit suite."
+    },
+    "nativePostgresTests": {
+      "status": "passed",
+      "count": 44,
+      "scope": "Selected native PostgreSQL tests for this pass, not the full PostgreSQL suite."
+    },
     "checks": [
-      "typecheck",
-      "lint",
-      "format",
-      "package build through integration setup",
-      "git diff --check"
-    ]
+      {
+        "name": "typecheck",
+        "status": "passed"
+      },
+      {
+        "name": "lint",
+        "status": "passed"
+      },
+      {
+        "name": "format",
+        "status": "passed"
+      },
+      {
+        "name": "package build through integration setup",
+        "status": "passed"
+      },
+      {
+        "name": "git diff --check",
+        "status": "passed"
+      }
+    ],
+    "laterVerification": "The 136 PostgreSQL integration tests and 2430 full unit tests belong to the later direct-field acquisition pass at 3d820a9, recorded in postgres-catalog-acquisition-results.json."
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "e26f93ad954ad8df628a8bcd0a0b9df16775e345",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
   }
 }

@@ -34,7 +34,17 @@ export function queueCleanup(close: () => Promise<void>): void {
 
 /** Releases the prior cycle before another starts, including after the final benchmark. */
 export async function drainCleanup(): Promise<void> {
-  for (const close of cleanup.splice(0)) await close()
+  const failures: unknown[] = []
+  for (const close of cleanup.splice(0)) {
+    try {
+      await close()
+    } catch (cause) {
+      failures.push(cause)
+    }
+  }
+
+  if (failures.length)
+    throw new AggregateError(failures, 'Migration benchmark cleanup failed')
 }
 
 /** Eight columns, two indexes, and a foreign key per non-root table. */
@@ -97,18 +107,24 @@ export async function postgresFixture(
   })
 
   await admin.connect()
-  const connector = postgresql({ url: process.env.POSTGRESQL_URL })
   const registrationDefault = [{ role: 'schema' as const, spelling: schema }]
-  const db = createDatabase({ connector, schemas, defaultNamespace: registrationDefault })
+  let db: Db | undefined
   try {
+    const connector = postgresql({ url: process.env.POSTGRESQL_URL })
+    db = createDatabase({ connector, schemas, defaultNamespace: registrationDefault })
     await admin.query(`create schema "${schema}"`)
     await admin.query(`set search_path to "${schema}"`)
   } catch (cause) {
-    await db.close()
-    await admin.end()
+    try {
+      await db?.close()
+    } finally {
+      await admin.end()
+    }
+
     throw cause
   }
 
+  const fixtureDb = db
   return {
     db,
     registrationDefault,
@@ -120,7 +136,7 @@ export async function postgresFixture(
     },
     async close() {
       try {
-        await db.close()
+        await fixtureDb.close()
       } finally {
         try {
           await admin.query(`drop schema "${schema}" cascade`)

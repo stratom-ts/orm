@@ -452,7 +452,7 @@
     }
   ],
   "hillClimb": {
-    "baseCommit": "f2a7d00",
+    "baseCommit": "f2a7d0008881d0f7efa12276d112e9f95d5907c7",
     "recordedAt": "2026-11-27T05:40:42.528Z",
     "profileFindings": [
       "Quadratic normalizeNameReservations callback was the largest sampled JavaScript cost",
@@ -958,7 +958,14 @@
       "Clear reduction in 50-table SQLite catalog and no-op execution time",
       "Small add-column slowdown was not reproduced in the controlled repeat",
       "Creation timings vary between runs; do not infer a portable percentage",
-      "PostgreSQL code is unchanged; its measurements establish workload baselines only"
-    ]
+      "PostgreSQL was unchanged only during these initial SQLite passes (9244f18 through 23df5cb); these PostgreSQL samples are controls. Later PostgreSQL SQL changes are measured separately in postgres-migration-performance-results.json and postgres-catalog-acquisition-results.json."
+    ],
+    "candidateRevision": "23df5cb4b8392ff39c4fcd0872377dfad2ac0130"
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "f2a7d0008881d0f7efa12276d112e9f95d5907c7",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
   }
 }

@@ -1,6 +1,6 @@
 {
   "recordedAt": "2026-11-27T11:57:36.216923+00:00",
-  "baselineCommit": "fb85092",
+  "baselineCommit": "fb85092327fd5a62eeebbb598886d3aa9ea0431f",
   "candidate": "Return identifiers without uppercase ASCII unchanged; preserve the existing SQLite folding path otherwise",
   "environment": {
     "node": "v24.12.0",
@@ -596,5 +596,11 @@
       "100-table before/after repeats passed on both engines",
       "Final queued-cleanup path verified at 10 tables on both engines"
     ]
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "6e50969d5bfc6e927a6a3fb4847b2b35788cf819",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
   }
 }

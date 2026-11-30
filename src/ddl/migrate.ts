@@ -466,7 +466,7 @@ async function observeMigrationPlan(
 
   const observeRenameDependencies = (snapshot: CatalogSnapshot) => {
     try {
-      return hasPendingColumnRenames(schemas, snapshot, migration.planning, planOptions)
+      return hasPendingColumnRenames(snapshot, migration.planning, planOptions)
     } catch (cause) {
       throw phaseError(migrationPlanningError(cause), 'planning', mode)
     }

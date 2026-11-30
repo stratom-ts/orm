@@ -27,14 +27,28 @@ type RenameOptions = {
   renames?: readonly MigrationColumnRename[]
 }
 
-/** Resolves intent against owned storage before requesting wider dependency evidence. */
+/** Checks observed columns only; the planner validates the full intent set before writes. */
 function hasPendingColumnRenames(
-  schemas: readonly TableHandle[],
   catalog: CatalogSnapshot,
   planning: MigrationPlanningContext,
   options: RenameOptions,
 ): boolean {
-  return new RenameProjection(schemas, catalog, planning, options).resolve().length > 0
+  const identities = planning.identity.create({
+    context: catalog.namespaceContext,
+    registrationDefault: options.registrationDefault,
+  })
+
+  return (options.renames ?? []).some((intent) =>
+    isActiveColumnRename(catalog, identities, {
+      kind: 'rename_column',
+      target: {
+        kind: 'column',
+        relation: identities.resolve(intent.table.getTableMetadata().relation),
+        column: identities.member('column', intent.to),
+      },
+      from: identities.member('column', intent.from),
+    }),
+  )
 }
 
 /** Resolves the entire intent set before projecting any member. */
@@ -151,44 +165,9 @@ class RenameProjection {
       }
     }
 
-    return intents.filter((step) => this.isActive(step))
-  }
-
-  isActive(step: RenameStep): boolean {
-    const relations = this.catalog.namespaces.items.flatMap(
-      (namespace) => namespace.relations.items,
+    return intents.filter((step) =>
+      isActiveColumnRename(this.catalog, this.identities, step),
     )
-
-    const relation = relations.find((entry) =>
-      this.identities.equals(entry.identity, step.target.relation),
-    )
-
-    // Normal reconciliation proves absence and rejects unmanaged object collisions.
-    if (!relation) return false
-
-    if (
-      relation.management !== 'managed' ||
-      relation.kind !== 'table' ||
-      relation.table.state !== 'present'
-    )
-      fail('target lacks an ordinary managed table')
-
-    const table = relation.table.value
-
-    if (table.columns.coverage.state !== 'complete') fail('incomplete column evidence')
-
-    const has = (key: string) =>
-      table.columns.items.some(
-        (column) => this.identities.member('column', column.name).comparisonKey === key,
-      )
-
-    const source = has(step.from.comparisonKey)
-    const destination = has(step.target.column.comparisonKey)
-
-    if (source === destination)
-      fail('existing table must contain exactly one of source and destination')
-
-    return source
   }
 
   assertDependencies(steps: RenameStep[]): void {
@@ -255,6 +234,51 @@ class RenameProjection {
 
     assertLocalDependencies(table)
   }
+}
+
+/** Determines whether one mapping needs dependency evidence from its original columns. */
+function isActiveColumnRename(
+  catalog: CatalogSnapshot,
+  identities: CanonicalRelationIdentityModule,
+  step: RenameStep,
+): boolean {
+  if (step.from.comparisonKey === step.target.column.comparisonKey)
+    fail('source and destination must have distinct comparison keys')
+
+  const relations = catalog.namespaces.items.flatMap(
+    (namespace) => namespace.relations.items,
+  )
+
+  const relation = relations.find((entry) =>
+    identities.equals(entry.identity, step.target.relation),
+  )
+
+  // Normal reconciliation proves absence and rejects unmanaged object collisions.
+  if (!relation) return false
+
+  if (
+    relation.management !== 'managed' ||
+    relation.kind !== 'table' ||
+    relation.table.state !== 'present'
+  )
+    fail('target lacks an ordinary managed table')
+
+  const table = relation.table.value
+
+  if (table.columns.coverage.state !== 'complete') fail('incomplete column evidence')
+
+  const has = (key: string) =>
+    table.columns.items.some(
+      (column) => identities.member('column', column.name).comparisonKey === key,
+    )
+
+  const source = has(step.from.comparisonKey)
+  const destination = has(step.target.column.comparisonKey)
+
+  if (source === destination)
+    fail('existing table must contain exactly one of source and destination')
+
+  return source
 }
 
 function fail(message: string): never {

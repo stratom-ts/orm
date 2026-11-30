@@ -1,6 +1,6 @@
 {
   "recordedAt": "2026-11-27T23:13:04.306840+00:00",
-  "baselineCommit": "2afd668",
+  "baselineCommit": "2afd6688599e9947ae650262a9cc141496cdf32d",
   "candidate": [
     {
       "workload": "PostgreSQL scaling / 100 tables",
@@ -519,5 +519,11 @@
       "workers": 1
     },
     "static": ["typecheck passed", "type-aware lint passed", "format check passed"]
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "3d820a9950bd01b40884019a2a1e81f90aceb0fb",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
   }
 }
