@@ -1258,3 +1258,146 @@ it.each([1, 2])(
     }
   },
 )
+
+it('should route index members across bounded batches and preserve fresh observations', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const database = new DatabaseSync(':memory:')
+  try {
+    database.exec(
+      'create table target(id integer primary key, value text); create table other(id text primary key)',
+    )
+
+    const names = [
+      ...Array.from({ length: 127 }, (_, i) => `idx_${i}`),
+      `Odd.'index"name`,
+    ]
+
+    database.exec(
+      names
+        .map((name) => `create index "${name.replaceAll('"', '""')}" on target(value)`)
+        .join(';'),
+    )
+
+    const native = createNodeSqliteExecutor(database)
+    const batches: number[] = []
+    const executor: CatalogExecutor = {
+      execute(query) {
+        if (query.sql.includes('pragma_index_xinfo')) batches.push(query.params.length)
+
+        return native.execute(query)
+      },
+    }
+
+    const first = await sqliteCatalog.introspectCatalog(executor, mainRequest)
+    expect(first.diagnostics).toEqual([])
+    expect(batches).toEqual([128, 2, 128, 2])
+    expect(tableOf(relationNamed(first, 'target')).indexes.items).toHaveLength(128)
+    database.exec('drop index idx_0; create index idx_0 on target(id)')
+    const second = await sqliteCatalog.introspectCatalog(executor, mainRequest)
+    expect(second.diagnostics).toEqual([])
+    expect(second).not.toEqual(first)
+  } finally {
+    database.close()
+  }
+})
+
+it.each([
+  ['payload', ['managed', 'unmanaged']],
+  ['empty', ['managed', 'unmanaged']],
+  ['missing owner', ['unmanaged', 'unmanaged']],
+  ['unexpected owner', ['unmanaged', 'unmanaged']],
+  ['changed', []],
+  ['final owner', []],
+] as const)(
+  'should preserve index member evidence handling for %s',
+  async (kind, expected) => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const database = new DatabaseSync(':memory:')
+    try {
+      database.exec(
+        'create table a(id integer primary key, value text); create index a_idx on a(value); create table z(id integer primary key, value text); create index z_idx on z(value)',
+      )
+
+      const native = createNodeSqliteExecutor(database)
+      let reads = 0
+      const result = sqliteCatalog.introspectCatalog(
+        {
+          async execute(query) {
+            const rows = await native.execute(query)
+
+            if (!query.sql.includes('pragma_index_xinfo')) return rows
+
+            reads++
+
+            if ((kind === 'changed' || kind === 'final owner') && reads !== 2) return rows
+
+            if (kind === 'empty')
+              return rows.filter(
+                (row) => (row as Record<string, unknown>).catalog_table !== 'z_idx',
+              )
+
+            return rows.map((row) => {
+              const fields = row as Record<string, unknown>
+
+              if (fields.catalog_table !== 'z_idx') return row
+              if (kind === 'payload') return { ...fields, desc: 'invalid' }
+              if (kind === 'changed') return { ...fields, desc: 1 }
+
+              if (kind === 'unexpected owner' || kind === 'final owner')
+                return { ...fields, catalog_table: 'outside' }
+
+              const { catalog_table: _owner, ...member } = fields
+              return member
+            })
+          },
+        },
+        mainRequest,
+      )
+
+      const snapshot = await result
+      expect(snapshot.nameReservations.coverage.state).toBe('unknown')
+
+      expect(
+        snapshot.namespaces.items.flatMap((namespace) =>
+          namespace.relations.items.map((relation) => relation.management),
+        ),
+      ).toEqual(expected)
+
+      expect(snapshot.diagnostics.length).toBeGreaterThan(0)
+    } finally {
+      database.close()
+    }
+  },
+)
+
+it.each([1, 2])(
+  'should preserve index-member driver failure identity on observation %s',
+  async (failedRead) => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const database = new DatabaseSync(':memory:')
+    try {
+      database.exec(
+        'create table a(id text primary key); create table b(id text primary key)',
+      )
+
+      const native = createNodeSqliteExecutor(database)
+      const cause = new InvariantError('native member read failed')
+      let reads = 0
+      await expect(
+        sqliteCatalog.introspectCatalog(
+          {
+            execute(query) {
+              if (query.sql.includes('pragma_index_xinfo') && ++reads === failedRead)
+                throw cause
+
+              return native.execute(query)
+            },
+          },
+          mainRequest,
+        ),
+      ).rejects.toBe(cause)
+    } finally {
+      database.close()
+    }
+  },
+)
