@@ -965,7 +965,18 @@
   "measurementProvenance": {
     "historyRef": "refs/heads/benchmarks/migration-performance-history",
     "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
-    "candidateRevision": "f2a7d0008881d0f7efa12276d112e9f95d5907c7",
-    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
+    "experiments": [
+      {
+        "resultsPath": "$ (top-level results, excluding hillClimb)",
+        "baselineRevision": "9244f18e9975e015845c1106258c3f7902443386",
+        "candidateRevision": "f2a7d0008881d0f7efa12276d112e9f95d5907c7"
+      },
+      {
+        "resultsPath": "$.hillClimb",
+        "baselineRevision": "f2a7d0008881d0f7efa12276d112e9f95d5907c7",
+        "candidateRevision": "23df5cb4b8392ff39c4fcd0872377dfad2ac0130"
+      }
+    ],
+    "scope": "Two historical experiments before rebase: f2a7d00 is the candidate for the initial index-proof pass and the baseline for the subsequent hillClimb pass, whose candidate is 23df5cb. Timings and validation counts describe their respective experiments, not the current PR head."
   }
 }
