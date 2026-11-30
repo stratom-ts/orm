@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { nullable, string } from 'valibot'
+import { it } from 'vitest'
+
+import { planMigration } from '@/ddl/migrationPlan'
+import { defineTable } from '@/index'
+import { createCatalogRequest } from '@/migrations/migrationOwnership'
+import { resolveColumnNames } from '@/schemas/physicalColumn'
+
+import { sqliteCatalog as baselineCatalog } from '../../../.benchmarks/index-baseline-catalog'
+import { schemaGraph, sqliteFixture } from '../../benchmarks/migrationFixtures'
+
+const Changed = defineTable(
+  'bench_scaled_change',
+  {
+    id: string(),
+    label: string(),
+    added: nullable(string()),
+  },
+  { primaryKey: 'id' },
+)
+
+const expected = Array.from({ length: 1000 }, (_, i) => ({
+  id: `row_${i}`,
+  label: `value_${i}`,
+  added: null,
+})).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+
+/** Opens a matching graph plus populated storage that lacks one desired nullable column. */
+async function prepare(open: typeof sqliteFixture, count: number) {
+  const schemas = [Changed, ...(count === 1 ? [] : schemaGraph(count - 1))]
+  const fixture = await open(schemas)
+  try {
+    await fixture.db.migrate().execute()
+
+    await fixture.executor.execute({
+      sql: `insert into bench_scaled_change (id,label) values ${expected.map((row) => `('${row.id}','${row.label}')`).join(',')}`,
+      params: [],
+    })
+
+    await reset(fixture)
+    const request = createCatalogRequest(schemas, [], fixture.registrationDefault)
+    const catalog = await fixture.dialect.catalog.introspectCatalog(
+      fixture.executor,
+      request,
+    )
+
+    const planning = {
+      ...fixture.dialect.migration.planning,
+      columnNames: resolveColumnNames(schemas, fixture.dialect),
+    }
+
+    const planned = planMigration(schemas, catalog, planning, {
+      registrationDefault: fixture.registrationDefault,
+    })
+
+    assert.deepEqual(
+      planned.plan.steps.map((step) => step.kind),
+      ['add_column'],
+    )
+
+    return { fixture, schemas, request, catalog, planning }
+  } catch (cause) {
+    await fixture.close()
+    throw cause
+  }
+}
+
+/** Makes every timed execution perform real DDL rather than converge once. */
+async function reset(fixture: Awaited<ReturnType<typeof sqliteFixture>>) {
+  await fixture.executor.execute({
+    sql: 'alter table bench_scaled_change drop column added',
+    params: [],
+  })
+}
+
+/** Verifies all stored values and convergence outside the measured operation. */
+async function verify(fixture: Awaited<ReturnType<typeof sqliteFixture>>) {
+  assert.deepEqual((await fixture.db.migrate().plan()).steps, [])
+  const rows = await fixture.executor.execute({
+    sql: 'select id,label,added from bench_scaled_change order by id',
+    params: [],
+  })
+
+  assert.deepEqual(
+    rows.map((row) => ({ ...(row as Record<string, unknown>) })),
+    expected,
+  )
+}
+
+it('should compare index-member acquisition on the same native fixture', async () => {
+  const results: unknown[] = []
+  for (const count of [1, 10, 100]) {
+    const state = await prepare(sqliteFixture, count)
+    const { fixture, request, schemas, planning } = state
+    const adapter = fixture.dialect.migration.catalog
+    const candidate = adapter.introspectCatalog.bind(adapter)
+    const baseline = baselineCatalog.introspectCatalog.bind(baselineCatalog)
+    try {
+      const before = await baseline(fixture.executor, request)
+      const after = await candidate(fixture.executor, request)
+      assert.deepEqual(before, after)
+      assert.deepEqual(
+        planMigration(schemas, before, planning).plan,
+        planMigration(schemas, after, planning).plan,
+      )
+      for (const stage of ['catalog', 'execute']) {
+        for (let pair = -5; pair < 30; pair++) {
+          const elapsed: Record<string, number> = {}
+          for (const variant of pair % 2 === 0
+            ? ['baseline', 'candidate']
+            : ['candidate', 'baseline']) {
+            adapter.introspectCatalog = variant === 'baseline' ? baseline : candidate
+            const start = performance.now()
+            if (stage === 'catalog')
+              await adapter.introspectCatalog(fixture.executor, request)
+            else await fixture.db.migrate().execute()
+            elapsed[variant] = performance.now() - start
+            if (stage === 'execute') {
+              await verify(fixture)
+              await reset(fixture)
+            }
+          }
+          if (pair >= 0)
+            results.push({
+              count,
+              stage,
+              pair,
+              baselineMs: elapsed.baseline,
+              candidateMs: elapsed.candidate,
+            })
+        }
+      }
+    } finally {
+      adapter.introspectCatalog = candidate
+      await fixture.close()
+    }
+  }
+  await writeFile(
+    '.benchmarks/index-paired-confirmation.json',
+    JSON.stringify(results, null, 2),
+  )
+}, 120000)

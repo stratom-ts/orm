@@ -481,6 +481,105 @@ and driver invariant failures by identity. Existing scalar fixture responses are
 packed into the batch envelope for unit tests; native tests execute the actual
 batched SQL. Typechecking, type-aware lint, and formatting also passed.
 
+## Index-member acquisition hill climb
+
+The next pass compares merged baseline
+`910148f930c86dfdc46209be4679b1cb8c3020c7` with committed runtime
+`23cd9c84e3950c57cc77fa2bb9385cffd2f1da4e`. The
+[result record](migration-member-performance-results.json) keeps raw paired samples,
+summary intervals, separate-process results, regressions, and query-plan evidence.
+These measurements are independent of the historical experiments above.
+
+SQLite's fresh 100-table public trace attributed 1,184 of 1,227 SQL calls to
+`index_xinfo`, totaling 27-32 ms. The candidate extends the existing same-kind
+128-name batching path to index members, including the consistency recheck.
+Singleton reads retain their original SQL. Each observation builds fresh maps.
+The final 100-table trace reduced index-member calls from 1,184 to 12, and
+total SQL calls from 1,227 to 55.
+The response owner identifies the requested index. Decoding routes it back to
+its observed table. Empty member arrays remain explicit evidence. A malformed
+payload withholds its table. Unassignable initial ownership withholds the affected
+batch, and invalid final evidence rejects the observation. Driver awaits remain
+outside parser catches, preserving thrown values by identity.
+
+PostgreSQL's fresh 100-table traces attributed 186-201 ms to constraint queries
+and 113-128 ms to index queries across public execution. EXPLAIN showed member-name
+joins repeatedly reading roughly 14 attributes per relation. Keyed lateral probes
+with `OFFSET 0` retain the relation and attribute-number lookup in the inner
+query. They preserve inner-join missing-row behavior, duplicate members, ordering,
+and empty arrays. The observed probes read one attribute per member. This changes
+three member-name lookups, not query count, metadata scope, or semantic checks.
+The existing optional-field compatibility paths remain intact.
+
+Confirmation used Node 24.12.0 and pnpm 11.15.1 on Windows 11 x64, an Intel
+Core i5-12600 with 12 logical CPUs and 31.84 GiB RAM. SQLite was native in-memory
+3.50.4. PostgreSQL was Docker Alpine 18.4 over loopback TCP. Each size used one
+native fixture. Five warmup pairs preceded 30 measured pairs per stage, with
+baseline/candidate order reversed on alternate pairs. Full catalog snapshots and
+deterministic Migration Plans matched before timing. Each timed execution added
+a nullable column. Native reset, convergence, and all 1,000 retained id/value
+pairs were checked outside timing.
+
+| Dialect / tables | Catalog baseline / candidate (ms) | Real execution baseline / candidate (ms) |
+| ---------------- | --------------------------------: | ---------------------------------------: |
+| SQLite / 1       |                       0.85 / 0.68 |                              2.89 / 2.76 |
+| SQLite / 10      |                       5.59 / 5.17 |                            15.43 / 13.16 |
+| SQLite / 100     |                     52.03 / 46.98 |                          140.76 / 121.30 |
+| PostgreSQL / 1   |                     24.72 / 24.40 |                            82.10 / 84.11 |
+| PostgreSQL / 10  |                     36.53 / 32.36 |                          119.46 / 115.76 |
+| PostgreSQL / 100 |                   133.78 / 106.09 |                          439.18 / 364.66 |
+
+The 100-table paired execution saving intervals were 15.54-23.39 ms for SQLite
+and 68.25-80.80 ms for PostgreSQL. Intervals use the mean paired difference and
+Student t with 29 degrees of freedom. They describe this local diagnostic, not
+portable latency bounds. Both one-table intervals include zero. PostgreSQL's
+10-table execution interval also includes zero. No execution gain is claimed
+for those controls. SQLite's 10-table execution interval was 1.80-2.75 ms.
+
+Initial prototypes are recorded separately from the committed confirmation.
+The separate-process 50-table SQLite execution mean regressed from 69.14 to
+72.99 ms, with 13.98% candidate relative margin of error. This result remains in
+the record. The initial PostgreSQL prototype overlapped correctness work early
+in its 10-table measurements. Confirmation ran without concurrent test work.
+The original all-dialect run failed with PostgreSQL ECONNREFUSED while Docker
+was stopped. After Docker started, one scaling attempt hit server startup.
+The subsequent PostgreSQL baseline and paired confirmation completed.
+
+The final standard scaling and retained-rename workloads also completed on the
+committed runtime. Their results remain separate from paired confirmation.
+PostgreSQL's 10-table catalog mean was 35.32 ms versus 32.10 ms in the baseline.
+Its pending-rename execution mean was 210.93 versus 198.52 ms, with 10.30%
+candidate relative margin of error. No pending-rename gain is claimed.
+The result record retains these regressions and all measured stages.
+
+Native SQLite tests cover 129-index chunk boundaries, quoted and dotted names,
+fresh observations, explicit empty evidence, local payload failures, missing and
+unexpected owners, changed rechecks, and driver-error identity on both reads.
+Native PostgreSQL differential checks compare original and candidate rows for
+composite primary and foreign keys, reversed key order, expression indexes,
+INCLUDE columns, partial indexes, and empty tables. Existing native semantic
+cases and the optional-field compatibility test also run. No native PostgreSQL
+12-14 server or Node 22 runtime was used locally. SQLite timings exclude
+file-backed durability. No evidence is cached across observations or invocations.
+
+Verification of the committed runtime passed 2,460 unit tests and all 485 native
+integration tests (332 SQLite and 153 PostgreSQL), plus typecheck, type-aware lint,
+and formatting. Both standard benchmark files completed for both dialects.
+
+The paired diagnostic sources are archived as
+[SQLite](migration-sqlite-member-diagnostic.ts.txt) and
+[PostgreSQL](migration-postgres-member-diagnostic.ts.txt). To reproduce, restore
+one source under `tests/integration/sqlite/sqlite.indexPerformance.test.ts` or
+`tests/integration/postgres/postgres.memberPerformance.test.ts`, respectively.
+Export the baseline catalog at the SHA above to
+`.benchmarks/index-baseline-catalog.ts` or
+`.benchmarks/postgres-member-baseline-catalog.ts`. Rewrite its relative imports
+for identity, tableProof, and normalize to the matching `@/dialects/...` paths.
+Run the restored file with `pnpm exec vitest run --config vitest.integration.config.ts`.
+Remove the temporary test afterward. The archived harnesses compare runtime
+modules on one fixture and restore the adapter in a finally block. They are
+measurement tools, separate from the permanent correctness tests.
+
 ## Further workloads
 
 The suite does not yet measure concurrent index builds, file-backed durability,
