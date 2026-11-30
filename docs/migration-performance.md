@@ -202,8 +202,11 @@ the intentional relation conflict, including on the final retry after rollback.
 That file passed in isolation, and the committed revision passed the same
 parallel selection, but those passes do not resolve the structural race. The
 result summary records the root-cause analysis and serial verification separately.
-Reliable parallel verification needs test-database isolation or harness
-coordination; this pass does not change production locking.
+The race recurred in Node 22.5.0 CI on review revision `a0b0225`. The test now
+sets the destructive client's `applicationId` to its unique fixture schema, so
+other workers cannot contend for that test's advisory lock. It still holds the
+real relation lock and requires native `55P03`, then retries after rollback.
+Production locking and the historical measurement results remain unchanged.
 
 ## Retained rename investigation
 

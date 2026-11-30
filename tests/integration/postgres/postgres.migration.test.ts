@@ -585,6 +585,7 @@ describe('PostgreSQL guarded column-drop locking', () => {
         await db.migrate().execute()
         const table = `${quoteIdentifier(schema)}."guarded_drop"`
         const destructive = createDatabase([GuardedAfter], {
+          applicationId: schema,
           migrationOwnership: [
             { kind: 'relation', relation: GuardedAfter, shape: 'complete' },
           ],

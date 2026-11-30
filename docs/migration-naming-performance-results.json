@@ -514,7 +514,7 @@
     },
     "isolatedMigrationFilePassed": 13,
     "committedRevisionParallelNativeTestsPassed": 201,
-    "note": "The NOWAIT test remains structurally racy under parallel database-wide migration activity. Serial, isolated, and successful parallel runs are observations, not evidence that this race was fixed. No coordination or locking implementation was changed.",
+    "note": "At the measured revision, the NOWAIT test was structurally racy under parallel database-wide migration activity. Serial, isolated, and successful parallel runs did not repair that race. A later PR review fix isolates the destructive test client with its unique fixture schema as applicationId; production coordination is unchanged.",
     "checks": [
       "typecheck",
       "lint",
@@ -523,10 +523,10 @@
       "git diff --check"
     ],
     "rootCauseAnalysis": {
-      "evidence": "Code inspection of postgres.migration.test.ts and migration/coordination.ts, together with the recorded advisory-lock failure.",
+      "evidence": "Code inspection and the recorded historical failure, confirmed by the same missing native 55P03 cause in Node 22.5.0 CI on a0b0225 (run 46369497734).",
       "cause": "Unique test schemas share one database-wide migration advisory lock (class 0x7363686d, id 0x6f726d00). lockTimeoutMs: 0 can fail on that lock before reaching the intentional table-lock conflict, including on the final retry after the blocker rolls back.",
       "limit": "Serial execution removes other test workers in that run, but does not prove isolation from other database clients or repair the parallel race.",
-      "followUp": "Isolate the NOWAIT test in a dedicated database or coordinate the test harness before treating parallel runs as reliable. Changing production coordination is outside this naming experiment."
+      "reviewFix": "The NOWAIT test now sets the destructive client applicationId to its unique fixture schema, selecting a distinct advisory lock. It still holds the real native table lock and asserts DriverError 55P03, then retries after rollback. No retry loop or weaker assertion was added."
     }
   },
   "conclusion": "Consistent planning CPU improvement; no consistent full PostgreSQL execute latency improvement established",
