@@ -580,6 +580,84 @@ Remove the temporary test afterward. The archived harnesses compare runtime
 modules on one fixture and restore the adapter in a finally block. They are
 measurement tools, separate from the permanent correctness tests.
 
+## SQLite consistency comparisons
+
+This experiment compares `0a5daf3950ef47bb6ca9d3a36906810230c04486` with
+`9ad1e598a20d467c71376cb1a7960d9d0fa58ea1`. It is separate from the acquisition
+experiments above. The [result record](migration-comparison-performance-results.json)
+keeps raw paired samples, standard benchmark results, the CPU profile summary,
+and rejected experiments.
+
+A fresh profile of 50 native 100-table catalog observations identified recursive
+observation serialization as the largest sampled JavaScript function. An initial
+object-string construction rewrite did not show a reliable gain and was rejected.
+The general serializer and proof-row ordering remain unchanged.
+
+The retained change targets only consistency comparison. Each decoder constructs
+rows with fixed field order and scalar string, number, or null values. A narrowed
+private function type enforces that boundary. Native JSON serialization now encodes
+each decoded row directly. Sorted row strings retain multiset equality, including
+duplicate counts, while avoiding recursive key sorting and a second whole-array
+serialization. Undefined evidence remains distinct from an explicit empty array.
+All metadata reads, per-field validation, authoritative observations, ownership,
+Semantic Profiles, coordination, and convergence checks remain intact. There is
+no catalog cache across observations or invocations.
+
+Measurement used the same Windows 11 x64, Intel Core i5-12600, 31.84 GiB machine,
+Node 24.12.0, pnpm 11.15.1, and native in-memory SQLite 3.50.4. Fresh standard
+scaling and retained-rename baselines preceded the change. Paired confirmation
+used one native fixture per size, five warmup pairs, and 30 measured pairs with
+alternating variant order. Full catalog snapshots and deterministic Migration
+Plans matched. Each timed public execution added a nullable column. Reset,
+convergence, and all 1,000 retained values were checked outside timing.
+
+| Tables | Catalog baseline / candidate (ms) | Real execution baseline / candidate (ms) |
+| ------ | --------------------------------: | ---------------------------------------: |
+| 1      |                       0.79 / 0.71 |                              3.03 / 2.93 |
+| 10     |                       7.48 / 6.95 |                            13.19 / 12.09 |
+| 100    |                     47.59 / 40.70 |                          119.18 / 105.75 |
+
+The 100-table paired saving intervals were 6.43-7.33 ms for catalog acquisition
+and 11.34-15.53 ms for real execution. The 10-table execution interval was
+0.79-1.42 ms. Its catalog interval and both one-table intervals include zero.
+No gain is claimed for those controls. These are local diagnostic intervals
+using Student t with 29 degrees of freedom, not portable latency bounds.
+
+The committed runtime also completed the standard scaling and retained-rename
+workloads. Separate-process baseline runs were noisier, so the paired comparison
+supports the retained claim. All stage results remain in the record. This pass
+does not claim a precise retained-rename gain from separate-process measurements.
+
+A fresh PostgreSQL baseline used the native Docker Alpine 18.4 service. The next
+prototype replaced three ordered member-name aggregates and empty-array fallbacks
+with ordered ARRAY subqueries. Native query rows, full catalogs, and deterministic
+plans matched at 1, 10, and 100 tables. No reliable latency gain followed. At
+100 tables, public execution averaged 374.14 ms before and 382.51 ms after. The
+paired saving interval included zero. The prototype was rejected, and PostgreSQL
+runtime SQL remains unchanged in this pass.
+
+Verification passed all 2,460 unit tests and 488 native integration tests
+(335 SQLite and 153 PostgreSQL), plus typecheck, type-aware lint, and formatting.
+New native tests reverse raw row and field order while varying ignored fields,
+and reject duplicate index-member and foreign-key evidence introduced on recheck.
+Existing malformed-response and driver-error identity tests still pass. Local
+verification used Node 24 and PostgreSQL 18 only. File-backed SQLite durability
+and native older PostgreSQL versions were not measured.
+
+The [SQLite diagnostic](migration-sqlite-comparison-diagnostic.ts.txt) restores
+under `tests/integration/sqlite/sqlite.serializationPerformance.test.ts`. Export
+the baseline catalog and tableProof modules at the SHA above to
+`.benchmarks/climb-next-sqlite-catalog.ts` and
+`.benchmarks/climb-next-table-proof.ts`. Rewrite their relative dependency imports
+to the matching `@/dialects/sqlite/...` paths, except that the baseline catalog's
+tableProof import must reference `./climb-next-table-proof`. Run the restored file
+with `pnpm exec vitest run --config vitest.integration.config.ts`, then remove it.
+The [rejected PostgreSQL diagnostic](migration-postgres-array-diagnostic.ts.txt)
+restores under `tests/integration/postgres/postgres.arrayPerformance.test.ts` and
+runs on the unchanged PostgreSQL runtime without an extra baseline module.
+The rejected serializer rewrite is preserved as a source patch in the result
+record. Both rejected prototypes were uncommitted working-tree experiments.
+
 ## Further workloads
 
 The suite does not yet measure concurrent index builds, file-backed durability,
