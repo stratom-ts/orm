@@ -1401,3 +1401,71 @@ it.each([1, 2])(
     }
   },
 )
+
+it('should compare decoded evidence independently of raw row and field order', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const database = new DatabaseSync(':memory:')
+  try {
+    database.exec(
+      'create table parent(id text primary key); create table child(id text primary key, parent_id text references parent(id)); create index child_parent on child(parent_id)',
+    )
+
+    const native = createNodeSqliteExecutor(database)
+    const expected = await sqliteCatalog.introspectCatalog(native, mainRequest)
+    let call = 0
+    const actual = await sqliteCatalog.introspectCatalog(
+      {
+        async execute(query) {
+          const rows = await native.execute(query)
+          call++
+          return [...rows].reverse().map((row, index) => ({
+            ignored_field: `${call}:${rows.length - index}`,
+            ...Object.fromEntries(
+              Object.entries(row as Record<string, unknown>).reverse(),
+            ),
+          }))
+        },
+      },
+      mainRequest,
+    )
+
+    expect(actual).toEqual(expected)
+  } finally {
+    database.close()
+  }
+})
+
+it.each(['pragma_index_xinfo', 'pragma_foreign_key_list'])(
+  'should reject extra duplicate evidence in the second %s observation',
+  async (pragma) => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const database = new DatabaseSync(':memory:')
+    try {
+      database.exec(
+        'create table parent(id integer primary key); create table child(id integer primary key, parent_id integer references parent(id)); create index child_parent on child(parent_id)',
+      )
+
+      const native = createNodeSqliteExecutor(database)
+      let reads = 0
+      const snapshot = await sqliteCatalog.introspectCatalog(
+        {
+          async execute(query) {
+            const rows = await native.execute(query)
+            return query.sql.includes(pragma) && ++reads === 2 ? [...rows, rows[0]] : rows
+          },
+        },
+        mainRequest,
+      )
+
+      expect(snapshot.nameReservations.coverage.state).toBe('unknown')
+
+      expect(
+        snapshot.diagnostics.some((entry) =>
+          entry.message.includes('observations differ'),
+        ),
+      ).toBe(true)
+    } finally {
+      database.close()
+    }
+  },
+)

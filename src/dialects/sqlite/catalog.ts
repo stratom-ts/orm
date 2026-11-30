@@ -25,7 +25,6 @@ import {
   compareSqliteOpaque,
   containsNamedSqliteConstraint,
   proveSqliteTables,
-  serializeSqliteObservation as stable,
   sortSqliteRows as stableRows,
 } from './tableProof'
 import type {
@@ -1318,7 +1317,7 @@ async function assertCatalogUnchanged(input: SqliteCatalogConsistency): Promise<
  *   requested table scope.
  */
 async function assertSqliteInventoryUnchanged(
-  assertSame: (label: string, first: unknown, second: unknown) => void,
+  assertSame: typeof assertSameCatalogObservation,
   databases: { seq: number; name: string; file: string | null }[],
   executor: CatalogExecutor,
   scopedRows: (rows: readonly TableRow[]) => TableRow[],
@@ -1366,7 +1365,7 @@ async function assertSqliteInventoryUnchanged(
 async function assertSqliteTableEvidenceUnchanged(
   scopeRows: readonly TableRow[],
   executor: CatalogExecutor,
-  assertSame: (label: string, first: unknown, second: unknown) => void,
+  assertSame: typeof assertSameCatalogObservation,
   xinfo: Map<string, XInfoRow[]>,
   indexLists: Map<string, IndexListRow[]>,
   foreignKeys: Map<string, ForeignKeyRow[]>,
@@ -2047,16 +2046,20 @@ function assertSqliteSchemaRelation(
     )
 }
 
-/**
- * Builds native user-index evidence and classifies unsupported index expressions or
- * clauses.
- */
+/** Compares fresh decoded scalar-field rows as multisets, including duplicate rows. */
 function assertSameCatalogObservation(
   label: string,
-  first: unknown,
-  second: unknown,
+  first: readonly Readonly<Record<string, string | number | null>>[] | undefined,
+  second: readonly Readonly<Record<string, string | number | null>>[] | undefined,
 ): void {
-  if (stable(first) !== stable(second))
+  // Decoders construct each row kind with fixed field order before this boundary.
+  const initial = first?.map((row) => JSON.stringify(row)).sort(compare)
+  const final = second?.map((row) => JSON.stringify(row)).sort(compare)
+
+  if (
+    initial?.length !== final?.length ||
+    initial?.some((row, index) => row !== final?.[index])
+  )
     throw new InvariantError(
       `SQLite catalog changed during introspection: ${label} observations differ`,
     )
