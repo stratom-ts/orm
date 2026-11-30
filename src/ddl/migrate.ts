@@ -5,6 +5,7 @@ import type {
   MigrationRuntimeSuccess,
 } from '@/ddl/migrationProgram'
 import { migrationTargetsEqual } from '@/ddl/migrationProgram'
+import type { CatalogSnapshot } from '@/dialects/catalog'
 import type { NamespaceIdentifierInput } from '@/migrations/canonicalRelationIdentity'
 import { enrichMigrationError } from '@/migrations/migrationDiagnostics'
 import type { MigrationOwnershipDeclaration } from '@/migrations/migrationOwnership'
@@ -29,8 +30,9 @@ import type {
   MigrationStep,
   MigrationTarget,
 } from './migrationPlan'
-import { planMigration } from './migrationPlan'
+import { migrationPlanningError, planMigration } from './migrationPlan'
 import type { MigrationColumnRename } from './renameColumn'
+import { hasPendingColumnRenames } from './renameColumn'
 
 /** Destructive migrate operations that require explicit execution permission. */
 type MigrationAllow = 'dangerouslyDropColumn' | 'dropTable' | 'dropIndex'
@@ -456,12 +458,26 @@ async function observeMigrationPlan(
   mode: 'preview' | 'execution' = 'execution',
 ) {
   const { schemas, migration, migrationOwnership, defaultNamespace } = options
+  const planOptions = {
+    renames: options.renames,
+    ...(defaultNamespace === undefined ? {} : { registrationDefault: defaultNamespace }),
+    ...(migrationOwnership === undefined ? {} : { migrationOwnership }),
+  }
+
+  const observeRenameDependencies = (snapshot: CatalogSnapshot) => {
+    try {
+      return hasPendingColumnRenames(snapshot, migration.planning, planOptions)
+    } catch (cause) {
+      throw phaseError(migrationPlanningError(cause), 'planning', mode)
+    }
+  }
+
   let request
 
   try {
     request = {
       ...createCatalogRequest(schemas, migrationOwnership ?? [], defaultNamespace),
-      ...(options.renames?.length ? { observeRenameDependencies: true } : {}),
+      ...(options.renames?.length ? { observeRenameDependencies } : {}),
     }
   } catch (cause) {
     throw phaseError(cause, 'planning', mode)
@@ -481,13 +497,7 @@ async function observeMigrationPlan(
   let planned
 
   try {
-    planned = planMigration(schemas, catalog, migration.planning, {
-      renames: options.renames,
-      ...(defaultNamespace === undefined
-        ? {}
-        : { registrationDefault: defaultNamespace }),
-      ...(migrationOwnership === undefined ? {} : { migrationOwnership }),
-    })
+    planned = planMigration(schemas, catalog, migration.planning, planOptions)
   } catch (cause) {
     throw phaseError(cause, 'planning', mode)
   }

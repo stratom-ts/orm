@@ -1,0 +1,400 @@
+{
+  "recordedAt": "2026-11-27T10:31:47.257Z",
+  "runtimeCommit": "bea93617427169ab29ff40cadd8414983e6ce9cb",
+  "environment": {
+    "node": "v24.12.0",
+    "platform": "win32",
+    "postgresql": "18.4",
+    "sqlite": "3.50.4"
+  },
+  "workload": {
+    "registeredTables": 10,
+    "renamedRows": 1000,
+    "nullableValues": true,
+    "retainedIndex": true,
+    "initialRename": "old_label -> label",
+    "timedOperation": "Public execute() after the rename has already converged",
+    "untimedChecks": [
+      "Both plain and retained semantic plans are empty",
+      "Retained preview has no physical actions",
+      "All 1000 id/label pairs equal their seeded values"
+    ],
+    "minimumTimeMs": 1000,
+    "minimumMeasuredIterations": 20,
+    "warmupTimeMs": 300
+  },
+  "baseline": [
+    {
+      "workload": "SQLite after column rename",
+      "variants": [
+        {
+          "name": "plain execute / 10 tables / 1000 renamed rows",
+          "meanMs": 18.833390740740757,
+          "medianMs": 18.307900000000018,
+          "p99Ms": 29.8412000000003,
+          "relativeMarginOfErrorPercent": 2.9261382231424067,
+          "sampleCount": 54
+        },
+        {
+          "name": "retained intent execute / 10 tables / 1000 renamed rows",
+          "meanMs": 32.98339354838707,
+          "medianMs": 32.415100000000166,
+          "p99Ms": 38.65220000000045,
+          "relativeMarginOfErrorPercent": 1.925216770858856,
+          "sampleCount": 31
+        }
+      ]
+    },
+    {
+      "workload": "PostgreSQL after column rename",
+      "variants": [
+        {
+          "name": "plain execute / 10 tables / 1000 renamed rows",
+          "meanMs": 110.64471499999986,
+          "medianMs": 110.6281499999991,
+          "p99Ms": 115.96500000000015,
+          "relativeMarginOfErrorPercent": 1.734664636529231,
+          "sampleCount": 20
+        },
+        {
+          "name": "retained intent execute / 10 tables / 1000 renamed rows",
+          "meanMs": 304.87302999999974,
+          "medianMs": 302.0523999999996,
+          "p99Ms": 332.9179000000004,
+          "relativeMarginOfErrorPercent": 2.238026905981383,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "confirmation": [
+    {
+      "workload": "SQLite after column rename",
+      "variants": [
+        {
+          "name": "plain execute / 10 tables / 1000 renamed rows",
+          "meanMs": 18.66206481481482,
+          "medianMs": 18.242749999999887,
+          "p99Ms": 27.267199999999775,
+          "relativeMarginOfErrorPercent": 2.309331397111653,
+          "sampleCount": 54
+        },
+        {
+          "name": "retained intent execute / 10 tables / 1000 renamed rows",
+          "meanMs": 34.98840344827596,
+          "medianMs": 34.58730000000014,
+          "p99Ms": 45.51629999999932,
+          "relativeMarginOfErrorPercent": 3.482565577346485,
+          "sampleCount": 29
+        }
+      ]
+    },
+    {
+      "workload": "PostgreSQL after column rename",
+      "variants": [
+        {
+          "name": "plain execute / 10 tables / 1000 renamed rows",
+          "meanMs": 122.00360000000046,
+          "medianMs": 121.78350000000137,
+          "p99Ms": 138.84130000000005,
+          "relativeMarginOfErrorPercent": 2.537767518444447,
+          "sampleCount": 20
+        },
+        {
+          "name": "retained intent execute / 10 tables / 1000 renamed rows",
+          "meanMs": 304.36179999999956,
+          "medianMs": 301.22679999999946,
+          "p99Ms": 337.6394999999993,
+          "relativeMarginOfErrorPercent": 2.0139557616585435,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "rejectedSqlCandidate": {
+    "retained": false,
+    "description": "Return NULL for backing-index semantics when both backing_index.indexrelid and backing_am.oid are NULL; otherwise evaluate existing checks",
+    "resultEquivalence": "Original and candidate native rows deep-equal in both layouts",
+    "methodology": {
+      "pairs": 30,
+      "order": "Alternating before/after and after/before",
+      "pairedTCritical95": 2.045
+    },
+    "results": [
+      {
+        "layout": "ordinary",
+        "constraintRows": 296,
+        "pairs": [
+          {
+            "beforeMs": 19.611399999999776,
+            "afterMs": 20.2491
+          },
+          {
+            "beforeMs": 19.85149999999976,
+            "afterMs": 20.411999999999807
+          },
+          {
+            "beforeMs": 20.21309999999994,
+            "afterMs": 19.9061999999999
+          },
+          {
+            "beforeMs": 19.828300000000127,
+            "afterMs": 19.72460000000001
+          },
+          {
+            "beforeMs": 19.82619999999997,
+            "afterMs": 20.308700000000044
+          },
+          {
+            "beforeMs": 20.213500000000295,
+            "afterMs": 20.08560000000034
+          },
+          {
+            "beforeMs": 20.129100000000108,
+            "afterMs": 19.92619999999988
+          },
+          {
+            "beforeMs": 21.105199999999968,
+            "afterMs": 19.47609999999986
+          },
+          {
+            "beforeMs": 20.15430000000015,
+            "afterMs": 19.16820000000007
+          },
+          {
+            "beforeMs": 20.765300000000025,
+            "afterMs": 20.696899999999914
+          },
+          {
+            "beforeMs": 20.110099999999875,
+            "afterMs": 19.926300000000083
+          },
+          {
+            "beforeMs": 19.7207999999996,
+            "afterMs": 20.2216999999996
+          },
+          {
+            "beforeMs": 21.91150000000016,
+            "afterMs": 19.646400000000085
+          },
+          {
+            "beforeMs": 20.575399999999718,
+            "afterMs": 19.44190000000026
+          },
+          {
+            "beforeMs": 19.921699999999873,
+            "afterMs": 19.52890000000025
+          },
+          {
+            "beforeMs": 19.52520000000004,
+            "afterMs": 19.228899999999612
+          },
+          {
+            "beforeMs": 19.576800000000276,
+            "afterMs": 19.93000000000029
+          },
+          {
+            "beforeMs": 19.5912000000003,
+            "afterMs": 19.876100000000406
+          },
+          {
+            "beforeMs": 20.051500000000033,
+            "afterMs": 19.78139999999985
+          },
+          {
+            "beforeMs": 20.059899999999743,
+            "afterMs": 19.972999999999956
+          },
+          {
+            "beforeMs": 19.642100000000028,
+            "afterMs": 19.851799999999912
+          },
+          {
+            "beforeMs": 19.5003999999999,
+            "afterMs": 19.495899999999892
+          },
+          {
+            "beforeMs": 19.584100000000035,
+            "afterMs": 19.72920000000022
+          },
+          {
+            "beforeMs": 20.56320000000005,
+            "afterMs": 19.58939999999984
+          },
+          {
+            "beforeMs": 20.123599999999897,
+            "afterMs": 19.545300000000225
+          },
+          {
+            "beforeMs": 19.95159999999987,
+            "afterMs": 19.897500000000036
+          },
+          {
+            "beforeMs": 20.007100000000264,
+            "afterMs": 19.360400000000027
+          },
+          {
+            "beforeMs": 20.146899999999732,
+            "afterMs": 17.35699999999997
+          },
+          {
+            "beforeMs": 19.325000000000273,
+            "afterMs": 19.088700000000244
+          },
+          {
+            "beforeMs": 20.720800000000054,
+            "afterMs": 19.690300000000207
+          }
+        ],
+        "beforeMeanMs": 20.076893333333327,
+        "afterMeanMs": 19.703790000000026,
+        "meanPairedReductionMs": 0.37310333333330165,
+        "paired95PercentReductionIntervalMs": [0.07513810947586347, 0.6710685571907398]
+      },
+      {
+        "layout": "wide",
+        "constraintRows": 660,
+        "pairs": [
+          {
+            "beforeMs": 35.063600000000406,
+            "afterMs": 39.706099999999424
+          },
+          {
+            "beforeMs": 36.47869999999966,
+            "afterMs": 34.31909999999971
+          },
+          {
+            "beforeMs": 35.483400000000074,
+            "afterMs": 34.3118000000004
+          },
+          {
+            "beforeMs": 34.57939999999962,
+            "afterMs": 34.26680000000033
+          },
+          {
+            "beforeMs": 34.717099999999846,
+            "afterMs": 34.58940000000075
+          },
+          {
+            "beforeMs": 35.14429999999993,
+            "afterMs": 35.55529999999999
+          },
+          {
+            "beforeMs": 36.42159999999967,
+            "afterMs": 35.6876000000002
+          },
+          {
+            "beforeMs": 36.32510000000002,
+            "afterMs": 38.358400000000074
+          },
+          {
+            "beforeMs": 38.69930000000022,
+            "afterMs": 35.71169999999984
+          },
+          {
+            "beforeMs": 35.83929999999964,
+            "afterMs": 34.83259999999973
+          },
+          {
+            "beforeMs": 34.85660000000007,
+            "afterMs": 33.93049999999948
+          },
+          {
+            "beforeMs": 34.92909999999938,
+            "afterMs": 34.6891999999998
+          },
+          {
+            "beforeMs": 35.01040000000012,
+            "afterMs": 34.16869999999926
+          },
+          {
+            "beforeMs": 34.71770000000015,
+            "afterMs": 34.29749999999967
+          },
+          {
+            "beforeMs": 34.884000000000015,
+            "afterMs": 34.04989999999998
+          },
+          {
+            "beforeMs": 35.039999999999964,
+            "afterMs": 34.67270000000008
+          },
+          {
+            "beforeMs": 36.45719999999983,
+            "afterMs": 33.96019999999953
+          },
+          {
+            "beforeMs": 36.032100000000355,
+            "afterMs": 36.154099999999744
+          },
+          {
+            "beforeMs": 35.35450000000037,
+            "afterMs": 34.49319999999989
+          },
+          {
+            "beforeMs": 36.11830000000009,
+            "afterMs": 35.49470000000019
+          },
+          {
+            "beforeMs": 39.61570000000029,
+            "afterMs": 35.1909999999998
+          },
+          {
+            "beforeMs": 35.64760000000024,
+            "afterMs": 39.53390000000036
+          },
+          {
+            "beforeMs": 36.707400000000234,
+            "afterMs": 36.10580000000027
+          },
+          {
+            "beforeMs": 35.64519999999993,
+            "afterMs": 34.937700000000405
+          },
+          {
+            "beforeMs": 35.87169999999969,
+            "afterMs": 34.92619999999988
+          },
+          {
+            "beforeMs": 35.968699999999444,
+            "afterMs": 35.11970000000019
+          },
+          {
+            "beforeMs": 42.855099999999766,
+            "afterMs": 45.803100000000086
+          },
+          {
+            "beforeMs": 35.61650000000009,
+            "afterMs": 37.39809999999943
+          },
+          {
+            "beforeMs": 45.19300000000021,
+            "afterMs": 35.679699999999684
+          },
+          {
+            "beforeMs": 41.066100000000006,
+            "afterMs": 37.567700000000514
+          }
+        ],
+        "beforeMeanMs": 36.54462333333331,
+        "afterMeanMs": 35.85041333333329,
+        "meanPairedReductionMs": 0.694210000000021,
+        "paired95PercentReductionIntervalMs": [-0.26097055667730806, 1.64939055667735]
+      }
+    ],
+    "decision": "The ordinary-schema gain was sub-millisecond and the wide-schema interval included zero; no end-to-end gain claimed"
+  },
+  "validation": {
+    "benchmarkCasesPerRun": 4,
+    "repeatedNativeRuns": 2,
+    "checks": ["typecheck", "lint", "format", "git diff --check"],
+    "runtimeModified": false
+  },
+  "nextStep": "A separate design for conditional rename dependency observation, preserving authoritative execution and pending-rename coverage",
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "46fc25659bc7f0589591d62f6bdb77c049bc0898",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
+  }
+}

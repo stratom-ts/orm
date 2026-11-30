@@ -14,6 +14,59 @@ const User = defineTable(
 
 const seed = `create table rename_users(id TEXT primary key not null, displayName TEXT); insert into rename_users values ('1','ordinary'), ('2','\u4f60\u597d\ud83d\ude80'), ('3',null); create index historical_name on rename_users(displayName,id)`
 
+it('should observe dependencies only while a rename is pending and recheck storage on each run', async () => {
+  const observations: boolean[] = []
+  const catalog = sqliteDialect.migration.catalog
+  const introspect = catalog.introspectCatalog.bind(catalog)
+
+  const spy = vi
+    .spyOn(catalog, 'introspectCatalog')
+    .mockImplementation(async (...args) => {
+      const snapshot = await introspect(...args)
+      observations.push(snapshot.renameDependencies !== undefined)
+      return snapshot
+    })
+
+  try {
+    await withSqliteDatabase([User], async ({ db, native }) => {
+      native.exec(seed)
+
+      const migration = db
+        .migrate()
+        .renameColumn({ table: User, from: 'DISPLAYNAME', to: 'FULLNAME' })
+
+      expect((await migration.plan()).steps.map((step) => step.kind)).toEqual([
+        'rename_column',
+      ])
+
+      expect(observations).toEqual([true])
+      await migration.execute()
+      observations.length = 0
+
+      expect(await migration.plan()).toEqual({ steps: [] })
+      expect((await migration.dryRun()).actions).toEqual([])
+      await migration.execute()
+      expect(observations.length).toBeGreaterThan(0)
+      expect(observations.every((observed) => !observed)).toBe(true)
+
+      native.exec('alter table rename_users rename column fullName to displayName')
+      observations.length = 0
+      await migration.execute()
+      expect(observations).toContain(true)
+
+      expect(
+        native.prepare('select fullName as value from rename_users order by id').all(),
+      ).toEqual([
+        { value: 'ordinary' },
+        { value: '\u4f60\u597d\ud83d\ude80' },
+        { value: null },
+      ])
+    })
+  } finally {
+    spy.mockRestore()
+  }
+})
+
 it('should produce equal plans for equivalent SQLite intent spellings in either order', async () => {
   await withSqliteDatabase([User], async ({ db, native }) => {
     native.exec(seed)

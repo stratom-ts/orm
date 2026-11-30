@@ -1,0 +1,529 @@
+{
+  "recordedAt": "2026-11-27T23:13:04.306840+00:00",
+  "baselineCommit": "2afd6688599e9947ae650262a9cc141496cdf32d",
+  "candidate": [
+    {
+      "workload": "PostgreSQL scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 125.90476500000004,
+          "medianMs": 125.82400000000007,
+          "relativeMarginOfErrorPercent": 2.267928822750412,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 10.532832631578946,
+          "medianMs": 10.091800000000148,
+          "relativeMarginOfErrorPercent": 2.3213268349849123,
+          "sampleCount": 95
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 439.1297649999997,
+          "medianMs": 433.34909999999945,
+          "relativeMarginOfErrorPercent": 1.5846854307662608,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "environment": {
+    "node": "v24.12.0",
+    "platform": "win32",
+    "postgresql": "18.4"
+  },
+  "methodology": {
+    "workload": "100-table related graph plus a populated table receiving one nullable column; 1000 rows verified after every public execution",
+    "timing": "Independent catalog acquisition, captured-catalog planning, and public execute(); resetting storage, fixture setup, and verification outside timing",
+    "sampling": {
+      "minimumTimeMs": 1000,
+      "warmupTimeMs": 300,
+      "minimumIterations": 20
+    },
+    "order": "Quiet original-runtime baseline, candidate, then candidate confirmation",
+    "baselineSwap": "Original catalog.ts restored from 2afd668 for baseline; candidate restored in finally",
+    "prototype": "Original and rewritten constraint/index SQL compared on the same native fixture and executor. Full catalog snapshots and raw query rows matched. Five warmup pairs then 30 measured pairs with alternating order per query.",
+    "limitations": [
+      "Local warmed PostgreSQL 18.4 measurements; separate-process end-to-end runs, not randomized pairs",
+      "Two candidate benchmark runs share one original-runtime baseline",
+      "Prototype paired query timing isolates the direct-field change; it is not a paired public-execution measurement",
+      "Pre-15 SQL path exercised on PostgreSQL 18.4 with a context-version override; no native PostgreSQL 12-14 server was run",
+      "SQLite catalog acquisition was inspected but left unchanged; no SQLite improvement claimed"
+    ]
+  },
+  "baseline": [
+    {
+      "workload": "PostgreSQL scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 137.826845,
+          "medianMs": 134.56190000000015,
+          "relativeMarginOfErrorPercent": 2.3364180027736636,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 10.674711702127771,
+          "medianMs": 10.00879999999961,
+          "relativeMarginOfErrorPercent": 3.9848010901874975,
+          "sampleCount": 94
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 494.9966050000001,
+          "medianMs": 484.3423500000008,
+          "relativeMarginOfErrorPercent": 2.902932926885672,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "confirmation": [
+    {
+      "workload": "PostgreSQL scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 126.00587000000004,
+          "medianMs": 125.78520000000026,
+          "relativeMarginOfErrorPercent": 0.9597033287289426,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 10.002589999999891,
+          "medianMs": 9.487500000000182,
+          "relativeMarginOfErrorPercent": 2.193451284546549,
+          "sampleCount": 100
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 436.76465499999995,
+          "medianMs": 429.15140000000065,
+          "relativeMarginOfErrorPercent": 2.120965625859404,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "prototypePairedSummary": [
+    {
+      "stage": "constraint",
+      "pairs": 30,
+      "baselineMeanMs": 35.01874000000006,
+      "candidateMeanMs": 29.41122000000005,
+      "elapsedReductionPercent": 16.012911943719278,
+      "pairedSaving95PercentIntervalMs": [4.85643876529219, 6.358601234707824]
+    },
+    {
+      "stage": "index",
+      "pairs": 30,
+      "baselineMeanMs": 16.636530000000008,
+      "candidateMeanMs": 14.110130000000087,
+      "elapsedReductionPercent": 15.185859070370567,
+      "pairedSaving95PercentIntervalMs": [2.340126958358258, 2.7126730416415854]
+    }
+  ],
+  "prototypePairedSamples": [
+    {
+      "stage": "constraint",
+      "pair": 0,
+      "baselineMs": 34.41409999999996,
+      "candidateMs": 28.758299999999963
+    },
+    {
+      "stage": "constraint",
+      "pair": 1,
+      "baselineMs": 35.12530000000015,
+      "candidateMs": 28.212600000000293
+    },
+    {
+      "stage": "constraint",
+      "pair": 2,
+      "baselineMs": 34.7520999999997,
+      "candidateMs": 30.147500000000036
+    },
+    {
+      "stage": "constraint",
+      "pair": 3,
+      "baselineMs": 35.04150000000027,
+      "candidateMs": 33.42989999999918
+    },
+    {
+      "stage": "constraint",
+      "pair": 4,
+      "baselineMs": 34.896600000000035,
+      "candidateMs": 30.03350000000046
+    },
+    {
+      "stage": "constraint",
+      "pair": 5,
+      "baselineMs": 35.09659999999985,
+      "candidateMs": 37.11319999999978
+    },
+    {
+      "stage": "constraint",
+      "pair": 6,
+      "baselineMs": 35.13290000000052,
+      "candidateMs": 28.168400000000474
+    },
+    {
+      "stage": "constraint",
+      "pair": 7,
+      "baselineMs": 35.08780000000024,
+      "candidateMs": 28.202299999999923
+    },
+    {
+      "stage": "constraint",
+      "pair": 8,
+      "baselineMs": 35.3149999999996,
+      "candidateMs": 28.500699999999597
+    },
+    {
+      "stage": "constraint",
+      "pair": 9,
+      "baselineMs": 34.45340000000033,
+      "candidateMs": 28.92739999999958
+    },
+    {
+      "stage": "constraint",
+      "pair": 10,
+      "baselineMs": 34.862700000000586,
+      "candidateMs": 28.363600000000588
+    },
+    {
+      "stage": "constraint",
+      "pair": 11,
+      "baselineMs": 34.601300000000265,
+      "candidateMs": 28.90520000000015
+    },
+    {
+      "stage": "constraint",
+      "pair": 12,
+      "baselineMs": 34.71810000000005,
+      "candidateMs": 29.90990000000056
+    },
+    {
+      "stage": "constraint",
+      "pair": 13,
+      "baselineMs": 34.665899999999965,
+      "candidateMs": 30.028400000000147
+    },
+    {
+      "stage": "constraint",
+      "pair": 14,
+      "baselineMs": 34.57409999999982,
+      "candidateMs": 28.527600000000348
+    },
+    {
+      "stage": "constraint",
+      "pair": 15,
+      "baselineMs": 34.95960000000014,
+      "candidateMs": 28.857600000000275
+    },
+    {
+      "stage": "constraint",
+      "pair": 16,
+      "baselineMs": 34.432699999999386,
+      "candidateMs": 28.484999999999673
+    },
+    {
+      "stage": "constraint",
+      "pair": 17,
+      "baselineMs": 36.23139999999967,
+      "candidateMs": 29.42609999999968
+    },
+    {
+      "stage": "constraint",
+      "pair": 18,
+      "baselineMs": 38.00620000000072,
+      "candidateMs": 28.00930000000062
+    },
+    {
+      "stage": "constraint",
+      "pair": 19,
+      "baselineMs": 34.595900000000256,
+      "candidateMs": 29.001900000000205
+    },
+    {
+      "stage": "constraint",
+      "pair": 20,
+      "baselineMs": 34.36660000000029,
+      "candidateMs": 28.45800000000054
+    },
+    {
+      "stage": "constraint",
+      "pair": 21,
+      "baselineMs": 34.4992000000002,
+      "candidateMs": 28.607200000000375
+    },
+    {
+      "stage": "constraint",
+      "pair": 22,
+      "baselineMs": 34.85149999999976,
+      "candidateMs": 28.44759999999951
+    },
+    {
+      "stage": "constraint",
+      "pair": 23,
+      "baselineMs": 36.145300000000134,
+      "candidateMs": 32.96860000000015
+    },
+    {
+      "stage": "constraint",
+      "pair": 24,
+      "baselineMs": 37.11789999999928,
+      "candidateMs": 29.88969999999972
+    },
+    {
+      "stage": "constraint",
+      "pair": 25,
+      "baselineMs": 34.49399999999969,
+      "candidateMs": 29.480099999999766
+    },
+    {
+      "stage": "constraint",
+      "pair": 26,
+      "baselineMs": 34.27300000000014,
+      "candidateMs": 28.21259999999984
+    },
+    {
+      "stage": "constraint",
+      "pair": 27,
+      "baselineMs": 34.407900000000154,
+      "candidateMs": 28.6912999999995
+    },
+    {
+      "stage": "constraint",
+      "pair": 28,
+      "baselineMs": 34.79560000000038,
+      "candidateMs": 28.095500000000357
+    },
+    {
+      "stage": "constraint",
+      "pair": 29,
+      "baselineMs": 34.64800000000014,
+      "candidateMs": 28.477600000000166
+    },
+    {
+      "stage": "index",
+      "pair": 0,
+      "baselineMs": 16.68170000000009,
+      "candidateMs": 14.3753999999999
+    },
+    {
+      "stage": "index",
+      "pair": 1,
+      "baselineMs": 16.678399999999783,
+      "candidateMs": 13.84060000000045
+    },
+    {
+      "stage": "index",
+      "pair": 2,
+      "baselineMs": 16.537600000000566,
+      "candidateMs": 13.902799999999843
+    },
+    {
+      "stage": "index",
+      "pair": 3,
+      "baselineMs": 16.64679999999953,
+      "candidateMs": 14.532200000000557
+    },
+    {
+      "stage": "index",
+      "pair": 4,
+      "baselineMs": 16.273200000000543,
+      "candidateMs": 14.080999999999221
+    },
+    {
+      "stage": "index",
+      "pair": 5,
+      "baselineMs": 16.532100000000355,
+      "candidateMs": 14.036700000000565
+    },
+    {
+      "stage": "index",
+      "pair": 6,
+      "baselineMs": 16.030899999999747,
+      "candidateMs": 13.053499999999985
+    },
+    {
+      "stage": "index",
+      "pair": 7,
+      "baselineMs": 16.850100000000566,
+      "candidateMs": 14.073100000000522
+    },
+    {
+      "stage": "index",
+      "pair": 8,
+      "baselineMs": 16.570700000000215,
+      "candidateMs": 13.945099999999911
+    },
+    {
+      "stage": "index",
+      "pair": 9,
+      "baselineMs": 16.70220000000063,
+      "candidateMs": 13.879300000000512
+    },
+    {
+      "stage": "index",
+      "pair": 10,
+      "baselineMs": 16.554000000000087,
+      "candidateMs": 13.829099999999926
+    },
+    {
+      "stage": "index",
+      "pair": 11,
+      "baselineMs": 18.022799999999734,
+      "candidateMs": 14.615999999999985
+    },
+    {
+      "stage": "index",
+      "pair": 12,
+      "baselineMs": 16.29699999999957,
+      "candidateMs": 13.821799999999712
+    },
+    {
+      "stage": "index",
+      "pair": 13,
+      "baselineMs": 15.089899999999943,
+      "candidateMs": 12.663500000000568
+    },
+    {
+      "stage": "index",
+      "pair": 14,
+      "baselineMs": 15.333099999999831,
+      "candidateMs": 14.60400000000027
+    },
+    {
+      "stage": "index",
+      "pair": 15,
+      "baselineMs": 16.968399999999747,
+      "candidateMs": 14.266099999999824
+    },
+    {
+      "stage": "index",
+      "pair": 16,
+      "baselineMs": 15.753399999999601,
+      "candidateMs": 14.511900000000423
+    },
+    {
+      "stage": "index",
+      "pair": 17,
+      "baselineMs": 16.97530000000006,
+      "candidateMs": 14.448900000000322
+    },
+    {
+      "stage": "index",
+      "pair": 18,
+      "baselineMs": 16.760199999999713,
+      "candidateMs": 14.466699999999946
+    },
+    {
+      "stage": "index",
+      "pair": 19,
+      "baselineMs": 17.085000000000036,
+      "candidateMs": 14.502599999999802
+    },
+    {
+      "stage": "index",
+      "pair": 20,
+      "baselineMs": 16.930999999999585,
+      "candidateMs": 14.13459999999941
+    },
+    {
+      "stage": "index",
+      "pair": 21,
+      "baselineMs": 17.18209999999999,
+      "candidateMs": 14.821399999999812
+    },
+    {
+      "stage": "index",
+      "pair": 22,
+      "baselineMs": 16.852600000000166,
+      "candidateMs": 14.127199999999903
+    },
+    {
+      "stage": "index",
+      "pair": 23,
+      "baselineMs": 17.88760000000002,
+      "candidateMs": 15.190700000000106
+    },
+    {
+      "stage": "index",
+      "pair": 24,
+      "baselineMs": 16.9366,
+      "candidateMs": 14.168400000000474
+    },
+    {
+      "stage": "index",
+      "pair": 25,
+      "baselineMs": 16.884900000000016,
+      "candidateMs": 13.839700000000448
+    },
+    {
+      "stage": "index",
+      "pair": 26,
+      "baselineMs": 16.765199999999822,
+      "candidateMs": 13.947400000000016
+    },
+    {
+      "stage": "index",
+      "pair": 27,
+      "baselineMs": 16.320800000000418,
+      "candidateMs": 13.65980000000036
+    },
+    {
+      "stage": "index",
+      "pair": 28,
+      "baselineMs": 16.65689999999995,
+      "candidateMs": 14.047499999999673
+    },
+    {
+      "stage": "index",
+      "pair": 29,
+      "baselineMs": 16.335399999999936,
+      "candidateMs": 13.916900000000169
+    }
+  ],
+  "compatibility": {
+    "minimumSupportedVersion": 120000,
+    "directFieldsFrom": 150000,
+    "unitBoundaries": ["120000", "140023", "149999", "150000", "180004"],
+    "nativeFeatures": [
+      "NULLS NOT DISTINCT standalone index",
+      "NULLS NOT DISTINCT unique constraint",
+      "Column-specific SET NULL delete action",
+      "Whole-key SET NULL delete action",
+      "Direct and compatibility table evidence compared for exact equality"
+    ],
+    "sources": [
+      "https://www.postgresql.org/docs/15/catalog-pg-constraint.html",
+      "https://www.postgresql.org/docs/15/catalog-pg-index.html"
+    ]
+  },
+  "verification": {
+    "baselinePostgresCatalogUnit": 15,
+    "targetedPostgresCatalogUnit": 20,
+    "targetedNativeCatalog": 4,
+    "fullUnit": {
+      "files": 116,
+      "passed": 2430
+    },
+    "postgresIntegration": {
+      "files": 32,
+      "passed": 136,
+      "workers": 1
+    },
+    "static": ["typecheck passed", "type-aware lint passed", "format check passed"]
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "3d820a9950bd01b40884019a2a1e81f90aceb0fb",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
+  }
+}

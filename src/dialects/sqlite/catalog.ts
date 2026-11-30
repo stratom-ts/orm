@@ -515,26 +515,157 @@ const queries = {
     sql: 'select type, name, tbl_name, sql from main.sqlite_schema order by type, name, tbl_name',
     params: [],
   },
-  /** Reads validated column observations for a catalog table. */
-  xinfo: (table: string) => ({
-    sql: 'select cid, name, type, "notnull" as column_notnull, dflt_value, pk, hidden from pragma_table_xinfo(?, ?) order by cid, name',
-    params: [table, 'main'],
-  }),
-  /** Reads validated index-list observations for a catalog table. */
-  indexes: (table: string) => ({
-    sql: 'select seq, name, "unique", origin, partial from pragma_index_list(?, ?) order by seq, name',
-    params: [table, 'main'],
-  }),
   /** Reads validated native members for one observed index. */
   indexInfo: (indexName: string) => ({
     sql: 'select seqno, cid, name, "desc", coll, "key" from pragma_index_xinfo(?, ?) order by seqno, cid, name',
     params: [indexName, 'main'],
   }),
-  /** Reads validated native foreign-key observations for a catalog table. */
-  foreignKeys: (table: string) => ({
-    sql: 'select id, seq, "table", "from", "to", on_update, on_delete, "match" from pragma_foreign_key_list(?, ?) order by id, seq',
-    params: [table, 'main'],
-  }),
+}
+
+const tableMetadataQueries = {
+  columns: {
+    projection: 'cid, name, type, "notnull" as column_notnull, dflt_value, pk, hidden',
+    pragma: 'pragma_table_xinfo',
+    order: 'cid, name',
+  },
+  indexes: {
+    projection: 'seq, name, "unique", origin, partial',
+    pragma: 'pragma_index_list',
+    order: 'seq, name',
+  },
+  foreignKeys: {
+    projection: 'id, seq, "table", "from", "to", on_update, on_delete, "match"',
+    pragma: 'pragma_foreign_key_list',
+    order: 'id, seq',
+  },
+} as const
+
+const TABLE_METADATA_BATCH_SIZE = 128
+
+type TableMetadataKind = keyof typeof tableMetadataQueries
+
+/**
+ * Groups only explicitly requested owners; payload fields remain for the existing
+ * decoders.
+ */
+function groupTableMetadata(rows: unknown[], names: readonly string[]) {
+  const grouped = new Map<string, unknown[]>(names.map((name) => [name, []]))
+  for (const [index, value] of rows.entries()) {
+    const row = rowAt(value, 'table metadata batch', index)
+    const owner = stringAt(row, 'catalog_table', 'table metadata batch', index)
+    const members = grouped.get(owner)
+
+    if (!members)
+      throw new InvariantError(
+        `Unexpected SQLite table metadata batch owner ${JSON.stringify(owner)}`,
+      )
+
+    const { catalog_table: _owner, ...member } = row
+    members.push(member)
+  }
+
+  return grouped
+}
+
+/** Uses bounded parameter lists without JSON functions or identifier interpolation. */
+function tableMetadataBatch(kind: TableMetadataKind, names: readonly string[]) {
+  const { projection, pragma, order } = tableMetadataQueries[kind]
+
+  if (names.length === 1)
+    return {
+      sql: `select ${projection} from ${pragma}(?, ?) order by ${order}`,
+      params: [names[0], 'main'],
+    }
+
+  return {
+    sql: `with requested(catalog_requested_name) as (values ${names.map(() => '(?)').join(',')})
+      select requested.catalog_requested_name as catalog_table, ${projection}
+      from requested join ${pragma}(requested.catalog_requested_name, 'main')
+      order by requested.catalog_requested_name, ${order}`,
+    params: names,
+  }
+}
+
+/**
+ * Keeps malformed initial batch routing local to its requested relations; final reads
+ * reject it.
+ */
+function decodeTableMetadataBatch(
+  rows: unknown[],
+  names: readonly string[],
+  errors: Map<string, string> | undefined,
+): Map<string, unknown[]> {
+  try {
+    return groupTableMetadata(rows, names)
+  } catch (error) {
+    if (!errors || !(error instanceof InvariantError)) throw error
+
+    for (const name of names) errors.set(name, errors.get(name) ?? error.message)
+    return new Map(names.map((name) => [name, []]))
+  }
+}
+
+/**
+ * Reads each observation anew; an unassignable initial row withholds the entire affected
+ * batch.
+ */
+async function readBatchedTableMetadata(
+  executor: CatalogExecutor,
+  kind: TableMetadataKind,
+  names: readonly string[],
+  errors?: Map<string, string>,
+) {
+  const result = new Map<string, unknown[]>()
+  for (let offset = 0; offset < names.length; offset += TABLE_METADATA_BATCH_SIZE) {
+    const batch = names.slice(offset, offset + TABLE_METADATA_BATCH_SIZE)
+    const rows = await executor.execute(tableMetadataBatch(kind, batch))
+
+    if (batch.length === 1) {
+      result.set(batch[0], rows)
+      continue
+    }
+
+    const grouped = decodeTableMetadataBatch(rows, batch, errors)
+    for (const [name, members] of grouped) result.set(name, members)
+  }
+
+  return result
+}
+
+/**
+ * Acquires all three inventories while leaving per-table payload decoding in its original
+ * order.
+ */
+async function readInitialTableMetadata(
+  executor: CatalogExecutor,
+  scopeRows: readonly TableRow[],
+  mainTables: readonly TableRow[],
+  errors: Map<string, string>,
+) {
+  const names = scopeRows.filter(isTableEvidenceRow).map((row) => row.name)
+  const indexNames = [
+    ...new Set([
+      ...names,
+      ...mainTables
+        .filter((row) => row.type === 'table' && !row.name.startsWith('sqlite_'))
+        .map((row) => row.name),
+    ]),
+  ]
+
+  const columns = await readBatchedTableMetadata(executor, 'columns', names, errors)
+  const indexes = await readBatchedTableMetadata(executor, 'indexes', indexNames, errors)
+  const foreignKeys = await readBatchedTableMetadata(
+    executor,
+    'foreignKeys',
+    names,
+    errors,
+  )
+
+  return { columns, indexes, foreignKeys }
+}
+
+function isTableEvidenceRow(row: TableRow): boolean {
+  return row.type === 'table' || row.type === 'virtual' || row.type === 'shadow'
 }
 
 /**
@@ -748,36 +879,23 @@ function collectNameReservations(
  * @returns Physical-name reservations in deterministic identity order.
  */
 function normalizeNameReservations(names: CatalogNameReservation[]) {
-  const seenNameSpellings = new Map<string, string>()
+  const reservations = new Map<string, CatalogNameReservation>()
 
   for (const entry of names) {
     const key = asciiFoldSqliteIdentifier(entry.name)
-    const previous = seenNameSpellings.get(key)
+    const previous = reservations.get(key)
 
-    if (previous !== undefined && previous !== entry.name)
+    if (previous !== undefined && previous.name !== entry.name)
       throw new InvariantError(
-        `Conflicting SQLite catalog reservations ${JSON.stringify(previous)} and ${JSON.stringify(entry.name)}`,
+        `Conflicting SQLite catalog reservations ${JSON.stringify(previous.name)} and ${JSON.stringify(entry.name)}`,
       )
 
-    seenNameSpellings.set(key, entry.name)
+    if (previous === undefined) reservations.set(key, entry)
   }
 
-  const uniqueNames = names
-    .filter(
-      (entry, index, values) =>
-        values.findIndex(
-          (other) =>
-            asciiFoldSqliteIdentifier(other.name) ===
-            asciiFoldSqliteIdentifier(entry.name),
-        ) === index,
-    )
-    .sort(
-      (a, b) =>
-        compare(asciiFoldSqliteIdentifier(a.name), asciiFoldSqliteIdentifier(b.name)) ||
-        compare(a.name, b.name),
-    )
-
-  return uniqueNames
+  return [...reservations]
+    .sort(([left], [right]) => compare(left, right))
+    .map(([, entry]) => entry)
 }
 
 /** Determines initial relation management and preserves opaque dependencies. */
@@ -982,7 +1100,7 @@ function decodeSqliteDatabases(dbRows: unknown[]) {
   return databases
 }
 
-/** Reads column, index, and foreign-key evidence in catalog query order. */
+/** Acquires batched inventories while retaining per-table decoding decisions. */
 async function readTableEvidence(
   executor: CatalogExecutor,
   scopeRows: readonly TableRow[],
@@ -993,6 +1111,7 @@ async function readTableEvidence(
   const indexInfos = new Map<string, IndexInfoRow[]>()
   const foreignKeys = new Map<string, ForeignKeyRow[]>()
   const errors = new Map<string, string>()
+  const raw = await readInitialTableMetadata(executor, scopeRows, mainTables, errors)
   for (const row of scopeRows) {
     if (row.type !== 'table' && row.type !== 'virtual' && row.type !== 'shadow') continue
 
@@ -1004,6 +1123,7 @@ async function readTableEvidence(
       foreignKeys,
       indexInfos,
       errors,
+      raw,
     )
   }
 
@@ -1020,7 +1140,7 @@ async function readTableEvidence(
 
     if (errors.has(row.name)) continue
 
-    const rows = await executor.execute(queries.indexes(row.name))
+    const rows = raw.indexes.get(row.name) ?? []
     const decoded = decodeNativeRowObservation(row.name, errors, () =>
       decodeIndexListRows(rows, row.name),
     )
@@ -1064,7 +1184,7 @@ function decodeNativeRowObservation<T>(
 }
 
 /**
- * Reads one table's columns, indexes, and foreign keys in native query order.
+ * Decodes one table's inventories in their original order, then reads its index members.
  *
  * @param xinfo - Native table-column observations indexed by table name.
  * @param row - Current native catalog row, insert row, or result object.
@@ -1072,6 +1192,8 @@ function decodeNativeRowObservation<T>(
  * @param indexLists - Native index-list observations indexed by owning table.
  * @param foreignKeys - Observed foreign keys or native composite-key rows to decode.
  * @param indexInfos - Native index-member observations indexed by physical index name.
+ * @param errors - First recognized acquisition failure for each relation.
+ * @param raw - Batched native inventories awaiting relation-specific field validation.
  */
 async function readSqliteTableEvidence(
   xinfo: Map<string, XInfoRow[]>,
@@ -1081,22 +1203,23 @@ async function readSqliteTableEvidence(
   foreignKeys: Map<string, ForeignKeyRow[]>,
   indexInfos: Map<string, IndexInfoRow[]>,
   errors: Map<string, string>,
+  raw: Awaited<ReturnType<typeof readInitialTableMetadata>>,
 ) {
-  const columns = await executor.execute(queries.xinfo(row.name))
+  const columns = raw.columns.get(row.name) ?? []
   const decodedColumns = decodeNativeRowObservation(row.name, errors, () =>
     decodeXInfoRows(columns, row.name),
   )
 
   if (decodedColumns) xinfo.set(row.name, decodedColumns)
 
-  const indexes = await executor.execute(queries.indexes(row.name))
+  const indexes = raw.indexes.get(row.name) ?? []
   const decodedIndexes = decodeNativeRowObservation(row.name, errors, () =>
     decodeIndexListRows(indexes, row.name),
   )
 
   if (decodedIndexes) indexLists.set(row.name, decodedIndexes)
 
-  const keys = await executor.execute(queries.foreignKeys(row.name))
+  const keys = raw.foreignKeys.get(row.name) ?? []
   const decodedKeys = decodeNativeRowObservation(row.name, errors, () =>
     decodeForeignKeyRows(keys, row.name),
   )
@@ -1201,11 +1324,15 @@ async function assertSqliteInventoryUnchanged(
 
   const finalSchema = decodeSchemaRows(await executor.execute(queries.schema))
   assertSame('sqlite_schema', schemaRows, finalSchema)
+  const finalIndexes = await readBatchedTableMetadata(executor, 'indexes', [
+    ...reservationIndexLists.keys(),
+  ])
+
   for (const [table, observed] of reservationIndexLists)
     assertSame(
       `reservation index_list(${table})`,
       observed,
-      decodeIndexListRows(await executor.execute(queries.indexes(table)), table),
+      decodeIndexListRows(finalIndexes.get(table) ?? [], table),
     )
 }
 
@@ -1230,24 +1357,22 @@ async function assertSqliteTableEvidenceUnchanged(
   indexInfos: Map<string, IndexInfoRow[]>,
   errors: Map<string, string>,
 ) {
+  const names = scopeRows
+    .filter((row) => isTableEvidenceRow(row) && !errors.has(row.name))
+    .map((row) => row.name)
+
+  const columns = await readBatchedTableMetadata(executor, 'columns', names)
+  const indexes = await readBatchedTableMetadata(executor, 'indexes', names)
+  const keys = await readBatchedTableMetadata(executor, 'foreignKeys', names)
   for (const row of scopeRows) {
     if (row.type !== 'table' && row.type !== 'virtual' && row.type !== 'shadow') continue
     if (errors.has(row.name)) continue
 
-    const finalX = decodeXInfoRows(
-      await executor.execute(queries.xinfo(row.name)),
-      row.name,
-    )
+    const finalX = decodeXInfoRows(columns.get(row.name) ?? [], row.name)
 
-    const finalI = decodeIndexListRows(
-      await executor.execute(queries.indexes(row.name)),
-      row.name,
-    )
+    const finalI = decodeIndexListRows(indexes.get(row.name) ?? [], row.name)
 
-    const finalF = decodeForeignKeyRows(
-      await executor.execute(queries.foreignKeys(row.name)),
-      row.name,
-    )
+    const finalF = decodeForeignKeyRows(keys.get(row.name) ?? [], row.name)
 
     assertSame(`table_xinfo(${row.name})`, xinfo.get(row.name), finalX)
     assertSame(`index_list(${row.name})`, indexLists.get(row.name), finalI)
@@ -1370,7 +1495,12 @@ async function introspectSqliteCatalog(
   const trackedExecutor = trackSqliteExecutorErrors(executor, queryErrors)
   const snapshot = await readSqliteCatalog(trackedExecutor, request, queryErrors)
 
-  return request.observeRenameDependencies
+  const observeDependencies =
+    typeof request.observeRenameDependencies === 'function'
+      ? request.observeRenameDependencies(snapshot)
+      : request.observeRenameDependencies
+
+  return observeDependencies
     ? observeSqliteRenameDependencies(executor, snapshot)
     : snapshot
 }

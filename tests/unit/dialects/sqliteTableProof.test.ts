@@ -68,6 +68,85 @@ function provedTable(input: SqliteProofBatchInput) {
   return { result, relation, facts: relation.table.value }
 }
 
+function indexedFixture(): SqliteProofBatchInput {
+  const input = fixture()
+  input.schemaRows = [
+    ...input.schemaRows,
+    { type: 'index', name: 'T_IDX', tbl_name: 'T', sql: 'CREATE INDEX T_IDX ON t(id)' },
+  ]
+
+  input.evidence.indexLists.set('t', [
+    { seq: 0, name: 't_idx', origin: 'c', unique: 0, partial: 0 },
+  ])
+
+  input.evidence.indexInfos.set('t\0t_idx', [
+    { seqno: 0, cid: 0, name: 'id', desc: 0, coll: 'BINARY', key: 1 },
+  ])
+
+  return input
+}
+
+function registerIndexSchemaOwnershipChecks() {
+  it('should compare owner and index names canonically and observe changed definitions on the next proof', () => {
+    const input = indexedFixture()
+    const first = provedTable(input)
+    expect(first.result.errors.size).toBe(0)
+    expect(first.relation.management).toBe('managed')
+
+    expect(first.facts.indexes.items).toMatchObject([
+      { name: { value: 't_idx' }, columns: ['id'], semantics: { state: 'present' } },
+    ])
+
+    input.schemaRows = input.schemaRows.filter((row) => row.type !== 'index')
+    const second = provedTable(input)
+    expect(second.result.errors.get('t')).toBe(
+      'SQLite user index "t_idx" has missing or mismatched sqlite_schema evidence',
+    )
+
+    expect(second.facts.indexes.coverage.state).toBe('unknown')
+  })
+}
+
+function registerMalformedIndexSchemaOwnershipChecks() {
+  it.each(['duplicate', 'wrong owner', 'missing SQL', 'unlisted'] as const)(
+    'should retain %s evidence and deterministic failures under reordered schema rows',
+    (kind) => {
+      const input = indexedFixture()
+      const schema = input.schemaRows[1]
+
+      if (kind === 'duplicate')
+        input.schemaRows = [...input.schemaRows, { ...schema, name: 't_idx' }]
+
+      if (kind === 'wrong owner')
+        input.schemaRows = [input.schemaRows[0], { ...schema, tbl_name: 'other' }]
+
+      if (kind === 'missing SQL')
+        input.schemaRows = [input.schemaRows[0], { ...schema, sql: null }]
+
+      if (kind === 'unlisted') input.evidence.indexLists.set('t', [])
+
+      const originalRows = input.schemaRows.map((row) => ({ ...row }))
+      const forward = provedTable(input)
+      const reversed = proveSqliteTables({
+        ...input,
+        schemaRows: [...input.schemaRows].reverse(),
+      })
+
+      expect(forward.result.errors.get('t')).toBe(
+        kind === 'unlisted'
+          ? 'SQLite sqlite_schema index "T_IDX" is missing from index_list'
+          : 'SQLite user index "t_idx" has missing or mismatched sqlite_schema evidence',
+      )
+
+      expect(forward.result.acquisitionErrors).toEqual(forward.result.errors)
+      expect(forward.relation.management).toBe('unmanaged')
+      expect(forward.facts.indexes.coverage.state).toBe('unknown')
+      expect(reversed).toEqual(forward.result)
+      expect(input.schemaRows).toEqual(originalRows)
+    },
+  )
+}
+
 function registerTableProofGroup1() {
   it('should prove an ordinary rowid table, native SQL and valid empty member inventories', () => {
     const { result, relation, facts } = provedTable(fixture())
@@ -685,6 +764,8 @@ function registerTableProofGroup18() {
 }
 
 describe('SQLite table proof', () => {
+  registerIndexSchemaOwnershipChecks()
+  registerMalformedIndexSchemaOwnershipChecks()
   registerTableProofGroup1()
   registerTableProofGroup2()
   registerTableProofGroup3()

@@ -91,6 +91,38 @@ describe('generated physical naming', () => {
   })
 })
 
+describe('generated physical naming prefix boundaries', () => {
+  it.each([
+    ['abcd', 'abcd'],
+    ['abcde', 'abcd'],
+    ['éé', 'éé'],
+    ['ééé', 'éé'],
+    ['😀', '😀'],
+    ['😀a', '😀'],
+  ])(
+    'should retain whole scalars within a four-byte prefix for %s',
+    (prefix, expected) => {
+      const name = generatedIndexName(owner('public', prefix), [], false, {
+        ...POSTGRES_PHYSICAL_NAMING,
+        maximumLength: 26,
+      })
+
+      expect(name).toMatch(new RegExp(`^${expected}__[0-9a-f]{16}_idx$`))
+      expect(new TextEncoder().encode(name).length).toBe(26)
+    },
+  )
+
+  it('should count Unicode scalars rather than UTF-16 units for a scalar profile', () => {
+    const name = generatedIndexName(sqliteOwner('main', '😀😀😀😀a'), [], false, {
+      ...SQLITE_PHYSICAL_NAMING_FIXTURE,
+      maximumLength: 26,
+    })
+
+    expect(name).toMatch(/^😀😀😀😀__[0-9a-f]{16}_idx$/)
+    expect(Array.from(name)).toHaveLength(26)
+  })
+})
+
 describe('generated physical naming: generates fixed names for every constraint seed and referential action', () => {
   it('should generate fixed names for every constraint seed and referential action', () => {
     const users = owner('public', 'users')

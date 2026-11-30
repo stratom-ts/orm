@@ -1,0 +1,739 @@
+{
+  "recordedAt": "2026-11-27T09:52:12.057Z",
+  "baseCommit": "23df5cb4b8392ff39c4fcd0872377dfad2ac0130",
+  "environment": {
+    "node": "v24.12.0",
+    "platform": "win32",
+    "postgresql": "18.4"
+  },
+  "change": "Replace correlated operator-class and collation joins with scalar key lookups",
+  "profiling": {
+    "iterations": 5,
+    "totalMs": 762.9725999999996,
+    "nativeQueryMs": 688.5926000000009,
+    "queryCount": 75
+  },
+  "isolatedExperiments": {
+    "wholeRowJsonRemoval": {
+      "retained": false,
+      "measurements": [
+        {
+          "query": "constraints",
+          "label": "before",
+          "meanMs": 27.095690000000012
+        },
+        {
+          "query": "constraints",
+          "label": "after",
+          "meanMs": 24.794469999999954
+        },
+        {
+          "query": "constraints",
+          "label": "before",
+          "meanMs": 33.533129999999986
+        },
+        {
+          "query": "constraints",
+          "label": "after",
+          "meanMs": 27.822290000000066
+        },
+        {
+          "query": "indexes",
+          "label": "before",
+          "meanMs": 16.727480000000014
+        },
+        {
+          "query": "indexes",
+          "label": "after",
+          "meanMs": 14.711489999999959
+        },
+        {
+          "query": "indexes",
+          "label": "before",
+          "meanMs": 16.80048999999999
+        },
+        {
+          "query": "indexes",
+          "label": "after",
+          "meanMs": 15.179680000000008
+        }
+      ]
+    },
+    "scalarKeyLookups": {
+      "retained": true,
+      "measurements": [
+        {
+          "query": "constraints",
+          "label": "before",
+          "meanMs": 25.310879999999997
+        },
+        {
+          "query": "constraints",
+          "label": "after",
+          "meanMs": 20.11882999999998
+        },
+        {
+          "query": "constraints",
+          "label": "before",
+          "meanMs": 24.02539999999999
+        },
+        {
+          "query": "constraints",
+          "label": "after",
+          "meanMs": 20.494219999999995
+        },
+        {
+          "query": "indexes",
+          "label": "before",
+          "meanMs": 12.404390000000012
+        },
+        {
+          "query": "indexes",
+          "label": "after",
+          "meanMs": 10.49636999999998
+        },
+        {
+          "query": "indexes",
+          "label": "before",
+          "meanMs": 13.171639999999979
+        },
+        {
+          "query": "indexes",
+          "label": "after",
+          "meanMs": 10.827980000000025
+        }
+      ]
+    },
+    "lateralAttributeLookups": {
+      "retained": false,
+      "measurements": [
+        {
+          "query": "constraints",
+          "label": "before",
+          "meanMs": 23.493680000000133
+        },
+        {
+          "query": "constraints",
+          "label": "after",
+          "meanMs": 21.575299999999878
+        },
+        {
+          "query": "constraints",
+          "label": "before",
+          "meanMs": 22.879900000000088
+        },
+        {
+          "query": "constraints",
+          "label": "after",
+          "meanMs": 17.533970000000046
+        },
+        {
+          "query": "indexes",
+          "label": "before",
+          "meanMs": 10.797730000000048
+        },
+        {
+          "query": "indexes",
+          "label": "after",
+          "meanMs": 9.687310000000071
+        },
+        {
+          "query": "indexes",
+          "label": "before",
+          "meanMs": 10.089630000000033
+        },
+        {
+          "query": "indexes",
+          "label": "after",
+          "meanMs": 9.466389999999956
+        }
+      ]
+    }
+  },
+  "separateProcessBenchmarks": {
+    "before": [
+      {
+        "workload": "PostgreSQL matching schema / 1 tables",
+        "stages": [
+          {
+            "name": "catalog inspection (native SQL + decoding + consistency checks)",
+            "meanMs": 39.242369230769256,
+            "medianMs": 37.58080000000018,
+            "p99Ms": 68.9704999999999,
+            "relativeMarginOfErrorPercent": 8.9952188129147,
+            "sampleCount": 26
+          },
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 0.05152549464138088,
+            "medianMs": 0.03930000000036671,
+            "p99Ms": 0.19459999999980937,
+            "relativeMarginOfErrorPercent": 0.984127497097282,
+            "sampleCount": 19408
+          },
+          {
+            "name": "lowering (captured plan, no SQL)",
+            "meanMs": 0.0011155729411281017,
+            "medianMs": 0.0009000000000014552,
+            "p99Ms": 0.0024000000003070454,
+            "relativeMarginOfErrorPercent": 0.645147578919523,
+            "sampleCount": 896401
+          },
+          {
+            "name": "public plan()",
+            "meanMs": 38.94035384615374,
+            "medianMs": 38.4406999999992,
+            "p99Ms": 53.48450000000048,
+            "relativeMarginOfErrorPercent": 5.645536114449435,
+            "sampleCount": 26
+          },
+          {
+            "name": "public dryRun()",
+            "meanMs": 35.735335714286,
+            "medianMs": 34.264650000000984,
+            "p99Ms": 45.246900000000096,
+            "relativeMarginOfErrorPercent": 5.143878411540164,
+            "sampleCount": 28
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 93.22190499999996,
+            "medianMs": 92.55180000000018,
+            "p99Ms": 106.8153000000002,
+            "relativeMarginOfErrorPercent": 2.6613614215781505,
+            "sampleCount": 20
+          }
+        ]
+      },
+      {
+        "workload": "PostgreSQL matching schema / 10 tables",
+        "stages": [
+          {
+            "name": "catalog inspection (native SQL + decoding + consistency checks)",
+            "meanMs": 46.62239999999962,
+            "medianMs": 46.49110000000019,
+            "p99Ms": 51.46800000000076,
+            "relativeMarginOfErrorPercent": 1.6223427610503973,
+            "sampleCount": 22
+          },
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 1.4856459940653597,
+            "medianMs": 1.368849999998929,
+            "p99Ms": 2.7154999999984284,
+            "relativeMarginOfErrorPercent": 1.7175837688408337,
+            "sampleCount": 674
+          },
+          {
+            "name": "lowering (captured plan, no SQL)",
+            "meanMs": 0.0010323635320022245,
+            "medianMs": 0.0008999999990919605,
+            "p99Ms": 0.0021999999989930075,
+            "relativeMarginOfErrorPercent": 0.5172569168388377,
+            "sampleCount": 968652
+          },
+          {
+            "name": "public plan()",
+            "meanMs": 68.56013000000003,
+            "medianMs": 63.55079999999907,
+            "p99Ms": 107.90139999999883,
+            "relativeMarginOfErrorPercent": 12.39095046989274,
+            "sampleCount": 20
+          },
+          {
+            "name": "public dryRun()",
+            "meanMs": 52.19731500000016,
+            "medianMs": 51.66149999999834,
+            "p99Ms": 58.538000000000466,
+            "relativeMarginOfErrorPercent": 2.801648877193426,
+            "sampleCount": 20
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 148.30186000000012,
+            "medianMs": 145.85079999999834,
+            "p99Ms": 160.83909999999742,
+            "relativeMarginOfErrorPercent": 1.8346999585658725,
+            "sampleCount": 20
+          }
+        ]
+      },
+      {
+        "workload": "PostgreSQL matching schema / 50 tables",
+        "stages": [
+          {
+            "name": "catalog inspection (native SQL + decoding + consistency checks)",
+            "meanMs": 117.16616500000055,
+            "medianMs": 116.90245000000141,
+            "p99Ms": 140.41560000000027,
+            "relativeMarginOfErrorPercent": 4.73666305880045,
+            "sampleCount": 20
+          },
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 7.640786259542368,
+            "medianMs": 7.46310000000085,
+            "p99Ms": 11.496200000001409,
+            "relativeMarginOfErrorPercent": 2.210133531176233,
+            "sampleCount": 131
+          },
+          {
+            "name": "lowering (captured plan, no SQL)",
+            "meanMs": 0.0009773432292627454,
+            "medianMs": 0.0008999999990919605,
+            "p99Ms": 0.0020000000004074536,
+            "relativeMarginOfErrorPercent": 0.5779081729612467,
+            "sampleCount": 1023182
+          },
+          {
+            "name": "public plan()",
+            "meanMs": 137.20782500000058,
+            "medianMs": 141.855349999998,
+            "p99Ms": 163.30140000000392,
+            "relativeMarginOfErrorPercent": 5.916704140372291,
+            "sampleCount": 20
+          },
+          {
+            "name": "public dryRun()",
+            "meanMs": 117.1257750000008,
+            "medianMs": 115.52485000000524,
+            "p99Ms": 142.47560000000522,
+            "relativeMarginOfErrorPercent": 2.848596212376134,
+            "sampleCount": 20
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 374.16962500000153,
+            "medianMs": 361.5388000000021,
+            "p99Ms": 466.90120000000024,
+            "relativeMarginOfErrorPercent": 4.067149086516845,
+            "sampleCount": 20
+          }
+        ]
+      }
+    ],
+    "controlled50TableBefore": [
+      {
+        "workload": "PostgreSQL matching schema / 50 tables",
+        "stages": [
+          {
+            "name": "catalog inspection (native SQL + decoding + consistency checks)",
+            "meanMs": 100.92327999999989,
+            "medianMs": 100.14299999999957,
+            "p99Ms": 108.0689999999995,
+            "relativeMarginOfErrorPercent": 1.3436670222136435,
+            "sampleCount": 20
+          },
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 7.83512812500004,
+            "medianMs": 7.326699999999619,
+            "p99Ms": 13.058899999999994,
+            "relativeMarginOfErrorPercent": 3.0408107524001604,
+            "sampleCount": 128
+          },
+          {
+            "name": "lowering (captured plan, no SQL)",
+            "meanMs": 0.0009595550544557992,
+            "medianMs": 0.0008999999990919605,
+            "p99Ms": 0.0018000000000029104,
+            "relativeMarginOfErrorPercent": 0.5589383775352454,
+            "sampleCount": 1042150
+          },
+          {
+            "name": "public plan()",
+            "meanMs": 114.82398500000053,
+            "medianMs": 110.59320000000025,
+            "p99Ms": 186.16099999999824,
+            "relativeMarginOfErrorPercent": 6.938534121941461,
+            "sampleCount": 20
+          },
+          {
+            "name": "public dryRun()",
+            "meanMs": 130.19108499999965,
+            "medianMs": 117.29039999999986,
+            "p99Ms": 197.62839999999778,
+            "relativeMarginOfErrorPercent": 9.101377783577808,
+            "sampleCount": 20
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 333.79537999999974,
+            "medianMs": 334.15959999999905,
+            "p99Ms": 361.3667999999998,
+            "relativeMarginOfErrorPercent": 1.273817299347815,
+            "sampleCount": 20
+          }
+        ]
+      }
+    ],
+    "after": [
+      {
+        "workload": "PostgreSQL matching schema / 1 tables",
+        "stages": [
+          {
+            "name": "catalog inspection (native SQL + decoding + consistency checks)",
+            "meanMs": 27.669108108108038,
+            "medianMs": 26.752300000000105,
+            "p99Ms": 34.97539999999981,
+            "relativeMarginOfErrorPercent": 3.4376424274036177,
+            "sampleCount": 37
+          },
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 0.04113737298942717,
+            "medianMs": 0.03489999999965221,
+            "p99Ms": 0.132699999999204,
+            "relativeMarginOfErrorPercent": 0.8221360727624305,
+            "sampleCount": 24309
+          },
+          {
+            "name": "lowering (captured plan, no SQL)",
+            "meanMs": 0.0009880248507836411,
+            "medianMs": 0.0008000000007086783,
+            "p99Ms": 0.0023999999993975507,
+            "relativeMarginOfErrorPercent": 0.5402244473017278,
+            "sampleCount": 1012121
+          },
+          {
+            "name": "public plan()",
+            "meanMs": 31.506099999999947,
+            "medianMs": 30.283699999999953,
+            "p99Ms": 40.382800000001225,
+            "relativeMarginOfErrorPercent": 3.7777207939513313,
+            "sampleCount": 32
+          },
+          {
+            "name": "public dryRun()",
+            "meanMs": 37.38165185185163,
+            "medianMs": 36.44870000000083,
+            "p99Ms": 46.382299999999304,
+            "relativeMarginOfErrorPercent": 4.322572551250173,
+            "sampleCount": 27
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 87.31291500000006,
+            "medianMs": 83.91190000000006,
+            "p99Ms": 114.12229999999909,
+            "relativeMarginOfErrorPercent": 5.6606906044731895,
+            "sampleCount": 20
+          }
+        ]
+      },
+      {
+        "workload": "PostgreSQL matching schema / 10 tables",
+        "stages": [
+          {
+            "name": "catalog inspection (native SQL + decoding + consistency checks)",
+            "meanMs": 39.01426923076941,
+            "medianMs": 38.48935000000074,
+            "p99Ms": 43.182300000000396,
+            "relativeMarginOfErrorPercent": 1.4655571102829932,
+            "sampleCount": 26
+          },
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 1.463657017543839,
+            "medianMs": 1.3241500000003725,
+            "p99Ms": 3.3159000000014203,
+            "relativeMarginOfErrorPercent": 2.311086030541579,
+            "sampleCount": 684
+          },
+          {
+            "name": "lowering (captured plan, no SQL)",
+            "meanMs": 0.00097171674082597,
+            "medianMs": 0.000800000001618173,
+            "p99Ms": 0.00210000000151922,
+            "relativeMarginOfErrorPercent": 0.5109113525992988,
+            "sampleCount": 1029107
+          },
+          {
+            "name": "public plan()",
+            "meanMs": 50.942385000000286,
+            "medianMs": 49.99845000000096,
+            "p99Ms": 61.95469999999841,
+            "relativeMarginOfErrorPercent": 2.916373052301283,
+            "sampleCount": 20
+          },
+          {
+            "name": "public dryRun()",
+            "meanMs": 43.7266565217398,
+            "medianMs": 43.74529999999868,
+            "p99Ms": 49.1749000000018,
+            "relativeMarginOfErrorPercent": 1.8690766801238303,
+            "sampleCount": 23
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 147.91497000000018,
+            "medianMs": 141.26184999999896,
+            "p99Ms": 202.82920000000013,
+            "relativeMarginOfErrorPercent": 6.996427544683403,
+            "sampleCount": 20
+          }
+        ]
+      },
+      {
+        "workload": "PostgreSQL matching schema / 50 tables",
+        "stages": [
+          {
+            "name": "catalog inspection (native SQL + decoding + consistency checks)",
+            "meanMs": 96.97223999999969,
+            "medianMs": 96.30555000000095,
+            "p99Ms": 109.44810000000143,
+            "relativeMarginOfErrorPercent": 2.2070984822241755,
+            "sampleCount": 20
+          },
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 7.209839568344944,
+            "medianMs": 6.957199999997101,
+            "p99Ms": 10.720399999998335,
+            "relativeMarginOfErrorPercent": 1.7546895508129343,
+            "sampleCount": 139
+          },
+          {
+            "name": "lowering (captured plan, no SQL)",
+            "meanMs": 0.000927152290254984,
+            "medianMs": 0.000800000001618173,
+            "p99Ms": 0.0020000000004074536,
+            "relativeMarginOfErrorPercent": 0.5654301151495355,
+            "sampleCount": 1078572
+          },
+          {
+            "name": "public plan()",
+            "meanMs": 109.86267999999946,
+            "medianMs": 111.2867499999993,
+            "p99Ms": 119.33999999999651,
+            "relativeMarginOfErrorPercent": 2.1650630483248934,
+            "sampleCount": 20
+          },
+          {
+            "name": "public dryRun()",
+            "meanMs": 102.70263999999952,
+            "medianMs": 103.05709999999453,
+            "p99Ms": 107.0688999999984,
+            "relativeMarginOfErrorPercent": 1.170181188087438,
+            "sampleCount": 20
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 327.29164499999933,
+            "medianMs": 319.7364000000016,
+            "p99Ms": 368.7010999999984,
+            "relativeMarginOfErrorPercent": 2.8809339905346043,
+            "sampleCount": 20
+          }
+        ]
+      }
+    ],
+    "changingBefore": [
+      {
+        "workload": "PostgreSQL changing schema",
+        "stages": [
+          {
+            "name": "create 10 tables",
+            "meanMs": 195.01259,
+            "medianMs": 190.19790000000057,
+            "p99Ms": 238.16960000000108,
+            "relativeMarginOfErrorPercent": 5.036786906801447,
+            "sampleCount": 20
+          },
+          {
+            "name": "add nullable column / 1000 rows",
+            "meanMs": 175.51226499999984,
+            "medianMs": 157.11029999999846,
+            "p99Ms": 332.655700000003,
+            "relativeMarginOfErrorPercent": 14.16202344866252,
+            "sampleCount": 20
+          }
+        ]
+      }
+    ],
+    "changingAfter": [
+      {
+        "workload": "PostgreSQL changing schema",
+        "stages": [
+          {
+            "name": "create 10 tables",
+            "meanMs": 175.14097999999996,
+            "medianMs": 173.41895000000022,
+            "p99Ms": 224.6366999999991,
+            "relativeMarginOfErrorPercent": 4.195033111213596,
+            "sampleCount": 20
+          },
+          {
+            "name": "add nullable column / 1000 rows",
+            "meanMs": 104.87878499999988,
+            "medianMs": 102.61229999999978,
+            "p99Ms": 126.8806999999997,
+            "relativeMarginOfErrorPercent": 3.6403014419902444,
+            "sampleCount": 20
+          }
+        ]
+      }
+    ]
+  },
+  "pairedMethodology": {
+    "tables": 50,
+    "warmupInvocationsPerMethod": 4,
+    "alternation": ["after", "before"],
+    "measurementBoundary": "Public migration method with only constraint/index SELECTs replaced at the operation-session boundary",
+    "baselineSqlSource": "Catalog query text captured from base commit before modification",
+    "pairedTCritical95": 2.093,
+    "notes": [
+      "Each paired run reused one physical PostgreSQL session and an unchanged schema",
+      "Separate-process benchmarks were noisy; do not attribute all their differences to this change",
+      "Same-session intervals describe these samples, not portable latency targets"
+    ]
+  },
+  "pairedRuns": [
+    {
+      "physicalSessions": 1,
+      "originalSqlExecutions": 356,
+      "methods": [
+        {
+          "method": "plan",
+          "samplesPerVariant": 20,
+          "beforeMeanMs": 119.51023000000002,
+          "afterMeanMs": 107.94305500000003,
+          "meanPairedReductionMs": 11.567174999999997,
+          "paired95PercentReductionIntervalMs": [9.302584470617202, 13.831765529382793],
+          "beforeSamplesMs": [
+            121.81829999999991, 118.77619999999979, 120.77520000000004,
+            114.90419999999995, 119.21329999999944, 127.02070000000003,
+            117.78110000000015, 121.82240000000002, 126.7457000000004, 118.95170000000053,
+            120.97820000000047, 122.03510000000006, 115.9951000000001, 114.13339999999971,
+            114.5638999999992, 115.03180000000066, 115.12700000000041, 119.03939999999966,
+            115.34529999999995, 130.14660000000003
+          ],
+          "afterSamplesMs": [
+            107.96100000000024, 109.87790000000041, 110.26989999999978,
+            105.11229999999978, 108.37379999999939, 112.90610000000015,
+            103.67790000000059, 106.67450000000008, 105.22670000000016,
+            109.47260000000006, 107.5609000000004, 110.96979999999985, 120.67389999999978,
+            103.30999999999949, 102.40809999999965, 99.0618999999997, 103.4975000000004,
+            107.10140000000047, 106.92520000000059, 117.79969999999958
+          ]
+        },
+        {
+          "method": "execute",
+          "samplesPerVariant": 20,
+          "beforeMeanMs": 371.9913099999997,
+          "afterMeanMs": 330.5568100000004,
+          "meanPairedReductionMs": 41.4344999999993,
+          "paired95PercentReductionIntervalMs": [25.01854729012472, 57.85045270987388],
+          "beforeSamplesMs": [
+            420.0121999999992, 385.2451000000001, 343.02300000000105, 332.5036,
+            361.4310000000005, 347.7350999999999, 349.15170000000035, 392.64010000000053,
+            380.2956000000013, 354.72609999999986, 363.70130000000063, 441.1056000000026,
+            392.695499999998, 357.16149999999834, 409.6784000000007, 343.842099999998,
+            336.85479999999734, 431.2163999999975, 376.41259999999966, 320.3944999999985
+          ],
+          "afterSamplesMs": [
+            400.5172999999995, 349.89640000000145, 305.54089999999997, 310.46389999999883,
+            302.6787000000004, 303.5586999999996, 310.3603000000003, 320.01850000000013,
+            323.6818999999996, 321.1185000000005, 343.5780999999988, 319.0984000000026,
+            358.1860000000015, 363.4102000000021, 302.6164000000026, 306.6833999999981,
+            313.9307000000008, 355.04049999999916, 346.95460000000094, 353.8028000000013
+          ]
+        }
+      ]
+    },
+    {
+      "physicalSessions": 1,
+      "originalSqlExecutions": 356,
+      "methods": [
+        {
+          "method": "plan",
+          "samplesPerVariant": 20,
+          "beforeMeanMs": 114.52474500000014,
+          "afterMeanMs": 102.48457500000004,
+          "meanPairedReductionMs": 12.040170000000103,
+          "paired95PercentReductionIntervalMs": [8.52363470311215, 15.556705296888056],
+          "beforeSamplesMs": [
+            113.4037000000003, 103.61110000000008, 102.63070000000016, 108.53790000000026,
+            115.00869999999986, 114.85500000000047, 109.58320000000003, 107.7523000000001,
+            104.59640000000036, 115.16100000000006, 113.65710000000036,
+            111.97299999999996, 110.92209999999977, 111.72360000000026, 137.9983000000002,
+            126.95559999999932, 120.52400000000034, 119.01080000000002,
+            123.79170000000067, 118.79870000000028
+          ],
+          "afterSamplesMs": [
+            103.39809999999989, 101.3152, 91.70079999999962, 94.86680000000024,
+            102.8094000000001, 97.20249999999942, 96.92529999999988, 94.98490000000038,
+            97.48010000000068, 103.13550000000032, 106.39969999999994, 106.65509999999995,
+            102.34429999999975, 99.14960000000065, 99.41769999999997, 106.35649999999987,
+            112.29539999999997, 109.21770000000015, 111.33740000000034, 112.69949999999972
+          ]
+        },
+        {
+          "method": "execute",
+          "samplesPerVariant": 20,
+          "beforeMeanMs": 337.2331199999999,
+          "afterMeanMs": 306.03612000000055,
+          "meanPairedReductionMs": 31.1969999999993,
+          "paired95PercentReductionIntervalMs": [19.54068997036842, 42.85331002963018],
+          "beforeSamplesMs": [
+            338.856600000001, 328.60360000000037, 330.6466999999993, 325.60379999999896,
+            329.7045999999991, 313.52390000000014, 345.8873000000003, 406.2716999999993,
+            354.9878000000008, 342.8685999999998, 326.4385999999995, 333.6333999999988,
+            324.3377999999975, 331.02260000000024, 328.6212000000014, 344.1802000000025,
+            334.15929999999935, 343.8299999999981, 330.97230000000127, 330.5123999999996
+          ],
+          "afterSamplesMs": [
+            301.60360000000037, 299.52469999999994, 293.1999999999989, 289.45580000000155,
+            284.46180000000095, 288.59389999999985, 385.79249999999956, 339.4509999999991,
+            323.8099999999995, 296.64910000000054, 355.70859999999993, 293.26820000000043,
+            301.3725000000013, 295.63110000000233, 302.6877000000022, 291.6663000000008,
+            291.6787000000004, 292.9346000000005, 302.0516000000025, 291.1807000000008
+          ]
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "scope": "Historical scalar catalog lookup pass, before rebase; not a claim about the current PR head.",
+    "revision": "e26f93ad954ad8df628a8bcd0a0b9df16775e345",
+    "unitTests": {
+      "status": "passed",
+      "count": 90,
+      "scope": "Selected unit tests for this pass, not the full unit suite."
+    },
+    "nativePostgresTests": {
+      "status": "passed",
+      "count": 44,
+      "scope": "Selected native PostgreSQL tests for this pass, not the full PostgreSQL suite."
+    },
+    "checks": [
+      {
+        "name": "typecheck",
+        "status": "passed"
+      },
+      {
+        "name": "lint",
+        "status": "passed"
+      },
+      {
+        "name": "format",
+        "status": "passed"
+      },
+      {
+        "name": "package build through integration setup",
+        "status": "passed"
+      },
+      {
+        "name": "git diff --check",
+        "status": "passed"
+      }
+    ],
+    "laterVerification": "The 136 PostgreSQL integration tests and 2430 full unit tests belong to the later direct-field acquisition pass at 3d820a9, recorded in postgres-catalog-acquisition-results.json."
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "e26f93ad954ad8df628a8bcd0a0b9df16775e345",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
+  }
+}

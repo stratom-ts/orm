@@ -6,6 +6,7 @@ import type { CatalogRelation, CatalogSnapshot, CatalogTable } from '@/dialects'
 import type { CatalogExecutor } from '@/dialects/catalog'
 import { sqliteCatalog } from '@/dialects/sqlite/catalog'
 import { sqliteDialect } from '@/dialects/sqlite/dialect'
+import { InvariantError } from '@/utils/error'
 
 const observesARealSQLiteCatalogWithCanonicalIdentitiesAndRowidGenerationData = `
         PRAGMA foreign_keys = ON;
@@ -32,6 +33,35 @@ function isSqlInputValue(
     typeof value === 'bigint' ||
     value instanceof Uint8Array
   )
+}
+
+/** Applies one relation's payload mutation while retaining the batch ownership envelope. */
+function mutateTableMetadata(
+  query: Parameters<CatalogExecutor['execute']>[0],
+  rows: unknown[],
+  table: string,
+  mutate: (members: unknown[]) => unknown[],
+): unknown[] {
+  if (!query.sql.startsWith('with requested('))
+    return query.params[0] === table ? mutate(rows) : rows
+
+  if (!query.params.includes(table)) return rows
+
+  const own = rows.filter(
+    (row) => (row as Record<string, unknown>).catalog_table === table,
+  )
+
+  const other = rows.filter(
+    (row) => (row as Record<string, unknown>).catalog_table !== table,
+  )
+
+  return [
+    ...other,
+    ...mutate(own).map((row) => ({
+      ...(row as Record<string, unknown>),
+      catalog_table: table,
+    })),
+  ]
 }
 
 /**
@@ -307,11 +337,13 @@ function mutatedDeclaredTypeExecutor(
     execute: async (query) => {
       let rows = await native.execute(query)
 
-      if (query.sql.includes('pragma_table_xinfo') && query.params[0] === 'target')
-        rows = rows.map((row) =>
-          (row as { name?: string }).name === 'value'
-            ? { ...(row as Record<string, unknown>), type: observedType }
-            : row,
+      if (query.sql.includes('pragma_table_xinfo'))
+        rows = mutateTableMetadata(query, rows, 'target', (members) =>
+          members.map((row) =>
+            (row as { name?: string }).name === 'value'
+              ? { ...(row as Record<string, unknown>), type: observedType }
+              : row,
+          ),
         )
 
       return reverse ? [...rows].reverse() : rows
@@ -419,9 +451,10 @@ function omittedConstraintExecutor(
 ): CatalogExecutor {
   return {
     execute: async (query) => {
-      if (query.sql.includes(omittedQuery) && query.params[0] === name) return []
-
       let rows = await native.execute(query)
+
+      if (query.sql.includes(omittedQuery))
+        rows = mutateTableMetadata(query, rows, name, () => [])
 
       if (omittedQuery === 'index_list' && query.sql.includes('sqlite_schema'))
         rows = rows.filter(
@@ -442,8 +475,10 @@ function extraUniqueExecutor(native: CatalogExecutor): CatalogExecutor {
     execute: async (query) => {
       const rows = await native.execute(query)
 
-      if (query.sql.includes('index_list') && query.params[0] === 'target')
-        return [{ seq: 0, name, unique: 1, origin: 'u', partial: 0 }]
+      if (query.sql.includes('index_list'))
+        return mutateTableMetadata(query, rows, 'target', () => [
+          { seq: 0, name, unique: 1, origin: 'u', partial: 0 },
+        ])
 
       if (query.sql.includes('index_xinfo') && query.params[0] === name)
         return [{ seqno: 0, cid: 1, name: 'value', desc: 0, coll: 'BINARY', key: 1 }]
@@ -711,8 +746,13 @@ it('should reject an explicit target forged for an implicit parent-key reference
       {
         execute: async (query) => {
           const rows = await native.execute(query)
-          return query.sql.includes('foreign_key_list') && query.params[0] === 'child'
-            ? rows.map((row) => ({ ...(row as Record<string, unknown>), to: 'value' }))
+          return query.sql.includes('foreign_key_list')
+            ? mutateTableMetadata(query, rows, 'child', (members) =>
+                members.map((row) => ({
+                  ...(row as Record<string, unknown>),
+                  to: 'value',
+                })),
+              )
             : rows
         },
       },
@@ -760,10 +800,12 @@ it('should reject a missing collated UNIQUE index despite a same-column BINARY i
         execute: async (query) => {
           const rows = await native.execute(query)
 
-          if (query.sql.includes('index_list') && query.params[0] === 'target')
-            return rows
-              .filter((row) => (row as { name: string }).name !== omitted)
-              .map((row, seq) => ({ ...(row as Record<string, unknown>), seq }))
+          if (query.sql.includes('index_list'))
+            return mutateTableMetadata(query, rows, 'target', (members) =>
+              members
+                .filter((row) => (row as { name: string }).name !== omitted)
+                .map((row, seq) => ({ ...(row as Record<string, unknown>), seq })),
+            )
 
           if (query.sql.includes('sqlite_schema'))
             return rows.filter((row) => (row as { name?: string }).name !== omitted)
@@ -839,11 +881,13 @@ it.each(['target', 'action'] as const)(
           execute: async (query) => {
             const rows = await native.execute(query)
 
-            if (query.sql.includes('foreign_key_list') && query.params[0] === 'child')
-              return rows.map((row) => ({
-                ...(row as Record<string, unknown>),
-                ...(changed === 'target' ? { to: 'id' } : { on_delete: 'RESTRICT' }),
-              }))
+            if (query.sql.includes('foreign_key_list'))
+              return mutateTableMetadata(query, rows, 'child', (members) =>
+                members.map((row) => ({
+                  ...(row as Record<string, unknown>),
+                  ...(changed === 'target' ? { to: 'id' } : { on_delete: 'RESTRICT' }),
+                })),
+              )
 
             return rows
           },
@@ -967,3 +1011,250 @@ function createNodeSqliteExecutor(database: DatabaseSync): CatalogExecutor {
       ),
   }
 }
+
+it('should deduplicate physical reservations and preserve ASCII-folded and Unicode name order', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const database = new DatabaseSync(':memory:')
+  try {
+    database.exec(`
+      create table "Zed" (id text not null primary key);
+      create index "ä_idx" on "Zed"(id);
+      create index "a.Index" on "Zed"(id);
+      create index "Ä_idx" on "Zed"(id);
+    `)
+
+    const snapshot = await sqliteCatalog.introspectCatalog(
+      createNodeSqliteExecutor(database),
+      {
+        relations: [],
+        absentRelations: [],
+        completeNamespaces: [[{ role: 'database', spelling: 'main' }]],
+      },
+    )
+
+    expect(snapshot.nameReservations.coverage.state).toBe('complete')
+
+    expect(snapshot.nameReservations.items.map(({ name }) => name)).toEqual([
+      'a.Index',
+      'sqlite_autoindex_Zed_1',
+      'Zed',
+      'Ä_idx',
+      'ä_idx',
+    ])
+  } finally {
+    database.close()
+  }
+})
+
+it('should observe every table across bounded batches including empty index and foreign-key inventories', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const database = new DatabaseSync(':memory:')
+  const ordinary = Array.from(
+    { length: 126 },
+    (_, i) => `batch_${String(i).padStart(3, '0')}`,
+  )
+
+  const names = [...ordinary, 'Odd.table', `Quote'name"x`, 'Requested']
+
+  try {
+    database.exec(
+      names
+        .map(
+          (name) =>
+            `create table "${name.replaceAll('"', '""')}"(id integer primary key)`,
+        )
+        .join(';'),
+    )
+
+    const native = createNodeSqliteExecutor(database)
+    const columnBatches: number[] = []
+    const snapshot = await sqliteCatalog.introspectCatalog(
+      {
+        execute(query) {
+          if (query.sql.includes('pragma_table_xinfo'))
+            columnBatches.push(query.params.length)
+
+          return native.execute(query)
+        },
+      },
+      mainRequest,
+    )
+
+    const relations = snapshot.namespaces.items[0].relations.items
+    expect(snapshot.diagnostics).toEqual([])
+    expect(relations.map((row) => row.identity.relation.spelling)).toEqual(names)
+    expect(columnBatches).toEqual([128, 2, 128, 2])
+
+    for (const relation of relations) {
+      const facts = tableOf(relation)
+      expect(facts.columns).toMatchObject({
+        coverage: { state: 'complete' },
+        items: [{ name: 'id' }],
+      })
+
+      expect(facts.indexes).toEqual({ coverage: { state: 'complete' }, items: [] })
+      expect(facts.foreignKeys).toEqual({ coverage: { state: 'complete' }, items: [] })
+    }
+  } finally {
+    database.close()
+  }
+})
+
+it('should keep a malformed payload local to its table within a native batch', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const database = new DatabaseSync(':memory:')
+  try {
+    database.exec(
+      'create table a_good(id integer primary key); create table z_bad(id integer primary key)',
+    )
+
+    const native = createNodeSqliteExecutor(database)
+    const original = await sqliteCatalog.introspectCatalog(native, mainRequest)
+    const changed = await sqliteCatalog.introspectCatalog(
+      {
+        async execute(query) {
+          const rows = await native.execute(query)
+          return query.sql.includes('pragma_table_xinfo')
+            ? mutateTableMetadata(query, rows, 'z_bad', (members) =>
+                members.map((row) => ({
+                  ...(row as Record<string, unknown>),
+                  column_notnull: 'invalid',
+                })),
+              )
+            : rows
+        },
+      },
+      mainRequest,
+    )
+
+    expect(relationNamed(changed, 'a_good')).toEqual(relationNamed(original, 'a_good'))
+    expect(relationNamed(changed, 'z_bad').management).toBe('unmanaged')
+
+    expect(tableOf(relationNamed(changed, 'z_bad')).columns.coverage.state).toBe(
+      'unknown',
+    )
+
+    expect(changed.nameReservations.coverage.state).toBe('unknown')
+  } finally {
+    database.close()
+  }
+})
+
+it.each(['missing', 'unexpected'] as const)(
+  'should withhold unassignable %s batch ownership evidence',
+  async (kind) => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const database = new DatabaseSync(':memory:')
+    try {
+      database.exec(
+        'create table a_good(id integer primary key); create table z_bad(id integer primary key)',
+      )
+
+      const native = createNodeSqliteExecutor(database)
+      const snapshot = await sqliteCatalog.introspectCatalog(
+        {
+          async execute(query) {
+            const rows = await native.execute(query)
+
+            if (!query.sql.includes('pragma_table_xinfo')) return rows
+
+            return rows.map((row, index) => {
+              if (index !== 0) return row
+
+              const { catalog_table: _owner, ...fields } = row as Record<string, unknown>
+              return kind === 'missing'
+                ? fields
+                : { ...fields, catalog_table: 'outside_scope' }
+            })
+          },
+        },
+        mainRequest,
+      )
+
+      expect(
+        snapshot.namespaces.items[0].relations.items.map((row) => row.management),
+      ).toEqual(['unmanaged', 'unmanaged'])
+
+      expect(snapshot.nameReservations.coverage.state).toBe('unknown')
+
+      expect(
+        snapshot.diagnostics.some((entry) =>
+          entry.message.includes('table metadata batch'),
+        ),
+      ).toBe(true)
+    } finally {
+      database.close()
+    }
+  },
+)
+
+it('should reject a member changed on the second batched observation', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const database = new DatabaseSync(':memory:')
+  try {
+    database.exec(
+      'create table a_good(id integer primary key); create table z_bad(id integer primary key)',
+    )
+
+    const native = createNodeSqliteExecutor(database)
+    let reads = 0
+    const snapshot = await sqliteCatalog.introspectCatalog(
+      {
+        async execute(query) {
+          const rows = await native.execute(query)
+
+          if (query.sql.includes('pragma_table_xinfo') && ++reads === 2)
+            return mutateTableMetadata(query, rows, 'z_bad', (members) =>
+              members.map((row) => ({
+                ...(row as Record<string, unknown>),
+                type: 'TEXT',
+              })),
+            )
+
+          return rows
+        },
+      },
+      mainRequest,
+    )
+
+    expect(reads).toBe(2)
+    expect(snapshot.nameReservations.coverage.state).toBe('unknown')
+
+    expect(
+      snapshot.diagnostics.some((entry) =>
+        entry.message.includes('table_xinfo(z_bad) observations differ'),
+      ),
+    ).toBe(true)
+  } finally {
+    database.close()
+  }
+})
+
+it.each([1, 2])(
+  'should preserve a driver invariant failure by identity on batched observation %s',
+  async (failedRead) => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const database = new DatabaseSync(':memory:')
+    try {
+      database.exec('create table target(id integer primary key)')
+      const native = createNodeSqliteExecutor(database)
+      const cause = new InvariantError('driver failed the batch')
+      let reads = 0
+      await expect(
+        sqliteCatalog.introspectCatalog(
+          {
+            execute(query) {
+              if (query.sql.includes('pragma_table_xinfo') && ++reads === failedRead)
+                throw cause
+
+              return native.execute(query)
+            },
+          },
+          mainRequest,
+        ),
+      ).rejects.toBe(cause)
+    } finally {
+      database.close()
+    }
+  },
+)

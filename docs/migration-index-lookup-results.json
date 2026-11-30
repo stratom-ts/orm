@@ -1,0 +1,656 @@
+{
+  "recordedAt": "2026-11-27T12:07:56.931042+00:00",
+  "baselineCommit": "6e50969d5bfc6e927a6a3fb4847b2b35788cf819",
+  "candidate": [
+    {
+      "workload": "SQLite scaling / 10 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 6.231234782608681,
+          "medianMs": 5.873800000000301,
+          "relativeMarginOfErrorPercent": 2.7485600868399502,
+          "sampleCount": 161
+        },
+        {
+          "name": "planning",
+          "meanMs": 0.695616063977759,
+          "medianMs": 0.6180999999996857,
+          "relativeMarginOfErrorPercent": 1.6913065170067902,
+          "sampleCount": 1438
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 17.26735172413795,
+          "medianMs": 16.629050000000007,
+          "relativeMarginOfErrorPercent": 2.248340487100164,
+          "sampleCount": 58
+        }
+      ]
+    },
+    {
+      "workload": "SQLite scaling / 50 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 31.352365625000033,
+          "medianMs": 29.45634999999993,
+          "relativeMarginOfErrorPercent": 6.5848023072861555,
+          "sampleCount": 32
+        },
+        {
+          "name": "planning",
+          "meanMs": 3.809999619771875,
+          "medianMs": 3.518899999999121,
+          "relativeMarginOfErrorPercent": 2.326457433189975,
+          "sampleCount": 263
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 80.12856500000017,
+          "medianMs": 77.52599999999984,
+          "relativeMarginOfErrorPercent": 5.101016440537471,
+          "sampleCount": 20
+        }
+      ]
+    },
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 56.31704,
+          "medianMs": 56.30420000000049,
+          "relativeMarginOfErrorPercent": 0.7392327875330268,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 7.25092246376813,
+          "medianMs": 6.964500000001863,
+          "relativeMarginOfErrorPercent": 2.0126850491341814,
+          "sampleCount": 138
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 168.6208300000002,
+          "medianMs": 158.87065000000075,
+          "relativeMarginOfErrorPercent": 9.107923515437435,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "environment": {
+    "node": "v24.12.0",
+    "platform": "win32",
+    "sqlite": "3.50.4"
+  },
+  "methodology": {
+    "workload": "Same migrationScaling.bench.ts: 10/50/100 tables, one nullable-column addition, 1000 populated rows",
+    "sampledRuns": "Original runtime then candidate, followed by a 100-table repeat",
+    "pairedDiagnostic": "Two catalog modules differing only in tableProof implementation; same 100-table native fixture and operation-session path. Five warmup pairs, 30 measured pairs per stage; order alternates. Public execute uses the selected module through the migration adapter. Native reverse DDL and full value/convergence verification are outside timing.",
+    "equality": "Full original and candidate native catalog snapshots compared for deep equality before paired timing",
+    "confidenceInterval": "Student t interval on paired elapsed-time differences, n=30, t(29)=2.045; diagnostic, not a portable bound",
+    "limits": [
+      "Local warmed in-memory SQLite",
+      "Separate-process public execution results are noisy; first candidate includes a long outlier",
+      "Paired public saving is modest and smaller than the separate-process confirmation",
+      "No PostgreSQL runtime change or performance claim",
+      "Lowercase ASCII scaling fixture; mixed-case names and malformed evidence verified by tests",
+      "Catalog SQL and consistency reads are unchanged",
+      "The 10- and 50-table separate-process candidate runs were slower for catalog acquisition and planning; these measurements do not establish a general latency reduction.",
+      "At 100 tables the separate-process catalog confirmation was 63.16 ms versus 63.34/64.95 ms baseline. Only the paired 100-table diagnostic supports a catalog reduction; do not extrapolate it to smaller schemas."
+    ]
+  },
+  "baseline": [
+    {
+      "workload": "SQLite scaling / 10 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 5.939675147928997,
+          "medianMs": 5.707100000000082,
+          "relativeMarginOfErrorPercent": 1.581742318565776,
+          "sampleCount": 169
+        },
+        {
+          "name": "planning",
+          "meanMs": 0.6266536340852185,
+          "medianMs": 0.5835999999999331,
+          "relativeMarginOfErrorPercent": 1.0312891842923724,
+          "sampleCount": 1596
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 16.780188333333353,
+          "medianMs": 16.315700000000106,
+          "relativeMarginOfErrorPercent": 2.4307735240081603,
+          "sampleCount": 60
+        }
+      ]
+    },
+    {
+      "workload": "SQLite scaling / 50 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 29.94355588235302,
+          "medianMs": 30.048350000000028,
+          "relativeMarginOfErrorPercent": 1.932180113187003,
+          "sampleCount": 34
+        },
+        {
+          "name": "planning",
+          "meanMs": 3.4073517006802576,
+          "medianMs": 3.2822999999989406,
+          "relativeMarginOfErrorPercent": 1.2523869081314758,
+          "sampleCount": 294
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 82.20698999999995,
+          "medianMs": 81.96115000000009,
+          "relativeMarginOfErrorPercent": 1.9236916432467135,
+          "sampleCount": 20
+        }
+      ]
+    },
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 63.34012999999995,
+          "medianMs": 62.32420000000002,
+          "relativeMarginOfErrorPercent": 1.8810498815026437,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 6.881726027397086,
+          "medianMs": 6.738100000000486,
+          "relativeMarginOfErrorPercent": 0.9371757903658761,
+          "sampleCount": 146
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 169.96808999999976,
+          "medianMs": 167.99969999999848,
+          "relativeMarginOfErrorPercent": 3.158813485497553,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "baselineRepeat": [
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 64.95396999999998,
+          "medianMs": 63.68585000000007,
+          "relativeMarginOfErrorPercent": 2.3633779043033405,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 8.79649649122802,
+          "medianMs": 7.753950000000259,
+          "relativeMarginOfErrorPercent": 5.058484239081147,
+          "sampleCount": 114
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 172.53265499999992,
+          "medianMs": 171.56570000000102,
+          "relativeMarginOfErrorPercent": 1.6212985585883504,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "confirmation": [
+    {
+      "workload": "SQLite scaling / 100 tables",
+      "stages": [
+        {
+          "name": "catalog",
+          "meanMs": 63.157089999999926,
+          "medianMs": 60.31629999999973,
+          "relativeMarginOfErrorPercent": 4.096634187477605,
+          "sampleCount": 20
+        },
+        {
+          "name": "planning",
+          "meanMs": 7.979272440944914,
+          "medianMs": 7.300799999999981,
+          "relativeMarginOfErrorPercent": 3.486186256854582,
+          "sampleCount": 127
+        },
+        {
+          "name": "execute add column",
+          "meanMs": 161.98348500000003,
+          "medianMs": 162.28179999999975,
+          "relativeMarginOfErrorPercent": 1.262059857493865,
+          "sampleCount": 20
+        }
+      ]
+    }
+  ],
+  "pairedSummary": [
+    {
+      "stage": "catalog",
+      "pairs": 30,
+      "baselineMeanMs": 65.34416666666662,
+      "candidateMeanMs": 59.499160000000074,
+      "elapsedReductionPercent": 8.944955555838785,
+      "meanPairedSavingMs": 5.845006666666555,
+      "pairedSaving95PercentIntervalMs": [4.5389939266931725, 7.151019406639938],
+      "candidateFasterPairs": 30
+    },
+    {
+      "stage": "execute",
+      "pairs": 30,
+      "baselineMeanMs": 174.45316666666687,
+      "candidateMeanMs": 169.89188666666706,
+      "elapsedReductionPercent": 2.614615766026873,
+      "meanPairedSavingMs": 4.561279999999837,
+      "pairedSaving95PercentIntervalMs": [1.1954582826355624, 7.927101717364111],
+      "candidateFasterPairs": 22
+    }
+  ],
+  "pairedSamples": [
+    {
+      "stage": "catalog",
+      "pair": 0,
+      "baselineMs": 71.4375,
+      "candidateMs": 67.42510000000038
+    },
+    {
+      "stage": "catalog",
+      "pair": 1,
+      "baselineMs": 65.0612000000001,
+      "candidateMs": 64.27869999999984
+    },
+    {
+      "stage": "catalog",
+      "pair": 2,
+      "baselineMs": 64.7781,
+      "candidateMs": 58.97490000000016
+    },
+    {
+      "stage": "catalog",
+      "pair": 3,
+      "baselineMs": 78.6238000000003,
+      "candidateMs": 57.75149999999985
+    },
+    {
+      "stage": "catalog",
+      "pair": 4,
+      "baselineMs": 64.77799999999979,
+      "candidateMs": 58.861099999999624
+    },
+    {
+      "stage": "catalog",
+      "pair": 5,
+      "baselineMs": 63.79819999999927,
+      "candidateMs": 59.51449999999977
+    },
+    {
+      "stage": "catalog",
+      "pair": 6,
+      "baselineMs": 64.80130000000008,
+      "candidateMs": 60.04179999999997
+    },
+    {
+      "stage": "catalog",
+      "pair": 7,
+      "baselineMs": 73.07169999999951,
+      "candidateMs": 67.14310000000023
+    },
+    {
+      "stage": "catalog",
+      "pair": 8,
+      "baselineMs": 70.09090000000015,
+      "candidateMs": 66.46290000000045
+    },
+    {
+      "stage": "catalog",
+      "pair": 9,
+      "baselineMs": 66.01580000000013,
+      "candidateMs": 59.40549999999985
+    },
+    {
+      "stage": "catalog",
+      "pair": 10,
+      "baselineMs": 70.26699999999983,
+      "candidateMs": 59.47600000000057
+    },
+    {
+      "stage": "catalog",
+      "pair": 11,
+      "baselineMs": 62.08460000000014,
+      "candidateMs": 60.63709999999992
+    },
+    {
+      "stage": "catalog",
+      "pair": 12,
+      "baselineMs": 62.81800000000021,
+      "candidateMs": 58.699899999999616
+    },
+    {
+      "stage": "catalog",
+      "pair": 13,
+      "baselineMs": 63.71169999999984,
+      "candidateMs": 58.69619999999941
+    },
+    {
+      "stage": "catalog",
+      "pair": 14,
+      "baselineMs": 63.496900000000096,
+      "candidateMs": 58.10600000000068
+    },
+    {
+      "stage": "catalog",
+      "pair": 15,
+      "baselineMs": 62.817700000000514,
+      "candidateMs": 57.47810000000027
+    },
+    {
+      "stage": "catalog",
+      "pair": 16,
+      "baselineMs": 65.38169999999991,
+      "candidateMs": 58.79600000000028
+    },
+    {
+      "stage": "catalog",
+      "pair": 17,
+      "baselineMs": 62.80959999999959,
+      "candidateMs": 57.281199999999444
+    },
+    {
+      "stage": "catalog",
+      "pair": 18,
+      "baselineMs": 65.92119999999977,
+      "candidateMs": 56.62580000000071
+    },
+    {
+      "stage": "catalog",
+      "pair": 19,
+      "baselineMs": 63.8135999999995,
+      "candidateMs": 59.092499999999745
+    },
+    {
+      "stage": "catalog",
+      "pair": 20,
+      "baselineMs": 61.08510000000024,
+      "candidateMs": 56.6853000000001
+    },
+    {
+      "stage": "catalog",
+      "pair": 21,
+      "baselineMs": 62.465000000000146,
+      "candidateMs": 57.31850000000031
+    },
+    {
+      "stage": "catalog",
+      "pair": 22,
+      "baselineMs": 63.342500000000655,
+      "candidateMs": 57.924700000000485
+    },
+    {
+      "stage": "catalog",
+      "pair": 23,
+      "baselineMs": 61.990499999999884,
+      "candidateMs": 56.58429999999953
+    },
+    {
+      "stage": "catalog",
+      "pair": 24,
+      "baselineMs": 62.721300000000156,
+      "candidateMs": 58.80370000000039
+    },
+    {
+      "stage": "catalog",
+      "pair": 25,
+      "baselineMs": 61.79529999999977,
+      "candidateMs": 58.28060000000005
+    },
+    {
+      "stage": "catalog",
+      "pair": 26,
+      "baselineMs": 63.132799999999406,
+      "candidateMs": 58.66029999999955
+    },
+    {
+      "stage": "catalog",
+      "pair": 27,
+      "baselineMs": 68.7523000000001,
+      "candidateMs": 59.39570000000003
+    },
+    {
+      "stage": "catalog",
+      "pair": 28,
+      "baselineMs": 65.69419999999991,
+      "candidateMs": 58.22100000000046
+    },
+    {
+      "stage": "catalog",
+      "pair": 29,
+      "baselineMs": 63.76749999999993,
+      "candidateMs": 58.35280000000057
+    },
+    {
+      "stage": "execute",
+      "pair": 0,
+      "baselineMs": 171.70819999999912,
+      "candidateMs": 160.97350000000006
+    },
+    {
+      "stage": "execute",
+      "pair": 1,
+      "baselineMs": 167.20290000000023,
+      "candidateMs": 158.7033999999985
+    },
+    {
+      "stage": "execute",
+      "pair": 2,
+      "baselineMs": 169.67040000000088,
+      "candidateMs": 159.4388999999992
+    },
+    {
+      "stage": "execute",
+      "pair": 3,
+      "baselineMs": 173.01209999999992,
+      "candidateMs": 160.46420000000035
+    },
+    {
+      "stage": "execute",
+      "pair": 4,
+      "baselineMs": 169.02200000000084,
+      "candidateMs": 178.95110000000022
+    },
+    {
+      "stage": "execute",
+      "pair": 5,
+      "baselineMs": 166.3187999999991,
+      "candidateMs": 157.16589999999997
+    },
+    {
+      "stage": "execute",
+      "pair": 6,
+      "baselineMs": 193.33169999999882,
+      "candidateMs": 185.53210000000036
+    },
+    {
+      "stage": "execute",
+      "pair": 7,
+      "baselineMs": 198.4297999999999,
+      "candidateMs": 205.75890000000072
+    },
+    {
+      "stage": "execute",
+      "pair": 8,
+      "baselineMs": 205.67140000000109,
+      "candidateMs": 182.3708999999999
+    },
+    {
+      "stage": "execute",
+      "pair": 9,
+      "baselineMs": 168.57749999999942,
+      "candidateMs": 164.84770000000026
+    },
+    {
+      "stage": "execute",
+      "pair": 10,
+      "baselineMs": 165.53130000000056,
+      "candidateMs": 158.1810999999998
+    },
+    {
+      "stage": "execute",
+      "pair": 11,
+      "baselineMs": 168.41940000000068,
+      "candidateMs": 163.6836999999996
+    },
+    {
+      "stage": "execute",
+      "pair": 12,
+      "baselineMs": 170.51740000000063,
+      "candidateMs": 161.4333999999999
+    },
+    {
+      "stage": "execute",
+      "pair": 13,
+      "baselineMs": 174.6273000000001,
+      "candidateMs": 159.1958999999988
+    },
+    {
+      "stage": "execute",
+      "pair": 14,
+      "baselineMs": 190.53380000000107,
+      "candidateMs": 200.66749999999956
+    },
+    {
+      "stage": "execute",
+      "pair": 15,
+      "baselineMs": 193.30379999999786,
+      "candidateMs": 203.83500000000276
+    },
+    {
+      "stage": "execute",
+      "pair": 16,
+      "baselineMs": 166.36929999999847,
+      "candidateMs": 175.19250000000102
+    },
+    {
+      "stage": "execute",
+      "pair": 17,
+      "baselineMs": 170.32920000000013,
+      "candidateMs": 160.933100000002
+    },
+    {
+      "stage": "execute",
+      "pair": 18,
+      "baselineMs": 169.71870000000126,
+      "candidateMs": 183.27419999999984
+    },
+    {
+      "stage": "execute",
+      "pair": 19,
+      "baselineMs": 167.85759999999937,
+      "candidateMs": 155.67569999999978
+    },
+    {
+      "stage": "execute",
+      "pair": 20,
+      "baselineMs": 165.51130000000194,
+      "candidateMs": 157.50320000000283
+    },
+    {
+      "stage": "execute",
+      "pair": 21,
+      "baselineMs": 166.21710000000166,
+      "candidateMs": 158.9411
+    },
+    {
+      "stage": "execute",
+      "pair": 22,
+      "baselineMs": 164.255799999999,
+      "candidateMs": 155.39839999999822
+    },
+    {
+      "stage": "execute",
+      "pair": 23,
+      "baselineMs": 198.859800000002,
+      "candidateMs": 199.6172000000006
+    },
+    {
+      "stage": "execute",
+      "pair": 24,
+      "baselineMs": 178.1242999999995,
+      "candidateMs": 162.21260000000257
+    },
+    {
+      "stage": "execute",
+      "pair": 25,
+      "baselineMs": 164.62480000000141,
+      "candidateMs": 159.3481000000029
+    },
+    {
+      "stage": "execute",
+      "pair": 26,
+      "baselineMs": 163.15250000000015,
+      "candidateMs": 159.3669000000009
+    },
+    {
+      "stage": "execute",
+      "pair": 27,
+      "baselineMs": 165.02709999999934,
+      "candidateMs": 158.7428
+    },
+    {
+      "stage": "execute",
+      "pair": 28,
+      "baselineMs": 163.08860000000277,
+      "candidateMs": 168.1839
+    },
+    {
+      "stage": "execute",
+      "pair": 29,
+      "baselineMs": 184.58109999999942,
+      "candidateMs": 181.16370000000097
+    }
+  ],
+  "verification": {
+    "targetedCandidate": {
+      "passed": 92
+    },
+    "targetedPreviousRuntime": {
+      "passed": 92,
+      "purpose": "New safety checks preserve the previous implementation contract"
+    },
+    "sqliteIntegration": {
+      "files": 34,
+      "passed": 315,
+      "workers": 1
+    },
+    "initialFullUnit": {
+      "passed": 2424,
+      "failed": 1,
+      "reason": "New tests initially introduced a second top-level suite; moved into the documented existing suite"
+    },
+    "finalFullUnit": {
+      "files": 116,
+      "passed": 2425
+    },
+    "static": ["typecheck passed", "type-aware lint passed", "format check passed"]
+  },
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "2afd6688599e9947ae650262a9cc141496cdf32d",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
+  }
+}

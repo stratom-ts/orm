@@ -40,8 +40,11 @@ export type CatalogCapability =
   | Extract<CatalogNoEvidence, { state: 'unsupported' | 'unavailable' }>
 
 export type CatalogRequest = Readonly<{
-  /** Requests separate complete dependency evidence without granting ownership. */
-  observeRenameDependencies?: boolean
+  /**
+   * Requests separate dependency evidence without granting ownership; predicates inspect
+   * owned evidence.
+   */
+  observeRenameDependencies?: boolean | ((snapshot: CatalogSnapshot) => boolean)
   relations: readonly Readonly<{
     relation: RelationIdentityInput
     shape: MigrationRelationShape

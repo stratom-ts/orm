@@ -1,0 +1,539 @@
+{
+  "recordedAt": "2026-11-27T10:15:16.613Z",
+  "baseCommit": "e26f93ad954ad8df628a8bcd0a0b9df16775e345",
+  "environment": {
+    "node": "v24.12.0",
+    "platform": "win32",
+    "postgresql": "18.4",
+    "sqlite": "3.50.4"
+  },
+  "change": [
+    "Return a readable prefix immediately when it fits",
+    "Count ASCII bytes/scalars without allocating an encoded array"
+  ],
+  "profile": {
+    "planningInvocations": 250,
+    "largestSelfCostsMs": [
+      {
+        "functionName": "encode node:internal/encoding",
+        "milliseconds": 432.596
+      },
+      {
+        "functionName": "formatIdentity migrations/canonicalRelationIdentity.ts",
+        "milliseconds": 154.339
+      },
+      {
+        "functionName": "reserve migrations/physicalNaming.ts",
+        "milliseconds": 101.888
+      },
+      {
+        "functionName": "(garbage collector) ",
+        "milliseconds": 86.946
+      },
+      {
+        "functionName": " migrations/canonicalRelationIdentity.ts",
+        "milliseconds": 83.988
+      },
+      {
+        "functionName": "encodeUtf8String ",
+        "milliseconds": 81.716
+      },
+      {
+        "functionName": "post node:inspector",
+        "milliseconds": 61.437
+      },
+      {
+        "functionName": "physicalNameDigest migrations/physicalNaming.ts",
+        "milliseconds": 56.48
+      }
+    ]
+  },
+  "rejectedJsonExperiment": [
+    {
+      "query": "constraints",
+      "mode": "before",
+      "meanMs": 20.006119999999978
+    },
+    {
+      "query": "constraints",
+      "mode": "after",
+      "meanMs": 21.646540000000005
+    },
+    {
+      "query": "constraints",
+      "mode": "before",
+      "meanMs": 19.646273333333344
+    },
+    {
+      "query": "constraints",
+      "mode": "after",
+      "meanMs": 19.29958666666668
+    },
+    {
+      "query": "indexes",
+      "mode": "before",
+      "meanMs": 9.514319999999982
+    },
+    {
+      "query": "indexes",
+      "mode": "after",
+      "meanMs": 8.915853333333326
+    },
+    {
+      "query": "indexes",
+      "mode": "before",
+      "meanMs": 9.47485333333334
+    },
+    {
+      "query": "indexes",
+      "mode": "after",
+      "meanMs": 8.708166666666694
+    }
+  ],
+  "separateProcessBenchmarks": {
+    "before": [
+      {
+        "workload": "SQLite matching schema / 50 tables",
+        "stages": [
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 4.723768867924523,
+            "relativeMarginOfErrorPercent": 2.2925857490365633,
+            "sampleCount": 212
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 97.82085499999994,
+            "relativeMarginOfErrorPercent": 2.3953653740217047,
+            "sampleCount": 20
+          }
+        ]
+      },
+      {
+        "workload": "PostgreSQL matching schema / 50 tables",
+        "stages": [
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 7.583740151515182,
+            "relativeMarginOfErrorPercent": 3.2995659301215,
+            "sampleCount": 132
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 293.1914749999996,
+            "relativeMarginOfErrorPercent": 0.849764443060551,
+            "sampleCount": 20
+          }
+        ]
+      }
+    ],
+    "fittingPrefixOnly": [
+      {
+        "workload": "SQLite matching schema / 50 tables",
+        "stages": [
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 5.000441500000006,
+            "relativeMarginOfErrorPercent": 2.927316393270691,
+            "sampleCount": 200
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 96.57952499999988,
+            "relativeMarginOfErrorPercent": 3.0272716603170413,
+            "sampleCount": 20
+          }
+        ]
+      },
+      {
+        "workload": "PostgreSQL matching schema / 50 tables",
+        "stages": [
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 6.759277027027098,
+            "relativeMarginOfErrorPercent": 1.949853266014051,
+            "sampleCount": 148
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 303.10607999999957,
+            "relativeMarginOfErrorPercent": 2.7053948089283386,
+            "sampleCount": 20
+          }
+        ]
+      }
+    ],
+    "combinedIntermediate": [
+      {
+        "workload": "SQLite matching schema / 50 tables",
+        "stages": [
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 5.021512999999979,
+            "relativeMarginOfErrorPercent": 3.2939957816854992,
+            "sampleCount": 200
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 91.17160499999996,
+            "relativeMarginOfErrorPercent": 1.1290453227608985,
+            "sampleCount": 20
+          }
+        ]
+      },
+      {
+        "workload": "PostgreSQL matching schema / 50 tables",
+        "stages": [
+          {
+            "name": "planning (captured catalog, no SQL)",
+            "meanMs": 5.224345312499992,
+            "relativeMarginOfErrorPercent": 2.5068987900826376,
+            "sampleCount": 192
+          },
+          {
+            "name": "public execute()",
+            "meanMs": 295.0884600000001,
+            "relativeMarginOfErrorPercent": 1.9352255702739745,
+            "sampleCount": 20
+          }
+        ]
+      }
+    ]
+  },
+  "pairedMethodology": {
+    "tables": 50,
+    "pairs": 30,
+    "plansPerVariantPerPair": 5,
+    "warmupPlansPerVariant": 10,
+    "order": "Alternates before/after and after/before across pairs",
+    "input": "One captured matching catalog per dialect; original naming module loaded from base commit",
+    "equivalenceCheck": "Fresh-database Migration Plans deep-equal under committed and candidate naming adapters",
+    "pairedTCritical95": 2.045
+  },
+  "initialPairedRuns": [
+    [
+      {
+        "dialect": "PostgreSQL",
+        "beforeMeanMs": 7.4615586666666625,
+        "afterMeanMs": 4.962969333333331,
+        "meanReductionMs": 2.4985893333333324,
+        "paired95PercentReductionIntervalMs": [2.2875937145927248, 2.70958495207394]
+      },
+      {
+        "dialect": "SQLite",
+        "beforeMeanMs": 4.682718666666684,
+        "afterMeanMs": 4.35282066666666,
+        "meanReductionMs": 0.3298980000000242,
+        "paired95PercentReductionIntervalMs": [0.16321078216513654, 0.49658521783491194]
+      }
+    ],
+    [
+      {
+        "dialect": "PostgreSQL",
+        "beforeMeanMs": 7.347088000000004,
+        "afterMeanMs": 5.236890666666676,
+        "meanReductionMs": 2.110197333333326,
+        "paired95PercentReductionIntervalMs": [1.7260926785836597, 2.4943019880829924]
+      },
+      {
+        "dialect": "SQLite",
+        "beforeMeanMs": 4.599282000000001,
+        "afterMeanMs": 4.284352000000005,
+        "meanReductionMs": 0.31492999999999777,
+        "paired95PercentReductionIntervalMs": [0.1132695446906988, 0.5165904553092967]
+      }
+    ]
+  ],
+  "finalConfirmation": [
+    {
+      "dialect": "PostgreSQL",
+      "beforeMeanMs": 7.393673333333323,
+      "afterMeanMs": 5.105890666666656,
+      "meanReductionMs": 2.287782666666668,
+      "paired95PercentReductionIntervalMs": [2.04611367073666, 2.529451662596676],
+      "pairs": [
+        {
+          "beforeMs": 8.580140000000029,
+          "afterMs": 5.716560000000027
+        },
+        {
+          "beforeMs": 7.74403999999995,
+          "afterMs": 5.651220000000012
+        },
+        {
+          "beforeMs": 8.091979999999968,
+          "afterMs": 5.6054799999999885
+        },
+        {
+          "beforeMs": 8.636579999999958,
+          "afterMs": 5.101959999999963
+        },
+        {
+          "beforeMs": 7.2893000000000026,
+          "afterMs": 4.554519999999957
+        },
+        {
+          "beforeMs": 7.279359999999997,
+          "afterMs": 5.240799999999945
+        },
+        {
+          "beforeMs": 8.195740000000024,
+          "afterMs": 4.508820000000014
+        },
+        {
+          "beforeMs": 7.620859999999993,
+          "afterMs": 5.202499999999963
+        },
+        {
+          "beforeMs": 7.614959999999973,
+          "afterMs": 5.24376000000002
+        },
+        {
+          "beforeMs": 6.979640000000018,
+          "afterMs": 5.379680000000008
+        },
+        {
+          "beforeMs": 8.732459999999993,
+          "afterMs": 5.183399999999983
+        },
+        {
+          "beforeMs": 7.16866,
+          "afterMs": 4.945360000000074
+        },
+        {
+          "beforeMs": 7.1537800000000065,
+          "afterMs": 5.07510000000002
+        },
+        {
+          "beforeMs": 6.820980000000054,
+          "afterMs": 4.981599999999981
+        },
+        {
+          "beforeMs": 6.955599999999959,
+          "afterMs": 4.942320000000018
+        },
+        {
+          "beforeMs": 7.942020000000047,
+          "afterMs": 5.266920000000027
+        },
+        {
+          "beforeMs": 6.7326200000000425,
+          "afterMs": 5.126859999999942
+        },
+        {
+          "beforeMs": 7.139919999999984,
+          "afterMs": 4.9576399999999925
+        },
+        {
+          "beforeMs": 7.15655999999999,
+          "afterMs": 5.054099999999925
+        },
+        {
+          "beforeMs": 9.270259999999961,
+          "afterMs": 5.399399999999877
+        },
+        {
+          "beforeMs": 6.768159999999989,
+          "afterMs": 4.928679999999986
+        },
+        {
+          "beforeMs": 7.082139999999891,
+          "afterMs": 5.032400000000052
+        },
+        {
+          "beforeMs": 6.517660000000069,
+          "afterMs": 4.950879999999961
+        },
+        {
+          "beforeMs": 7.136819999999898,
+          "afterMs": 5.076140000000123
+        },
+        {
+          "beforeMs": 6.842400000000088,
+          "afterMs": 5.1729999999999565
+        },
+        {
+          "beforeMs": 7.188900000000103,
+          "afterMs": 4.935620000000017
+        },
+        {
+          "beforeMs": 6.5430199999998875,
+          "afterMs": 4.865599999999904
+        },
+        {
+          "beforeMs": 7.155979999999909,
+          "afterMs": 4.939379999999983
+        },
+        {
+          "beforeMs": 6.520060000000012,
+          "afterMs": 4.965779999999905
+        },
+        {
+          "beforeMs": 6.9495999999999185,
+          "afterMs": 5.171240000000035
+        }
+      ]
+    },
+    {
+      "dialect": "SQLite",
+      "beforeMeanMs": 4.628514000000001,
+      "afterMeanMs": 4.421305333333336,
+      "meanReductionMs": 0.20720866666666546,
+      "paired95PercentReductionIntervalMs": [0.028845564747516927, 0.385571768585814],
+      "pairs": [
+        {
+          "beforeMs": 5.187559999999939,
+          "afterMs": 4.730699999999888
+        },
+        {
+          "beforeMs": 4.622899999999936,
+          "afterMs": 4.670739999999933
+        },
+        {
+          "beforeMs": 4.769939999999951,
+          "afterMs": 5.162899999999899
+        },
+        {
+          "beforeMs": 4.964539999999943,
+          "afterMs": 5.24974000000002
+        },
+        {
+          "beforeMs": 4.763719999999921,
+          "afterMs": 4.276100000000042
+        },
+        {
+          "beforeMs": 4.753119999999944,
+          "afterMs": 4.075900000000002
+        },
+        {
+          "beforeMs": 4.4774199999999835,
+          "afterMs": 4.4533599999998845
+        },
+        {
+          "beforeMs": 4.921260000000075,
+          "afterMs": 4.492339999999968
+        },
+        {
+          "beforeMs": 4.867540000000008,
+          "afterMs": 4.035140000000138
+        },
+        {
+          "beforeMs": 4.6927599999999074,
+          "afterMs": 4.101939999999923
+        },
+        {
+          "beforeMs": 4.514360000000124,
+          "afterMs": 4.5058999999999285
+        },
+        {
+          "beforeMs": 4.106340000000091,
+          "afterMs": 4.3753399999999605
+        },
+        {
+          "beforeMs": 5.460460000000057,
+          "afterMs": 4.187559999999939
+        },
+        {
+          "beforeMs": 4.720039999999972,
+          "afterMs": 3.9126800000000004
+        },
+        {
+          "beforeMs": 4.527359999999862,
+          "afterMs": 4.335660000000098
+        },
+        {
+          "beforeMs": 4.322479999999996,
+          "afterMs": 4.682060000000092
+        },
+        {
+          "beforeMs": 4.276020000000062,
+          "afterMs": 4.731520000000091
+        },
+        {
+          "beforeMs": 4.565639999999985,
+          "afterMs": 4.090300000000025
+        },
+        {
+          "beforeMs": 4.655060000000049,
+          "afterMs": 4.4656399999999845
+        },
+        {
+          "beforeMs": 4.543820000000051,
+          "afterMs": 4.439739999999984
+        },
+        {
+          "beforeMs": 4.437039999999979,
+          "afterMs": 4.488680000000022
+        },
+        {
+          "beforeMs": 4.977599999999984,
+          "afterMs": 4.077819999999884
+        },
+        {
+          "beforeMs": 4.679060000000026,
+          "afterMs": 4.543500000000131
+        },
+        {
+          "beforeMs": 4.095520000000033,
+          "afterMs": 4.251060000000143
+        },
+        {
+          "beforeMs": 4.184879999999976,
+          "afterMs": 4.191040000000067
+        },
+        {
+          "beforeMs": 4.681340000000091,
+          "afterMs": 3.915819999999985
+        },
+        {
+          "beforeMs": 4.461019999999917,
+          "afterMs": 5.290560000000005
+        },
+        {
+          "beforeMs": 4.618360000000029,
+          "afterMs": 3.976900000000023
+        },
+        {
+          "beforeMs": 4.604700000000048,
+          "afterMs": 4.531520000000091
+        },
+        {
+          "beforeMs": 4.403560000000107,
+          "afterMs": 4.3969999999999345
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "unitTestsPassed": 169,
+    "nativeTestsPassedSerial": 201,
+    "initialParallelNativeRun": {
+      "passed": 200,
+      "failed": 1,
+      "failure": "NOWAIT relation-conflict test encountered a database-wide advisory-lock conflict"
+    },
+    "isolatedMigrationFilePassed": 13,
+    "committedRevisionParallelNativeTestsPassed": 201,
+    "note": "At the measured revision, the NOWAIT test was structurally racy under parallel database-wide migration activity. Serial, isolated, and successful parallel runs did not repair that race. A later PR review fix isolates the destructive test client with its unique fixture schema as applicationId; production coordination is unchanged.",
+    "checks": [
+      "typecheck",
+      "lint",
+      "format",
+      "package build through integration setup",
+      "git diff --check"
+    ],
+    "rootCauseAnalysis": {
+      "evidence": "Code inspection and the recorded historical failure, confirmed by the same missing native 55P03 cause in Node 22.5.0 CI on a0b0225 (run 46369497734).",
+      "cause": "Unique test schemas share one database-wide migration advisory lock (class 0x7363686d, id 0x6f726d00). lockTimeoutMs: 0 can fail on that lock before reaching the intentional table-lock conflict, including on the final retry after the blocker rolls back.",
+      "limit": "Serial execution removes other test workers in that run, but does not prove isolation from other database clients or repair the parallel race.",
+      "reviewFix": "The NOWAIT test now sets the destructive client applicationId to its unique fixture schema, selecting a distinct advisory lock. It still holds the real native table lock and asserts DriverError 55P03, then retries after rollback. No retry loop or weaker assertion was added."
+    }
+  },
+  "conclusion": "Consistent planning CPU improvement; no consistent full PostgreSQL execute latency improvement established",
+  "measurementProvenance": {
+    "historyRef": "refs/heads/benchmarks/migration-performance-history",
+    "historyUrl": "https://github.com/stratom-ts/orm/tree/benchmarks/migration-performance-history",
+    "candidateRevision": "bea93617427169ab29ff40cadd8414983e6ce9cb",
+    "scope": "Historical experiment before the performance branch was rebased onto current main. Timings and validation counts describe this experiment, not the current PR head."
+  }
+}
