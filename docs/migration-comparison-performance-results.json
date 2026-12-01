@@ -1487,5 +1487,9 @@
     "Separate-process baseline runs were noisier than candidate runs. Use the paired result for the retained improvement, not the larger separate-process execution difference.",
     "The rejected PostgreSQL prototype preserved native rows and plans but did not show reliable improvement at any size. Its 100-table execution mean regressed.",
     "No PostgreSQL runtime change is included in this pass."
-  ]
+  ],
+  "prototypeSourceBlobProvenance": {
+    "rejectedObjectLoopTableProof": "Local-only content hash, not a published or necessarily stored Git object. Reconstruct this source by applying rejectedObjectLoop.patch to tableProof.ts at baselineCommit. The embedded patch is the retained source copy.",
+    "scalarComparisonCatalog": "Published as src/dialects/sqlite/catalog.ts in commit 9ad1e598a20d467c71376cb1a7960d9d0fa58ea1."
+  }
 }

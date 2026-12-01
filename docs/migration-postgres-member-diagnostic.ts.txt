@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { nullable, string } from 'valibot'
 import { it } from 'vitest'
 
@@ -93,13 +96,56 @@ async function verify(fixture: Awaited<ReturnType<typeof sqliteFixture>>) {
   )
 }
 
+// Verify the ignored baseline module before attributing its timings to a commit.
+const baselineCommit = '910148f930c86dfdc46209be4679b1cb8c3020c7'
+const baselineSource = readFileSync(
+  new URL('../../../.benchmarks/postgres-member-baseline-catalog.ts', import.meta.url),
+  'utf8',
+).replaceAll('\r\n', '\n')
+let expectedBaseline = execFileSync(
+  'git',
+  ['show', `${baselineCommit}:src/dialects/postgres/catalog.ts`],
+  { encoding: 'utf8' },
+).replaceAll('\r\n', '\n')
+expectedBaseline = expectedBaseline.replaceAll(
+  "'./identity'",
+  "'@/dialects/postgres/identity'",
+)
+expectedBaseline = expectedBaseline.replaceAll(
+  "'./normalize'",
+  "'@/dialects/postgres/normalize'",
+)
+assert.equal(
+  baselineSource,
+  expectedBaseline,
+  'Baseline module differs from its declared revision',
+)
+execFileSync('git', [
+  'diff',
+  '--quiet',
+  'HEAD',
+  '--',
+  'src',
+  'tests/benchmarks/migrationFixtures.ts',
+])
+const provenance = {
+  baselineCommit,
+  comparisonScope: 'Catalog modules on the shared current runtime and native fixture',
+  candidateCommit: execFileSync('git', ['rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+  }).trim(),
+  baselineModuleSha256: createHash('sha256').update(baselineSource).digest('hex'),
+}
+
 it('should compare index-member acquisition on the same native fixture', async () => {
+  await mkdir('.benchmarks', { recursive: true })
   const results: unknown[] = []
   for (const count of [1, 10, 100]) {
     const state = await prepare(postgresFixture, count)
     const { fixture, request, schemas, planning } = state
     const adapter = fixture.dialect.migration.catalog
-    const candidate = adapter.introspectCatalog.bind(adapter)
+    const original = adapter.introspectCatalog
+    const candidate = original.bind(adapter)
     const baseline = baselineCatalog.introspectCatalog.bind(baselineCatalog)
     try {
       const queryPlans: unknown[] = []
@@ -136,13 +182,17 @@ it('should compare index-member acquisition on the same native fixture', async (
       if (count === 100)
         await writeFile(
           '.benchmarks/postgres-member-plans.json',
-          JSON.stringify(queryPlans, null, 2),
+          JSON.stringify({ ...provenance, queryPlans }, null, 2),
         )
       const after = await candidate(fixture.executor, request)
       assert.deepEqual(before, after)
       assert.deepEqual(
-        planMigration(schemas, before, planning).plan,
-        planMigration(schemas, after, planning).plan,
+        planMigration(schemas, before, planning, {
+          registrationDefault: fixture.registrationDefault,
+        }).plan,
+        planMigration(schemas, after, planning, {
+          registrationDefault: fixture.registrationDefault,
+        }).plan,
       )
       for (const stage of ['catalog', 'execute']) {
         for (let pair = -5; pair < 30; pair++) {
@@ -172,12 +222,12 @@ it('should compare index-member acquisition on the same native fixture', async (
         }
       }
     } finally {
-      adapter.introspectCatalog = candidate
+      adapter.introspectCatalog = original
       await fixture.close()
     }
   }
   await writeFile(
     '.benchmarks/postgres-member-confirmation.json',
-    JSON.stringify(results, null, 2),
+    JSON.stringify({ ...provenance, results }, null, 2),
   )
 }, 180000)

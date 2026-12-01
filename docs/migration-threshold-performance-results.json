@@ -54,7 +54,7 @@
       {
         "name": "Avoid batched envelope row copies",
         "retained": false,
-        "reason": "No 100-table catalog or execution gain. Retaining the routing field adds serialization work. The one-table path does not call the changed function, so its apparent gain is noise, not a supported improvement.",
+        "reason": "No 100-table catalog or execution gain was established. The one-table path does not call the changed function, yet its positive paired interval excludes zero. This is unexplained control/harness bias, not demonstrated random noise. It also limits confidence in the larger-schema estimates. The prototype was rejected rather than used to retain a runtime change.",
         "sourcePatch": "--- baseline/src/dialects/sqlite/catalog.ts\n+++ candidate/src/dialects/sqlite/catalog.ts\n@@ -559,8 +559,7 @@\n         `Unexpected SQLite table metadata batch owner ${JSON.stringify(owner)}`,\n       )\n \n-    const { catalog_table: _owner, ...member } = row\n-    members.push(member)\n+    members.push(row)\n   }\n \n   return grouped\n",
         "measurements": [
           {

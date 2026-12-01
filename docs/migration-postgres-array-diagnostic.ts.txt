@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { nullable, string } from 'valibot'
 import { it } from 'vitest'
 
@@ -99,12 +99,14 @@ const transform = (sql: string) =>
   )
 
 it('should compare array constructors with ordered aggregates', async () => {
+  await mkdir('.benchmarks', { recursive: true })
   const results: unknown[] = []
   for (const count of [1, 10, 100]) {
     const state = await prepare(postgresFixture, count)
     const { fixture, request, schemas, planning } = state
     const adapter = fixture.dialect.migration.catalog
-    const original = adapter.introspectCatalog.bind(adapter)
+    const originalMethod = adapter.introspectCatalog
+    const original = originalMethod.bind(adapter)
     const candidate = (
       executor: Parameters<typeof original>[0],
       request: Parameters<typeof original>[1],
@@ -135,10 +137,19 @@ it('should compare array constructors with ordered aggregates', async () => {
         },
         request,
       )
+      assert.equal(
+        profile.length,
+        4,
+        'Expected both constraint and index SQL to change on both observations',
+      )
       assert.deepEqual(before, await candidate(fixture.executor, request))
       assert.deepEqual(
-        planMigration(schemas, before, planning).plan,
-        planMigration(schemas, await candidate(fixture.executor, request), planning).plan,
+        planMigration(schemas, before, planning, {
+          registrationDefault: fixture.registrationDefault,
+        }).plan,
+        planMigration(schemas, await candidate(fixture.executor, request), planning, {
+          registrationDefault: fixture.registrationDefault,
+        }).plan,
       )
       for (const stage of ['catalog', 'execute'])
         for (let pair = -5; pair < 30; pair++) {
@@ -171,7 +182,7 @@ it('should compare array constructors with ordered aggregates', async () => {
         JSON.stringify(profile, null, 2),
       )
     } finally {
-      adapter.introspectCatalog = original
+      adapter.introspectCatalog = originalMethod
       await fixture.close()
     }
   }

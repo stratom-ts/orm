@@ -87,7 +87,7 @@ The [result summary](migration-performance-results.json) records the local basel
 and candidate. On the 50-table SQLite fixture, the controlled comparison measured
 catalog inspection at 90.19 ms before and 75.55 ms after the change. Public no-op
 execution measured 192.18 ms before and 177.02 ms after. Each case used 20 samples,
-with relative margins of error of approximately 3–4%.
+with relative margins of error of approximately 3Ã¢â‚¬â€œ4%.
 
 These measurements guide the next experiment, rather than defining portable latency
 targets. Repeat comparisons on the same idle machine and database service.
@@ -373,7 +373,7 @@ verification of all 1,000 values ran outside timing.
 
 Paired native catalog acquisition averaged 65.34 ms before and 59.50 ms after.
 Public execution averaged 174.45 and 169.89 ms. The paired saving interval was
-4.54–7.15 ms for catalog acquisition and 1.20–7.93 ms for public execution.
+4.54Ã¢â‚¬â€œ7.15 ms for catalog acquisition and 1.20Ã¢â‚¬â€œ7.93 ms for public execution.
 These local diagnostic intervals use paired elapsed-time differences. They are
 not portable latency bounds. The supported public gain is modest; this pass does
 not claim the larger separate-process result as a general improvement.
@@ -391,7 +391,7 @@ are unchanged. PostgreSQL code is unchanged.
 
 The next acquisition pass avoids whole-row JSON conversion when reading optional
 constraint and index fields on PostgreSQL 15+. The already-observed server version
-selects direct field access. PostgreSQL 12–14 retain the existing JSON expressions,
+selects direct field access. PostgreSQL 12Ã¢â‚¬â€œ14 retain the existing JSON expressions,
 so generated SQL never directly names a field absent from those catalogs. The
 minimum supported version is unchanged. The relevant PostgreSQL 15 fields are
 documented in [pg_constraint](https://www.postgresql.org/docs/15/catalog-pg-constraint.html)
@@ -423,7 +423,7 @@ consistency observations. A native test creates NULLS NOT DISTINCT indexes and
 constraints plus whole-key and column-specific SET NULL foreign keys, then
 compares direct and compatibility table evidence for equality. The compatibility
 test overrides the reported version on the same PostgreSQL 18.4 server; no native
-PostgreSQL 12–14 instance was run. SQLite acquisition remains unchanged in this
+PostgreSQL 12Ã¢â‚¬â€œ14 instance was run. SQLite acquisition remains unchanged in this
 pass. Batching its per-table reads requires separate treatment of per-relation
 acquisition failures and consistency evidence.
 
@@ -691,7 +691,9 @@ order and getter snapshots, with the existing serializer as its fallback. Its
 extra shape checks and reconstruction did not pay for themselves in this trial.
 Both were rejected and restored. The envelope prototype's apparent one-table gain
 is not attributed to the change: that singleton path does not call the modified
-batch-grouping function.
+batch-grouping function. Its paired interval excludes zero, so this is unexplained
+control/harness bias, not demonstrated random noise. This also limits confidence
+in the larger-schema estimates. No runtime change was retained from this trial.
 
 The PostgreSQL prototype replaced an index-option unnest predicate with
 `coalesce(0 = all(index.indoption), true)`. Native booleans matched for NULL and
@@ -733,6 +735,32 @@ harnesses with the integration Vitest config, then remove them and restore sourc
 This is a stopping point for these workloads and the measured acquisition paths,
 not a claim that no further optimization exists. Resume when a new profile or
 workload identifies a different material cost.
+
+## Archived diagnostic validation after review
+
+The standalone confirmation harnesses now verify their ignored baseline modules
+against the declared full Git revision before creating fixtures. Fetch that
+baseline revision first when using a shallow checkout. Their output is
+an object containing `baselineCommit`, the actual `candidateCommit` at HEAD,
+`comparisonScope`, `baselineModuleSha256`, and `results`. The comparison scope is
+the catalog modules on one shared current runtime and fixture. The comparison
+harness also verifies its restored baseline tableProof module. Source and fixture
+changes must be committed before using these confirmation scripts.
+
+All paired plan checks now pass the same registration default as fixture setup.
+Cleanup restores the exact original catalog method. SQL prototypes assert that
+both constraint and index queries change on both observations before timing.
+Standalone scripts create their output directory before creating fixtures.
+Historical result samples and revision labels remain unchanged.
+
+Review validation uses native smoke runs at 1, 10, and 100 tables, with separate
+output files and one pair per stage. These are correctness checks, not new speed
+measurements. Deliberate bad-baseline and no-op-transform probes fail before
+sampling. An injected sampling exception restores the original catalog property
+and closes the fixture. The embedded rejected serializer patch reconstructs its
+recorded local-only content hash. That hash is not advertised as a published Git
+object. The unexplained significant singleton control bias is retained as a
+measurement limitation rather than called random noise.
 
 ## Further workloads
 
