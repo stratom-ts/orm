@@ -166,6 +166,11 @@ describe('PostgreSQL catalog optional features', () => {
 describe('PostgreSQL catalog index semantics', () => {
   beforeAll(waitForPostgres)
 
+  it(
+    'should preserve ordered member evidence with keyed attribute lookups',
+    assertKeyedMemberEvidence,
+  )
+
   it('should distinguish simple indexes from rich operator-class and column semantics', async () => {
     await withPostgresDatabase([CatalogLookup], async ({ db, admin, schema }) => {
       await db.migrate().execute()
@@ -463,4 +468,54 @@ function integrationCatalogRequest(
     ],
     registrationDefault,
   )
+}
+
+/** Compares native member rows with the original joins on ordered and opaque indexes. */
+async function assertKeyedMemberEvidence() {
+  await withPostgresDatabase([], async ({ admin, schema }) => {
+    await admin.query(`
+        create table "${schema}".parent(a text, b text, primary key(b,a));
+        create table "${schema}".child(x text, y text,
+          foreign key(y,x) references "${schema}".parent(b,a));
+        create index child_reverse on "${schema}".child(y,x);
+        create index child_expression on "${schema}".child((lower(x))) include(y) where y is not null;
+        create table "${schema}".empty(id integer);
+      `)
+
+    const request = createCatalogRequest(
+      [],
+      [
+        {
+          kind: 'completeNamespace',
+          namespace: [{ role: 'schema', spelling: schema }],
+        },
+      ],
+    )
+
+    let comparisons = 0
+    const snapshot = await postgresDialect.catalog.introspectCatalog(
+      {
+        async execute(query) {
+          const rows = (
+            await admin.query<Record<string, unknown>>(query.sql, [...query.params])
+          ).rows
+
+          const legacy = query.sql.replaceAll(
+            /join lateral \(select attname from pg_attribute\s+where attrelid = (tbl|ref_tbl).oid and attnum = x.attnum offset 0\) a on true/g,
+            'join pg_attribute a on a.attrelid = $1.oid and a.attnum = x.attnum',
+          )
+
+          expect(rows).toEqual((await admin.query(legacy, [...query.params])).rows)
+
+          if (legacy !== query.sql) comparisons++
+
+          return rows
+        },
+      },
+      request,
+    )
+
+    expect(comparisons).toBe(4)
+    expect(snapshot.namespaces.items[0].relations.items).toHaveLength(3)
+  })
 }

@@ -72,7 +72,7 @@ function postgresIndexSemanticsSql(index: string, am: string, version: number): 
              )`
 }
 
-/** Builds version-compatible constraint evidence without whole-row JSON on PostgreSQL 15+. */
+/** Builds version-compatible constraint evidence with keyed member-name probes. */
 function postgresConstraintCatalogSql(version: number): string {
   const columnSpecificDeleteAction =
     version >= 150000
@@ -92,13 +92,16 @@ function postgresConstraintCatalogSql(version: number): string {
              (backing_index.indisvalid and backing_index.indisready) as backing_index_is_valid,
              ${postgresNullsNotDistinctSql('backing_index', version)} as backing_index_nulls_not_distinct,
              ${postgresIndexSemanticsSql('backing_index', 'backing_am', version)} as has_supported_backing_index_semantics,
+             -- OFFSET 0 keeps each member lookup keyed by relation and attribute number.
              (select coalesce(array_agg(a.attname order by x.ordinality), '{}')
                 from unnest(con.conkey) with ordinality as x(attnum, ordinality)
-                join pg_attribute a on a.attrelid = tbl.oid and a.attnum = x.attnum) as columns,
+                join lateral (select attname from pg_attribute
+                  where attrelid = tbl.oid and attnum = x.attnum offset 0) a on true) as columns,
              ref_n.nspname as referenced_schema, ref_tbl.relname as referenced_table,
              (select coalesce(array_agg(a.attname order by x.ordinality), '{}')
                 from unnest(con.confkey) with ordinality as x(attnum, ordinality)
-                join pg_attribute a on a.attrelid = ref_tbl.oid and a.attnum = x.attnum) as referenced_columns,
+                join lateral (select attname from pg_attribute
+                  where attrelid = ref_tbl.oid and attnum = x.attnum offset 0) a on true) as referenced_columns,
              case con.confdeltype when 'c' then 'cascade' when 'r' then 'restrict'
                when 'n' then 'set null' when 'd' then 'set default' else 'no action' end as on_delete,
              case con.confupdtype when 'c' then 'cascade' when 'r' then 'restrict'
@@ -127,7 +130,8 @@ function postgresIndexCatalogSql(version: number): string {
              ${postgresIndexSemanticsSql('i', 'am', version)} as has_supported_semantics,
              (select coalesce(array_agg(a.attname order by x.ordinality), '{}')
                 from unnest(i.indkey) with ordinality as x(attnum, ordinality)
-                join pg_attribute a on a.attrelid = tbl.oid and a.attnum = x.attnum) as columns,
+                join lateral (select attname from pg_attribute
+                  where attrelid = tbl.oid and attnum = x.attnum offset 0) a on true) as columns,
              pg_get_indexdef(i.indexrelid) as native_definition
       from pg_index i
       join pg_class idx on idx.oid = i.indexrelid

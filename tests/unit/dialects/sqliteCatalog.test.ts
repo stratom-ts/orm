@@ -15,6 +15,8 @@ import { InvariantError } from '@/utils/error'
 
 // Keep relation-specific fixture mutations; native integration tests execute the batched SQL itself.
 const fixtureMetadataSql = {
+  pragma_index_xinfo:
+    'select seqno, cid, name, "desc", coll, "key" from pragma_index_xinfo(?, ?) order by seqno, cid, name',
   pragma_table_xinfo:
     'select cid, name, type, "notnull" as column_notnull, dflt_value, pk, hidden from pragma_table_xinfo(?, ?) order by cid, name',
   pragma_index_list:
