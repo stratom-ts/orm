@@ -658,6 +658,82 @@ runs on the unchanged PostgreSQL runtime without an extra baseline module.
 The rejected serializer rewrite is preserved as a source patch in the result
 record. Both rejected prototypes were uncommitted working-tree experiments.
 
+## Percentage threshold and stopping point
+
+The next pass starts at `476da15291366eeb76bfd9bd94086df3ae136b95` and retains
+no new runtime change. The [threshold result record](migration-threshold-performance-results.json)
+preserves the raw trials, source patches, fresh profile, baseline, and limits.
+
+The default cutoff is a repeatable 5% reduction in real public execution time on
+the 100-table changing-schema workload. Catalog-only gains are diagnostic evidence,
+not a substitute for that outcome. A repeatable 2-5% gain may justify retention
+when the implementation becomes simpler. Smaller gains do not justify continued
+work in this pass. Two distinct profile-driven candidates below the default
+threshold pause work on that dialect. Promising candidates still need smaller-schema
+controls and confirmation on their committed runtime. No cumulative improvement
+is inferred from historical experiments.
+
+A fresh SQLite profile still identified serialization and batch-row grouping as
+large JavaScript costs. Two distinct prototypes targeted those functions. Both
+passed 92 selected unit tests and native snapshot/plan equality at 1, 10 and
+100 tables. Each public execution performed a real column addition. Reset,
+convergence, and all 1,000 retained values were checked outside timing.
+
+| Candidate                                | 100-table public baseline / candidate (ms) | Time reduction |
+| ---------------------------------------- | -----------------------------------------: | -------------: |
+| SQLite: avoid envelope row copies        |                            128.47 / 129.57 |          -0.9% |
+| SQLite: native JSON for flat scalar rows |                            182.16 / 196.42 |          -7.8% |
+| PostgreSQL: scalar index-option check    |                            599.88 / 621.64 |          -3.6% |
+
+Avoiding the SQLite row copy left the routing field in raw sorting work and did
+not improve 100-table execution. The native JSON prototype preserved scalar key
+order and getter snapshots, with the existing serializer as its fallback. Its
+extra shape checks and reconstruction did not pay for themselves in this trial.
+Both were rejected and restored. The envelope prototype's apparent one-table gain
+is not attributed to the change: that singleton path does not call the modified
+batch-grouping function.
+
+The PostgreSQL prototype replaced an index-option unnest predicate with
+`coalesce(0 = all(index.indoption), true)`. Native booleans matched for NULL and
+empty arrays, zeros, nonzero options, and NULL members. Native query rows, full
+catalog snapshots, deterministic plans, convergence, and retained values also
+matched. Its public saving interval included zero, so it was rejected. Together
+with the earlier rejected ordered-ARRAY experiment, this reaches the PostgreSQL
+stopping point. PostgreSQL catalog source is byte-identical across that earlier
+experiment's baseline and this pass, so it remains a relevant independent trial.
+
+All new paired trials used five warmup pairs followed by 30 measured pairs,
+alternating variant order on one native fixture per size. This was Node 24.12.0,
+pnpm 11.15.1, native in-memory SQLite 3.50.4, and Docker PostgreSQL 18.4 on the
+same Windows x64 machine. System load was variable and the fresh separate-process
+SQLite baseline was noisy. Each trial therefore has its own paired baseline.
+These results are local diagnostic evidence, not portable latency bounds.
+Lowering the default threshold to 2% would not change the retention decisions.
+
+No runtime change or permanent test change remains. The original serializer,
+batch routing, metadata reads, ownership, Semantic Profiles, coordination, and
+convergence checks remain intact. Full unit/native suites from the prior proven
+runtime were not needlessly repeated after restoring byte-identical source.
+Typecheck, type-aware lint, and formatting pass. Older Node and PostgreSQL
+versions and file-backed SQLite durability were not tested in this round.
+
+The two SQLite source patches and raw samples are stored in the result record.
+To reproduce either trial, export the baseline catalog and tableProof modules to
+`.benchmarks/threshold-baseline-sqlite.ts` and
+`.benchmarks/threshold-baseline-proof.ts`, with dependency paths rewritten as in
+the preceding diagnostic instructions. The catalog must import its baseline
+proof module via `./threshold-baseline-proof`. Apply the selected source patch
+to the working runtime and reuse the SQLite paired diagnostic with its baseline
+import redirected to `threshold-baseline-sqlite`. The
+[PostgreSQL option diagnostic](migration-postgres-option-diagnostic.ts.txt) restores
+under `tests/integration/postgres/postgres.thresholdPerformance.test.ts`. It
+transforms SQL at the executor boundary and needs no source change. Run temporary
+harnesses with the integration Vitest config, then remove them and restore source.
+
+This is a stopping point for these workloads and the measured acquisition paths,
+not a claim that no further optimization exists. Resume when a new profile or
+workload identifies a different material cost.
+
 ## Further workloads
 
 The suite does not yet measure concurrent index builds, file-backed durability,
