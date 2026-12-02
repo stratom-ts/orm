@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { postgresDialect } from '@/dialects/postgres/dialect'
 import { registerDialectForTest } from '@/dialects/resolve'
-import { DriverError, QueryError, createDatabase, defineTable } from '@/index'
 import type { OperationSessionProvider } from '@/index'
+import { DriverError, QueryError, createDatabase, defineTable } from '@/index'
 import {
   OperationCoordinator,
   getOperationReleaseCleanupFailures,

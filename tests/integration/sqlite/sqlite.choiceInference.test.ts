@@ -9,8 +9,8 @@ import {
 } from 'valibot'
 import { expect, expectTypeOf, it } from 'vitest'
 
-import { defineTable } from '@/index'
 import type { InferInsert, InferSelect, InferUpdate } from '@/index'
+import { defineTable } from '@/index'
 
 import { withSqliteDatabase } from './sqliteIntegration'
 

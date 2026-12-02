@@ -20,13 +20,6 @@ import type {
 import { InvariantError } from '@/utils/error'
 
 import { asciiFoldSqliteIdentifier, sqliteIdentity } from './identity'
-import {
-  SqliteTableMetadataError,
-  compareSqliteOpaque,
-  containsNamedSqliteConstraint,
-  proveSqliteTables,
-  sortSqliteRows as stableRows,
-} from './tableProof'
 import type {
   ForeignKeyRow,
   IndexInfoRow,
@@ -34,6 +27,13 @@ import type {
   SchemaRow,
   TableRow,
   XInfoRow,
+} from './tableProof'
+import {
+  SqliteTableMetadataError,
+  compareSqliteOpaque,
+  containsNamedSqliteConstraint,
+  proveSqliteTables,
+  sortSqliteRows as stableRows,
 } from './tableProof'
 
 const UNPAIRED_SURROGATE =

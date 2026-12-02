@@ -13,8 +13,8 @@ import {
   postgresDialect,
   reference,
 } from '@/index'
-import { createTableBuilder, createValueMapper } from '@/query'
 import type { Executor } from '@/query'
+import { createTableBuilder, createValueMapper } from '@/query'
 
 import { exactQueryAddressing } from '../helpers/queryAddressing'
 

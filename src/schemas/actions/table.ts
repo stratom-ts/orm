@@ -3,8 +3,8 @@ import { getMetadata, metadata } from 'valibot'
 
 import type { AnySchema } from '@/types/schema'
 
-import { createRelationInput } from './relation'
 import type { NamespaceIdentifierInput } from './relation'
+import { createRelationInput } from './relation'
 import type { TableIndex, TableMetadata } from './types'
 
 type TableActionConfig = {

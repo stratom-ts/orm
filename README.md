@@ -1342,8 +1342,8 @@ literals or sensitive identifiers.
 Wrap a client to trace physical SQL attempts using Node diagnostics channels:
 
 ```ts
-import { createDatabase, withTracing, QUERY_CHANNEL } from '@stratom/orm'
 import type { QueryEvent } from '@stratom/orm'
+import { createDatabase, withTracing, QUERY_CHANNEL } from '@stratom/orm'
 import { tracingChannel } from 'node:diagnostics_channel'
 
 const original = createDatabase({ connector, schemas: [User] })

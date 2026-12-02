@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { DatabaseError } from 'pg'
 import type { Client } from 'pg'
+import { DatabaseError } from 'pg'
 import { array, boolean, date, integer, number, object, pipe, string } from 'valibot'
 import { beforeAll, describe, expect, it } from 'vitest'
 

@@ -2,8 +2,8 @@ import type { Client } from 'pg'
 import { bigint, nullable, number, pipe, string } from 'valibot'
 import { beforeAll, expect, expectTypeOf, it } from 'vitest'
 
-import { column, defineTable, reference } from '@/index'
 import type { InferSelect } from '@/index'
+import { column, defineTable, reference } from '@/index'
 import { QueryError } from '@/utils/error'
 
 import { waitForPostgres } from './postgres.setup'

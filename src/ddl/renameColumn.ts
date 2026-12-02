@@ -5,8 +5,8 @@ import type {
   CanonicalRelationIdentityModule,
   NamespaceIdentifierInput,
 } from '@/migrations/canonicalRelationIdentity'
-import { resolveMigrationOwnership } from '@/migrations/migrationOwnership'
 import type { MigrationOwnershipDeclaration } from '@/migrations/migrationOwnership'
+import { resolveMigrationOwnership } from '@/migrations/migrationOwnership'
 import type { TableHandle } from '@/types'
 import { MigrationError } from '@/utils/error'
 

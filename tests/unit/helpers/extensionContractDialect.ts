@@ -30,12 +30,12 @@ import type {
   NamespaceRole,
 } from '@/migrations/canonicalRelationIdentity'
 import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
+import type { PhysicalNamingProfile } from '@/migrations/physicalNaming'
 import {
   createPhysicalNameRegistry,
   generatePhysicalName,
   validatePhysicalName,
 } from '@/migrations/physicalNaming'
-import type { PhysicalNamingProfile } from '@/migrations/physicalNaming'
 import type {
   OperationSession,
   OperationSessionProvider,

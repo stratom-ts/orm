@@ -1,8 +1,8 @@
 import { integer, nullable, number, pipe, string } from 'valibot'
 import { expect } from 'vitest'
 
-import { add, column, defineTable } from '@/index'
 import type { Db } from '@/index'
+import { add, column, defineTable } from '@/index'
 
 const Projects = defineTable(
   'counter_projects',

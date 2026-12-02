@@ -1,12 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
-import {
-  createDb0NodeSqliteOperationSessionProvider,
-  createDb0PostgresOperationSessionProvider,
-  postgresDialect,
-  resolveDialect,
-  sqliteDialect,
-} from '@/index'
 import type {
   CreateDatabaseConfig,
   Dialect,
@@ -17,6 +10,13 @@ import type {
   DialectQuery,
   DialectSchema,
   OperationCommand,
+} from '@/index'
+import {
+  createDb0NodeSqliteOperationSessionProvider,
+  createDb0PostgresOperationSessionProvider,
+  postgresDialect,
+  resolveDialect,
+  sqliteDialect,
 } from '@/index'
 import type {
   CanonicalRelationIdentity,

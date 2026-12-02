@@ -3,8 +3,8 @@ import { pipe, string } from 'valibot'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Db } from '@/client'
-import { planMigration } from '@/ddl/migrationPlan'
 import type { MigrationPlan } from '@/ddl/migrationPlan'
+import { planMigration } from '@/ddl/migrationPlan'
 import { registerDialectForTest, resolveDialect } from '@/dialects/resolve'
 import type { Dialect, SqlAst } from '@/dialects/types'
 import { column, createDatabase, defineTable } from '@/index'
@@ -25,11 +25,11 @@ import type {
   QueryCompilerScenarios,
 } from './dialectContractKit'
 import { registerDialectContractMember, runCatalogContract } from './dialectContractKit'
+import type { DialectLifecycleContractRuntime } from './dialectMemberContract'
 import {
   registerDialectLifecycleContract,
   runDialectLifecycleContract,
 } from './dialectMemberContract'
-import type { DialectLifecycleContractRuntime } from './dialectMemberContract'
 
 let unregister: (() => void) | undefined
 

@@ -9,8 +9,8 @@ import {
 } from 'valibot'
 import { beforeAll, expect, expectTypeOf, it } from 'vitest'
 
-import { column, defineTable, reference } from '@/index'
 import type { InferInsert, InferSelect, InferUpdate } from '@/index'
+import { column, defineTable, reference } from '@/index'
 
 import { waitForPostgres } from './postgres.setup'
 import { withPostgresDatabase } from './postgresIntegration'

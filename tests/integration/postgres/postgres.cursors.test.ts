@@ -3,8 +3,8 @@ import type { Client } from 'pg'
 import { date, number, pipe, string } from 'valibot'
 import { expect, expectTypeOf, it } from 'vitest'
 
-import { column, defineTable, eq } from '@/index'
 import type { Cursor, Db } from '@/index'
+import { column, defineTable, eq } from '@/index'
 
 import { deferred } from '../../helpers/deferredPromise'
 

@@ -43,8 +43,8 @@ import type {
   PlanningCatalog,
 } from './planningCatalog'
 import { catalogForPlanning } from './planningCatalog'
-import { projectColumnRenames } from './renameColumn'
 import type { MigrationColumnRename } from './renameColumn'
+import { projectColumnRenames } from './renameColumn'
 
 /** Relation namespace addressed by a portable namespace step. */
 type MigrationNamespaceTarget = Readonly<{
