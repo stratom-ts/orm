@@ -33,7 +33,6 @@ import {
   compareSqliteOpaque,
   containsNamedSqliteConstraint,
   proveSqliteTables,
-  serializeSqliteObservation as stable,
   sortSqliteRows as stableRows,
 } from './tableProof'
 
@@ -515,14 +514,14 @@ const queries = {
     sql: 'select type, name, tbl_name, sql from main.sqlite_schema order by type, name, tbl_name',
     params: [],
   },
-  /** Reads validated native members for one observed index. */
-  indexInfo: (indexName: string) => ({
-    sql: 'select seqno, cid, name, "desc", coll, "key" from pragma_index_xinfo(?, ?) order by seqno, cid, name',
-    params: [indexName, 'main'],
-  }),
 }
 
 const tableMetadataQueries = {
+  indexMembers: {
+    projection: 'seqno, cid, name, "desc", coll, "key"',
+    pragma: 'pragma_index_xinfo',
+    order: 'seqno, cid, name',
+  },
   columns: {
     projection: 'cid, name, type, "notnull" as column_notnull, dflt_value, pk, hidden',
     pragma: 'pragma_table_xinfo',
@@ -1115,17 +1114,10 @@ async function readTableEvidence(
   for (const row of scopeRows) {
     if (row.type !== 'table' && row.type !== 'virtual' && row.type !== 'shadow') continue
 
-    await readSqliteTableEvidence(
-      xinfo,
-      row,
-      executor,
-      indexLists,
-      foreignKeys,
-      indexInfos,
-      errors,
-      raw,
-    )
+    readSqliteTableEvidence(xinfo, row, indexLists, foreignKeys, errors, raw)
   }
+
+  await readIndexMemberEvidence(executor, indexLists, indexInfos, errors)
 
   const reservationIndexLists = new Map<string, IndexListRow[]>()
   for (const row of mainTables.filter(
@@ -1149,6 +1141,42 @@ async function readTableEvidence(
   }
 
   return { xinfo, indexLists, indexInfos, foreignKeys, reservationIndexLists, errors }
+}
+
+/** Routes each index batch back to its observed table and retains local decoding failures. */
+async function readIndexMemberEvidence(
+  executor: CatalogExecutor,
+  indexLists: Map<string, IndexListRow[]>,
+  indexInfos: Map<string, IndexInfoRow[]>,
+  errors: Map<string, string>,
+) {
+  const memberErrors = new Map<string, string>()
+  const members = await readBatchedTableMetadata(
+    executor,
+    'indexMembers',
+    [
+      ...new Set(
+        [...indexLists.values()].flatMap((indexes) => indexes.map((index) => index.name)),
+      ),
+    ],
+    memberErrors,
+  )
+
+  const targets = [...indexLists].flatMap(([table, indexes]) =>
+    indexes.map((index) => ({ table, index })),
+  )
+
+  for (const { table, index } of targets) {
+    const error = memberErrors.get(index.name)
+
+    if (error !== undefined && !errors.has(table)) errors.set(table, error)
+
+    const decoded = decodeNativeRowObservation(table, errors, () =>
+      decodeIndexInfoRows(members.get(index.name) ?? [], table, index.name),
+    )
+
+    if (decoded) indexInfos.set(`${table}\0${index.name}`, decoded)
+  }
 }
 
 /** Keeps an owned proof failure local to its relation. */
@@ -1184,24 +1212,20 @@ function decodeNativeRowObservation<T>(
 }
 
 /**
- * Decodes one table's inventories in their original order, then reads its index members.
+ * Decodes one table's inventories in their original order.
  *
  * @param xinfo - Native table-column observations indexed by table name.
  * @param row - Current native catalog row, insert row, or result object.
- * @param executor - Executor that owns the physical session used for SQL calls.
  * @param indexLists - Native index-list observations indexed by owning table.
  * @param foreignKeys - Observed foreign keys or native composite-key rows to decode.
- * @param indexInfos - Native index-member observations indexed by physical index name.
  * @param errors - First recognized acquisition failure for each relation.
  * @param raw - Batched native inventories awaiting relation-specific field validation.
  */
-async function readSqliteTableEvidence(
+function readSqliteTableEvidence(
   xinfo: Map<string, XInfoRow[]>,
   row: TableRow,
-  executor: CatalogExecutor,
   indexLists: Map<string, IndexListRow[]>,
   foreignKeys: Map<string, ForeignKeyRow[]>,
-  indexInfos: Map<string, IndexInfoRow[]>,
   errors: Map<string, string>,
   raw: Awaited<ReturnType<typeof readInitialTableMetadata>>,
 ) {
@@ -1225,15 +1249,6 @@ async function readSqliteTableEvidence(
   )
 
   if (decodedKeys) foreignKeys.set(row.name, decodedKeys)
-
-  for (const index of decodedIndexes ?? []) {
-    const info = await executor.execute(queries.indexInfo(index.name))
-    const decodedInfo = decodeNativeRowObservation(row.name, errors, () =>
-      decodeIndexInfoRows(info, row.name, index.name),
-    )
-
-    if (decodedInfo) indexInfos.set(`${row.name}\0${index.name}`, decodedInfo)
-  }
 }
 
 /** Rejects changed catalog observations before building a snapshot. */
@@ -1302,7 +1317,7 @@ async function assertCatalogUnchanged(input: SqliteCatalogConsistency): Promise<
  *   requested table scope.
  */
 async function assertSqliteInventoryUnchanged(
-  assertSame: (label: string, first: unknown, second: unknown) => void,
+  assertSame: typeof assertSameCatalogObservation,
   databases: { seq: number; name: string; file: string | null }[],
   executor: CatalogExecutor,
   scopedRows: (rows: readonly TableRow[]) => TableRow[],
@@ -1350,7 +1365,7 @@ async function assertSqliteInventoryUnchanged(
 async function assertSqliteTableEvidenceUnchanged(
   scopeRows: readonly TableRow[],
   executor: CatalogExecutor,
-  assertSame: (label: string, first: unknown, second: unknown) => void,
+  assertSame: typeof assertSameCatalogObservation,
   xinfo: Map<string, XInfoRow[]>,
   indexLists: Map<string, IndexListRow[]>,
   foreignKeys: Map<string, ForeignKeyRow[]>,
@@ -1364,6 +1379,12 @@ async function assertSqliteTableEvidenceUnchanged(
   const columns = await readBatchedTableMetadata(executor, 'columns', names)
   const indexes = await readBatchedTableMetadata(executor, 'indexes', names)
   const keys = await readBatchedTableMetadata(executor, 'foreignKeys', names)
+  const members = await readBatchedTableMetadata(executor, 'indexMembers', [
+    ...new Set(
+      names.flatMap((name) => (indexLists.get(name) ?? []).map((index) => index.name)),
+    ),
+  ])
+
   for (const row of scopeRows) {
     if (row.type !== 'table' && row.type !== 'virtual' && row.type !== 'shadow') continue
     if (errors.has(row.name)) continue
@@ -1381,11 +1402,7 @@ async function assertSqliteTableEvidenceUnchanged(
       assertSame(
         `index_xinfo(${row.name},${index.name})`,
         indexInfos.get(`${row.name}\0${index.name}`),
-        decodeIndexInfoRows(
-          await executor.execute(queries.indexInfo(index.name)),
-          row.name,
-          index.name,
-        ),
+        decodeIndexInfoRows(members.get(index.name) ?? [], row.name, index.name),
       )
   }
 }
@@ -2029,16 +2046,20 @@ function assertSqliteSchemaRelation(
     )
 }
 
-/**
- * Builds native user-index evidence and classifies unsupported index expressions or
- * clauses.
- */
+/** Compares fresh decoded scalar-field rows as multisets, including duplicate rows. */
 function assertSameCatalogObservation(
   label: string,
-  first: unknown,
-  second: unknown,
+  first: readonly Readonly<Record<string, string | number | null>>[] | undefined,
+  second: readonly Readonly<Record<string, string | number | null>>[] | undefined,
 ): void {
-  if (stable(first) !== stable(second))
+  // Decoders construct each row kind with fixed field order before this boundary.
+  const initial = first?.map((row) => JSON.stringify(row)).sort(compare)
+  const final = second?.map((row) => JSON.stringify(row)).sort(compare)
+
+  if (
+    initial?.length !== final?.length ||
+    initial?.some((row, index) => row !== final?.[index])
+  )
     throw new InvariantError(
       `SQLite catalog changed during introspection: ${label} observations differ`,
     )
