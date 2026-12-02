@@ -36,11 +36,11 @@ import type {
 } from '@/types/views'
 import { InvariantError, QueryError } from '@/utils/error'
 
-import { isAddition } from './arithmetic'
 import type { UpdatePatch } from './arithmetic'
+import { isAddition } from './arithmetic'
 import { candidateKeys } from './candidateKeys'
-import { markCompiledQuery, restoreResultNames } from './compiled'
 import type { CompiledQuery } from './compiled'
+import { markCompiledQuery, restoreResultNames } from './compiled'
 import type { CompoundSelectBuilder, SetOperations } from './compound'
 import {
   authoredSelect,
@@ -49,16 +49,16 @@ import {
   cteDefinitions,
   recursiveSelfHandles,
 } from './cte'
-import { cursorTerminals, withCursorCleanupFailure } from './cursor'
 import type { CursorTerminals } from './cursor'
+import { cursorTerminals, withCursorCleanupFailure } from './cursor'
 import type { Executor } from './executor'
 import type { ExpressionBuilder } from './expressions'
 import { and, cmp, columnName, columnRelation, eb, toQualified } from './expressions'
-import { after, before } from './keyset'
 import type { OrderTerm } from './keyset'
+import { after, before } from './keyset'
 import type { ValueMapper } from './mapping'
-import { prepareNestedProjection } from './nested'
 import type { NestedProjection, NestedResult } from './nested'
+import { prepareNestedProjection } from './nested'
 import type { ProjectionUse } from './projection'
 import { prepareSelectProjection, projectionValue } from './projection'
 import { recordQueryRelation } from './sourceRelation'

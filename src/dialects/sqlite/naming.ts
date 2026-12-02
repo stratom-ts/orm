@@ -1,11 +1,11 @@
+import type {
+  PhysicalNameRegistry,
+  PhysicalNamingProfile,
+} from '@/migrations/physicalNaming'
 import {
   createPhysicalNameRegistry,
   generatePhysicalName,
   validatePhysicalName,
-} from '@/migrations/physicalNaming'
-import type {
-  PhysicalNameRegistry,
-  PhysicalNamingProfile,
 } from '@/migrations/physicalNaming'
 import { TaggedError } from '@/utils/error'
 

@@ -1,8 +1,8 @@
 import { date, number, pipe, string } from 'valibot'
 import { expect } from 'vitest'
 
-import { column, defineTable } from '@/index'
 import type { Db, TransactionOptions } from '@/index'
+import { column, defineTable } from '@/index'
 
 export const Projects = defineTable(
   'edit_projects',

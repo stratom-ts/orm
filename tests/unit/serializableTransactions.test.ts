@@ -1,8 +1,8 @@
 import { expect, expectTypeOf, it, vi } from 'vitest'
 
 import { compileCommonOperationCommand } from '@/dialects/operations'
-import { QueryError, createDatabase, postgresDialect, sqliteDialect } from '@/index'
 import type { Db, TransactionOptions } from '@/index'
+import { QueryError, createDatabase, postgresDialect, sqliteDialect } from '@/index'
 
 import { deferred } from '../helpers/deferredPromise'
 

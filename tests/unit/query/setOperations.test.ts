@@ -39,8 +39,8 @@ import {
   scalar,
   sqliteDialect,
 } from '@/index'
-import { createTableBuilder, createValueMapper } from '@/query'
 import type { ValueMapConfig } from '@/query'
+import { createTableBuilder, createValueMapper } from '@/query'
 
 const A = defineTable(
   'set_a',
@@ -455,8 +455,7 @@ it('should reject known type and shape mismatches statically', () => {
     // @ts-expect-error unknown output name
     a.union(b).orderBy('id')
 
-    // @ts-expect-error compound has no where
-    void a.union(b).where
+    expectTypeOf(a.union(b)).not.toHaveProperty('where')
 
     // @ts-expect-error unknown expression is no type evidence
     a.union(from(A).select((e) => [e.as(e.countAll(), 'email')]))

@@ -812,8 +812,8 @@ in the fixed facet runners.
 The complete registration shape is:
 
 ```typescript
-import { registerDialectContractMember } from './dialectContractKit'
 import type { DialectContractMemberCapabilities } from './dialectContractKit'
+import { registerDialectContractMember } from './dialectContractKit'
 import {
   exampleCoordinationContractShard,
   exampleOperationSessionContractShard,

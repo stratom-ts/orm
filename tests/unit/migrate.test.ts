@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMigrateBuilder } from '@/ddl/migrate'
 import { POSTGRES_IDENTITY_POLICY } from '@/dialects/postgres/identity'
 import { POSTGRES_PHYSICAL_NAMING } from '@/dialects/postgres/naming'
+import type { OperationSessionProvider } from '@/index'
 import {
   DriverError,
   MigrationError,
@@ -27,7 +28,6 @@ import {
   postgresDialect,
   reference,
 } from '@/index'
-import type { OperationSessionProvider } from '@/index'
 import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
 import { generatedIndexName } from '@/migrations/physicalNaming'
 import { getOperationReleaseCleanupFailures } from '@/operations/coordinator'

@@ -4,13 +4,13 @@ import type { createControllableProvider } from '../helpers/operationSessionFixt
 import { createOperationSessionCommonRuntime } from '../helpers/operationSessionFixtures'
 
 import { runOperationSessionCommonContract } from './dialectContractKit'
-import {
-  registerOperationSessionProviderContract,
-  validateProviderMigrationSupport,
-} from './operationSessionProviderContract'
 import type {
   ProviderMigrationContract,
   ProviderMigrationSupport,
+} from './operationSessionProviderContract'
+import {
+  registerOperationSessionProviderContract,
+  validateProviderMigrationSupport,
 } from './operationSessionProviderContract'
 
 type MissingPlanningFailureFixture = Readonly<{

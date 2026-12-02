@@ -1,5 +1,5 @@
 import { number, optional, pipe, string } from 'valibot'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import { compilePostgresQuery } from '@/dialects/postgres/compile'
 import { compileSqliteQuery } from '@/dialects/sqlite/compile'
@@ -201,7 +201,7 @@ describe('insert upsert update validation', () => {
       conflict.doUpdate({ name: excluded(Records.id) })
     }
 
-    void assertExcludedTypes
+    expectTypeOf(assertExcludedTypes).toBeFunction()
 
     expect(() => conflict.doUpdate({})).toThrow(ValidationError)
 

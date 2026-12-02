@@ -8,12 +8,12 @@ import { POSTGRES_IDENTITY_POLICY } from '@/dialects/postgres/identity'
 import { POSTGRES_PHYSICAL_NAMING } from '@/dialects/postgres/naming'
 import type { TableHandle } from '@/index'
 import { column, defineTable, postgresDialect, reference } from '@/index'
-import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
 import type {
   CanonicalRelationIdentityModule,
   NamespaceContext,
   NamespaceIdentifierInput,
 } from '@/migrations/canonicalRelationIdentity'
+import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
 import { createCatalogRequest } from '@/migrations/migrationOwnership'
 import {
   createPhysicalNameRegistry,

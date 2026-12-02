@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
+import type { DialectIntegrationAdapter } from '../../integration/support/dialectIntegrationContract'
 import {
   registerDialectIntegrationScenario,
   validateDialectIntegrationCapabilities,
 } from '../../integration/support/dialectIntegrationContract'
-import type { DialectIntegrationAdapter } from '../../integration/support/dialectIntegrationContract'
 
 import type { DialectContractMemberCapabilities } from './dialectContractKit'
 import { registerDialectContractMember } from './dialectContractKit'

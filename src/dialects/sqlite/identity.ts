@@ -1,10 +1,10 @@
-import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
 import type {
   CanonicalRelationIdentityModule,
   CanonicalRelationIdentityPolicy,
   NamespaceContext,
   NamespaceIdentifierInput,
 } from '@/migrations/canonicalRelationIdentity'
+import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
 import { InvariantError, SchemaError } from '@/utils/error'
 
 const SQLITE_IDENTITY = 'sqlite' as const

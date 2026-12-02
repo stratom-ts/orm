@@ -4,11 +4,11 @@ import type {
   MigrationPrecondition,
   MigrationRuntimeOptions,
 } from '@/ddl/migrationProgram'
+import type { MigrationCoordinationLockIdentity } from '@/migrations/coordinationScope'
 import {
   createMigrationCoordinationScope,
   migrationLockAcquisitionOrder,
 } from '@/migrations/coordinationScope'
-import type { MigrationCoordinationLockIdentity } from '@/migrations/coordinationScope'
 import type { MigrationCleanupFailure, MigrationExecutionStage } from '@/utils/error'
 import {
   InvariantError,

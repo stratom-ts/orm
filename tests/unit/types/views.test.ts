@@ -1,3 +1,4 @@
+import type { InferInput, InferOutput } from 'valibot'
 import {
   boolean,
   date,
@@ -39,7 +40,6 @@ import {
   union,
   variant,
 } from 'valibot'
-import type { InferInput, InferOutput } from 'valibot'
 import { describe, expectTypeOf, it } from 'vitest'
 
 import type {

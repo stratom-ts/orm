@@ -1,8 +1,8 @@
 import { number } from 'valibot'
 import { expect, expectTypeOf, it, vi } from 'vitest'
 
-import { QueryError, createDatabase, defineTable } from '@/index'
 import type { Cursor, ValueMapConfig } from '@/index'
+import { QueryError, createDatabase, defineTable } from '@/index'
 import { operationCleanupFailures, operationPrimaryFailure } from '@/operations/cleanup'
 
 import { deferred } from '../helpers/deferredPromise'

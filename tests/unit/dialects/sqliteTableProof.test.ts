@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import { sqliteIdentity } from '@/dialects/sqlite/identity'
-import { proveSqliteTables } from '@/dialects/sqlite/tableProof'
 import type {
   IndexInfoRow,
   IndexListRow,
@@ -9,6 +8,7 @@ import type {
   TableRow,
   XInfoRow,
 } from '@/dialects/sqlite/tableProof'
+import { proveSqliteTables } from '@/dialects/sqlite/tableProof'
 import { InvariantError } from '@/utils/error'
 
 const identities = sqliteIdentity.create({

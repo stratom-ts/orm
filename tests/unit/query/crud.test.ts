@@ -185,7 +185,6 @@ describe('CRUD compile', () => {
     assertRequiredInsertValues(complete, db)
 
     const { nullishValue: _nullishValue, ...exactAndNullishRow } = complete
-    void _nullishValue
 
     const exactAndNullish = db
       .insert(WrapperBehavior)
@@ -767,7 +766,6 @@ describe('CRUD execute terminals: should return rows when calling executeTakeFir
  */
 function assertRequiredInsertValues(complete: WrapperInsertValues, db: Db) {
   const { undefinedValue: _undefinedValue, ...withoutUndefinedValue } = complete
-  void _undefinedValue
 
   expect(() =>
     db
@@ -777,7 +775,6 @@ function assertRequiredInsertValues(complete: WrapperInsertValues, db: Db) {
   ).toThrow(/undefinedValue/)
 
   const { nonOptionalValue: _nonOptionalValue, ...withoutNonOptionalValue } = complete
-  void _nonOptionalValue
 
   expect(() =>
     db
@@ -787,7 +784,6 @@ function assertRequiredInsertValues(complete: WrapperInsertValues, db: Db) {
   ).toThrow(/nonOptionalValue/)
 
   const { nonNullableValue: _nonNullableValue, ...withoutNonNullableValue } = complete
-  void _nonNullableValue
 
   expect(() =>
     db
@@ -797,7 +793,6 @@ function assertRequiredInsertValues(complete: WrapperInsertValues, db: Db) {
   ).toThrow(/nonNullableValue/)
 
   const { nonNullishValue: _nonNullishValue, ...withoutNonNullishValue } = complete
-  void _nonNullishValue
 
   expect(() =>
     db

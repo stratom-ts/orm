@@ -8,13 +8,13 @@ import type {
 import type { ColumnRef } from '@/types'
 import { QueryError } from '@/utils/error'
 
-import { nestedQuery } from './subquery'
 import type {
   ScalarExpression,
   ScalarValue,
   SelectQuery,
   SingleProjection,
 } from './subquery'
+import { nestedQuery } from './subquery'
 
 /**
  * Checks whether a value is a column reference.

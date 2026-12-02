@@ -27,8 +27,8 @@ import {
   sameName,
 } from './definition'
 import { SqliteMigrationCapabilityError, capabilityCheck } from './error'
-import { finalDefinition, rebuild } from './rebuild'
 import type { TableGroup } from './rebuild'
+import { finalDefinition, rebuild } from './rebuild'
 import {
   address,
   assertIdentifier,

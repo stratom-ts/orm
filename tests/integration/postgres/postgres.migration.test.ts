@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { Client } from 'pg'
 import type { QueryResult } from 'pg'
+import { Client } from 'pg'
 import { boolean, nullable, pipe, string, uuid } from 'valibot'
 import { beforeAll, describe, expect, it } from 'vitest'
 

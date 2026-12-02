@@ -105,11 +105,11 @@ describe('public Migration Plan types', () => {
 
     expectTypeOf<MigrateBuilder>().not.toHaveProperty('preview')
 
-    expectTypeOf<MigrationPreview>()
+    expectTypeOf<MigrationPreview>().toBeAny()
 
-    expectTypeOf<MigrationPreviewAction>()
+    expectTypeOf<MigrationPreviewAction>().toBeAny()
 
-    expectTypeOf<MigrationPreviewStatement>()
+    expectTypeOf<MigrationPreviewStatement>().toBeAny()
   })
 
   it('should keep the descriptive plan and step shapes exact', () => {

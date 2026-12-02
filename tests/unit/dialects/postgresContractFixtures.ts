@@ -1,8 +1,8 @@
 import { bigint, date, number, pipe, safeInteger, string } from 'valibot'
 
 import type { Db } from '@/client'
-import { planMigration } from '@/ddl/migrationPlan'
 import type { MigrationPlan, PlannedMigration } from '@/ddl/migrationPlan'
+import { planMigration } from '@/ddl/migrationPlan'
 import type { MigrationProgram } from '@/ddl/migrationProgram'
 import type {
   CatalogExecutor,

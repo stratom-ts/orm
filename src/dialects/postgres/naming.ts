@@ -1,11 +1,11 @@
+import type {
+  PhysicalNameRegistry,
+  PhysicalNamingProfile,
+} from '@/migrations/physicalNaming'
 import {
   createPhysicalNameRegistry,
   generatePhysicalName,
   validatePhysicalName,
-} from '@/migrations/physicalNaming'
-import type {
-  PhysicalNameRegistry,
-  PhysicalNamingProfile,
 } from '@/migrations/physicalNaming'
 
 /** PostgreSQL identifier length, comparison, and uniqueness scope. */
