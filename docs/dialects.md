@@ -22,6 +22,64 @@ select or replace any Dialect behavior. Query compilation, catalog observation, 
 lowering, and migration behavior still come from the member selected by
 `connector.dialect`.
 
+## Client resolution and dialect selection
+
+`createDatabase({ connector, ... })` selects exactly one complete `Dialect` member from
+`connector.dialect`. Callers do not select identity, migration, query, or operation
+adapters separately. Each supported member owns these cohesive facets:
+
+- `identity`: identifier comparison and writable-namespace resolution;
+- `naming`: generated physical names, validation, and collision scope;
+- `schema`: whole-graph lowering plus physical type/default normalization;
+- `query`: AST compilation and parameter/result value mapping;
+- `catalog`: scoped catalog observation with explicit supported, unsupported, or
+  unavailable capability evidence;
+- `operations`: connector session adaptation and structured ping, transaction, and
+  savepoint command compilation; and
+- `migration`: planning policies, whole-plan lowering, and physical execution.
+
+Whole-graph schema lowering preserves every table handle and canonical identity while
+returning canonical lowered tables whose columns retain physical properties and
+structured references. The selected migration member alone projects those tables into
+its physical DDL AST. Unsupported type mappings and
+migration capabilities fail explicitly with `MigrationError`; catalog capabilities use
+the structured unsupported/unavailable states instead of falling back to PostgreSQL.
+Adding package-supported database behavior is therefore local to one complete member and
+one dispatcher registration. PostgreSQL and SQLite are production members.
+
+SQLite uses the exact db0 0.4.0 `node-sqlite` connector and SQLite version 3.37 or
+later. Node 22.5 through 22.12 needs `--experimental-sqlite`.
+SQLite manages ordinary permanent non-STRICT rowid tables in `main`,
+with simple PK/unique/FK constraints, column indexes, portable defaults and AUTOINCREMENT.
+Migrations use legal direct operations or atomic table rebuilds that preserve retained
+data, rowids and sequence state. Unproven conversions, required-column backfills,
+opaque dependencies, attached databases and unsupported table/index forms fail closed.
+Destructive table/column drops and unique-index drops that remove a candidate key need
+complete incoming dependency evidence through explicit `completeNamespace` migration
+ownership. See the [SQLite profile](dialects.md#sqlite-production-profile) for the
+supported limits.
+
+The Query facet first creates one client-scoped resolution of registered relations and
+members. `createDatabase({ defaultNamespace })` is supplied to that resolution and to
+Migration planning, so compilation, predicate parameter mapping, selected/returned
+result mapping, and referenced-column physical-type resolution all consume the same
+case-folding and namespace policy. Zero and multiple semantic matches are tagged
+failures; compilation is synchronous and non-executing. The supported AST covers select/insert/update/delete,
+structured joins and comparison predicates, projections and returning, grouping,
+aggregates and the documented scalar functions, ordering, limit, and offset.
+PostgreSQL accepts omitted, schema-only, and database-plus-schema relation identities:
+an explicit registration default takes precedence: an omitted relation is schema-qualified
+from that default, while a database-plus-schema default is also checked against the
+pinned session before SQL. Without a registration default, omission remains unqualified
+for `search_path`/`current_schema()`, while an explicit database is checked against the
+pinned session before SQL. Omission is equivalent to
+an explicit schema only when the pinned session's resolved namespace evidence names
+that schema; a mismatch is rejected before SQL. This preserves `public` behavior on a
+public session without introducing a shared or unconditional `public` default. PostgreSQL
+operation sessions freshly prove their complete database, physical-session, and ordered
+current-schema namespace evidence for every lease and again before reuse; any mismatch
+or failed proof discards the session.
+
 ## The complete interface
 
 A member owns every facet below, including native failure classification. A capability may be explicitly unsupported, but
@@ -111,8 +169,7 @@ the proven JavaScript output. `postgresDialect.schema.inferColumnType()` and
 `sqliteDialect.schema.inferColumnType()` are the direct inference entry points. The
 public package exports both complete dialect constants from `@stratom/orm`; it does not
 export the implementation helpers. Keep `schema.ts` as the facet assembly point and
-`lowerDesiredSchema.ts` as each member's desired-graph lowering owner. The README
-inference reference and the PostgreSQL and SQLite production profiles below describe
+`lowerDesiredSchema.ts` as each member's desired-graph lowering owner. The [column type reference](column-types.md) and the PostgreSQL and SQLite production profiles below describe
 the shipped formats, transforms, composites, numeric limits, and output mappings.
 
 These pre-release extension signatures replace their native-schema inputs directly.
@@ -269,7 +326,7 @@ providers; write builders supply affected-row counts.
 Use `trx.execute` inside `db.transaction`, and use managed transactions for
 transaction and savepoint control. Raw execution does not apply schema validation,
 write-builder full-table checks, or Migration Plan destructive-change policy.
-See [the raw SQL examples](../README.md#raw-sql-execution) for bound values, explicit
+See [the raw SQL examples](queries.md#raw-sql-execution) for bound values, explicit
 SQLite encoding, compiled builder execution, transactions, and complete Valibot imports.
 
 ### Operations and connector adaptation
@@ -879,7 +936,7 @@ An empty scalar select yields SQL NULL. PostgreSQL raises a cardinality violatio
 for multiple scalar rows. SQLite chooses the first row; supply ordering to define
 that row, and an explicit limit when the application requires one row. Neither
 adapter adds an implicit limit. IN and NOT IN retain native SQL NULL semantics.
-See the README's typed subquery examples for explicit correlation, aliases and
+See the [typed subquery examples](queries.md#typed-subqueries) for explicit correlation, aliases and
 transaction-safe query factories.
 
 ### Planning identifier diagnostics

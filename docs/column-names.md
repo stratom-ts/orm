@@ -87,7 +87,7 @@ Use `db.migrate().renameColumn({ table: User, from: 'displayName', to: 'fullName
 when changing actual storage. This explicit intent uses physical names and native
 rename statements. It preserves supported data and dependencies. Without intent,
 reconciliation retains the add/drop behavior described above. See the public
-[migration contract](../README.md#migrations) for conflicts and supported limits.
+[migration contract](migrations.md) for conflicts and supported limits.
 
 ## Client column naming
 
