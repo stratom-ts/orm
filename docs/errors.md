@@ -67,7 +67,8 @@ update expressions can fail validation when the query executes. Query execution 
 throw `QueryError` for invalid query use or a missing required row, and `DriverError`
 for SQL rejected below Stratom. Migration planning and execution use `MigrationError`
 for expected planning, lowering, and execution failures. Invalid authored schemas and
-registration inputs can raise `SchemaError` from `plan()`, `dryRun()`, and `execute()`. During migration execution, a defect that needs stage and
+registration inputs can raise `SchemaError` from `plan()`, `dryRun()`, and `execute()`.
+During migration execution, a defect that needs stage and
 database outcome context is a `MigrationError` with `defect: true`; its `cause`
 retains the original thrown value and stack. Planning and previews preserve defects
 unchanged when cleanup succeeds. If cleanup also fails, previews report the original

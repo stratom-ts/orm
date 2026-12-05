@@ -7,7 +7,7 @@ Start with [installation and basic usage](../README.md).
 - **Schema-defined tables** — `defineTable(name, columns, options)` with Valibot `column` / `reference`
 - **db0 connector** — `createDatabase({ connector, schemas })` owns the connection lifecycle
 - **Desired-state migrations** — `db.migrate().plan()` / `.dryRun()` / `.execute()` with safe defaults, allowlist, and advisory lock
-- **Typed CRUD** — `db.from(Table).select|insert|update|delete` with column refs
+- **Typed CRUD** — reads with `db.from(Table).select`; writes with `db.insert(Table)`, `db.update(Table)`, and `db.delete(Table)`
 - **Transactions** — callback API; nested calls use savepoints
 - **Tagged errors** — `SchemaError`, `ValidationError`, `QueryError`, `MigrationError`, `DriverError`, and `InvariantError`, with guards for caught values
 
