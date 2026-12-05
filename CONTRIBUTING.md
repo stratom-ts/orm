@@ -31,9 +31,9 @@ NODE_OPTIONS=--experimental-sqlite node node_modules/vitest/vitest.mjs run --con
 ```
 
 The integration and coverage Vitest configurations build `@stratom/orm` once before
-their workers run. Each native profile, including a direct Vitest invocation,
-imports that fresh build in its package smoke test. The unit profile does not
-build the package.
+their workers run. The SQLite profile, including a direct Vitest invocation,
+imports that fresh build in its package smoke test. The PostgreSQL profile tests source imports.
+The unit profile does not build the package.
 
 On PowerShell, set `$env:NODE_OPTIONS='--experimental-sqlite'` first, then run the
 `node` command without the `NODE_OPTIONS=...` prefix. This environment variable

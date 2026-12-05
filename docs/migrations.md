@@ -154,8 +154,8 @@ The semantic Migration Plan and schema metadata do not change with this policy.
 
 Any transaction-forbidden action requires `allowPartialApplication()` before writes,
 even if it is the only action. Earlier phases can remain committed after failure.
-Selecting consent alone keeps ordinary migrations atomic. Ordinary index removal still
-requires `dropIndex` permission. Invalid-index recovery needs
+Selecting consent alone keeps ordinary migrations atomic. Under the default policy, ordinary index removal
+requires `dropIndex` permission. `policy('sync')` permits ordinary index drops without that grant. Invalid-index recovery needs
 `migration.allowFor(indexTarget, 'repairInvalidIndex')`; neither `dropIndex` nor
 `policy('sync')` grants recovery permission. Global repair grants are rejected.
 

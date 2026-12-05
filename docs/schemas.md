@@ -34,9 +34,15 @@ The handle is what you register with `createDatabase` and pass to every query me
 column reference per property (`User.email`) for use in `where` / `select` /
 `orderBy` / joins.
 
+The server examples in this section and Relations share the imports and `User` below.
+The browser module above is separate. The invalid primary-key example intentionally fails type checking.
+
 Pass an existing object schema directly, for example:
 
 ```typescript
+import { column, defineTable } from '@stratom/orm'
+import { maxLength, nullable, number, object, pipe, string } from 'valibot'
+
 const UserSchema = object({ id: number(), email: string() })
 const User = defineTable('users', UserSchema, { primaryKey: 'id' })
 ```

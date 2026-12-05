@@ -44,12 +44,26 @@ const Event = defineTable(
 The row type is inferred too — `InferSelect<typeof Event>` gives
 `{ id: string; title: string; description: string; attendees: number; isPublic: boolean; startsAt: Date; endedAt: Date | null }`.
 
-For a PostgreSQL UUID primary key, validate the string with `uuid()`:
+For a PostgreSQL UUID primary key, validate the string with `uuid()`.
+Set `DATABASE_URL` to a PostgreSQL database with no existing `users` table for this standalone example:
 
 ```typescript
-const User = defineTable('users', { id: pipe(string(), uuid()) }, { primaryKey: 'id' })
+import { createDatabase, defineTable } from '@stratom/orm'
+import postgresql from 'db0/connectors/postgresql'
+import { pipe, string, uuid } from 'valibot'
 
-await db.insert(User).values({ id: crypto.randomUUID() }).execute()
+const User = defineTable('users', { id: pipe(string(), uuid()) }, { primaryKey: 'id' })
+const db = createDatabase({
+  connector: postgresql({ url: process.env.DATABASE_URL! }),
+  schemas: [User],
+})
+
+try {
+  await db.migrate().execute()
+  await db.insert(User).values({ id: crypto.randomUUID() }).execute()
+} finally {
+  await db.close()
+}
 ```
 
 This selects PostgreSQL `uuid` storage. It does not generate UUID values or add a

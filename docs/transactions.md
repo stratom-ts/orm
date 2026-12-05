@@ -15,10 +15,7 @@ await db.transaction(async (trx) => {
     .insert(User)
     .values({ email: 'e@f.com', fullName: 'Grace' })
     .executeTakeFirstOrThrow()
-  await trx
-    .insert(Post)
-    .values({ id: crypto.randomUUID(), authorId: u.id, title: 'Hello' })
-    .execute()
+  await trx.update(User).set({ active: false }).where(User.id, 'eq', u.id).execute()
 })
 ```
 

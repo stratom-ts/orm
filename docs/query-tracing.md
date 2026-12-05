@@ -41,8 +41,8 @@ Wrapping opens no provider or connection. Both views share FIFO coordination,
 transaction guards, close draining, and closed-client rejection.
 
 The lifecycle follows [db0's ordering](https://db0.unjs.io/guide/tracing): success
-emits `start` ? `end` ? `asyncStart` ? `asyncEnd`; failure emits `start` ? `end` ?
-`error` ? `asyncStart` ? `asyncEnd`. `end` marks promise creation, not SQL completion.
+emits `start` -> `end` -> `asyncStart` -> `asyncEnd`; failure emits `start` -> `end` ->
+`error` -> `asyncStart` -> `asyncEnd`. `end` marks promise creation, not SQL completion.
 Use `asyncEnd` for the one completion event per physical attempt. All phases share
 one `QueryEvent` context. `query` is SQL exactly as sent to the pinned session;
 `params` contains ordered bindings; `method` is `query` or `run`; `source` is listed

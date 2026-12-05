@@ -3,7 +3,9 @@
 [Documentation](README.md) | [Quick start](../README.md#quick-start)
 
 Examples build on the `db` and `User` from the [quick start](../README.md#quick-start).
-Run queries before `db.close()`. See [schemas and relations](schemas.md#relations) for reference definitions.
+Run queries before `db.close()`. For joins and nested results, use the `Post` definition
+from [schemas and relations](schemas.md#relations) with the quick-start `User`.
+Register both tables with `createDatabase({ connector, schemas: [User, Post] })` before migration.
 
 ## Querying
 
@@ -41,7 +43,7 @@ bypasses inference. Both forms preserve outer-join nullability and flat results.
 SQLite still rejects right joins.
 
 ```typescript
-import { countAll, eq, gt, sum } from '@stratom/orm'
+import { countAll, eq, sum } from '@stratom/orm'
 
 const withAuthors = await db
   .from(Post)
@@ -53,7 +55,7 @@ const stats = await db
   .from(User)
   .select((b) => [User.active, b.as(countAll(), 'total'), b.as(sum(User.id), 'idSum')])
   .groupBy(User.active)
-  .having(() => gt(User.id, 0))
+  .having(() => eq(User.active, true))
   .execute()
 ```
 
