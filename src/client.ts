@@ -2026,8 +2026,8 @@ class RootStreamCursor implements StreamCursor<unknown> {
       return await this.cursor!.fetch(count)
     } catch (error) {
       this.stop({ ok: false, error })
-      await this.running
-      throw error
+      const finalized = await attempt(() => this.running)
+      throw finalized.ok ? error : withCursorCleanupFailure(error, finalized.error)
     }
   }
 

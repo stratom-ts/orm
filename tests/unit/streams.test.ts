@@ -333,6 +333,49 @@ it('should cancel an active root fetch, discard its session, and preserve abort 
   await db.close()
 })
 
+it('should retain cancellation and finalization failures after an active root abort', async () => {
+  const entered = deferred()
+  const release = deferred()
+  const abort = new AbortController()
+  const reason = Object.freeze(new Error('active abort'))
+  const cancellation = new Error('cancellation failed')
+  const rollback = new Error('rollback failed')
+  const sessionRelease = new Error('release failed')
+  const { db, controls } = fixture({
+    beforeCall: async (_, sql) => {
+      if (sql.startsWith('FETCH')) {
+        entered.resolve()
+        await release.promise
+      }
+
+      if (sql === 'rollback') throw rollback
+    },
+    beforeCancel: async () => {
+      release.resolve()
+      throw cancellation
+    },
+    beforeRelease: async () => {
+      throw sessionRelease
+    },
+  })
+
+  const reading = db.from(Items).stream({ signal: abort.signal }).next()
+  const rejected = reading.catch((error: unknown) => error)
+  await entered.promise
+  abort.abort(reason)
+  const failure = await withDeadline(rejected)
+  expect(operationPrimaryFailure(failure)).toBe(reason)
+
+  expect(operationCleanupFailures(failure).map(({ cause }) => cause)).toEqual([
+    cancellation,
+    rollback,
+    sessionRelease,
+  ])
+
+  expect(controls.events).toContain('release-started:1:discard')
+  await db.close()
+})
+
 it.each(['begin read only', 'DECLARE', 'FETCH', 'CLOSE', 'commit'])(
   'should release and recover after %s fails',
   async (command) => {
