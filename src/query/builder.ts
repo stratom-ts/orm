@@ -1238,6 +1238,7 @@ type SelectBuilder<
     ? []
     : WildcardProjection<InferSelect<THandle>>,
 > = SetOperations<TResult, TProjection> & {
+  stream: CursorTerminals<TResult>['stream']
   batches: CursorTerminals<TResult>['batches']
   withCursor: CursorTerminals<TResult>['withCursor']
   readonly [projectionShape]?: TProjection
@@ -1944,6 +1945,7 @@ type QueryBuilder<THandle extends ReadSource = TableHandle> = SetOperations<
   InferSelect<THandle>,
   WildcardProjection<InferSelect<THandle>>
 > & {
+  stream: CursorTerminals<InferSelect<THandle>>['stream']
   batches: CursorTerminals<InferSelect<THandle>>['batches']
   withCursor: CursorTerminals<InferSelect<THandle>>['withCursor']
   readonly [projectionShape]?: WildcardProjection<InferSelect<THandle>>
@@ -2245,6 +2247,7 @@ function createTableBuilder<THandle extends ReadSource>(
     except: ((other: object) => defaultSelect.except(other as never)) as never,
     /** Compiles the default select query. */
     compile: () => defaultSelect.compile(),
+    stream: defaultSelect.stream.bind(defaultSelect),
     batches: defaultSelect.batches.bind(defaultSelect),
     withCursor: defaultSelect.withCursor.bind(defaultSelect),
     /** Executes the default select query. */
@@ -3699,8 +3702,13 @@ async function executeNestedSelect(
 
 /** Prepares once and applies the ordinary SELECT projection to each fetched batch. */
 function selectCursorTerminals(context: CompoundContext, build: () => SelectAst) {
-  return cursorTerminals(async (signal) => {
-    if (!context.executor.openCursor)
+  const open = async (signal?: AbortSignal, stream = false) => {
+    const openCursor = stream
+      ? (context.executor.openStreamCursor?.bind(context.executor) ??
+        context.executor.openCursor?.bind(context.executor))
+      : context.executor.openCursor?.bind(context.executor)
+
+    if (!openCursor)
       throw new QueryError({
         message: 'Cursors require an active PostgreSQL transaction client',
       })
@@ -3712,11 +3720,12 @@ function selectCursorTerminals(context: CompoundContext, build: () => SelectAst)
       : undefined
 
     const cursor = await executeQueryOperation(prepared, () =>
-      context.executor.openCursor!(compiled, signal),
+      openCursor(compiled, signal),
     )
 
     return {
-      close: () => cursor.close(),
+      assertActive: () => cursor.assertActive(),
+      close: (failure?: { cause: unknown }) => cursor.close(failure),
       async fetch(count: number) {
         const rows = restoreResultNames(
           compiled,
@@ -3729,7 +3738,7 @@ function selectCursorTerminals(context: CompoundContext, build: () => SelectAst)
             : rows
         } catch (error) {
           try {
-            await cursor.close()
+            await cursor.close({ cause: error })
           } catch (cleanup) {
             throw withCursorCleanupFailure(error, cleanup)
           }
@@ -3738,7 +3747,12 @@ function selectCursorTerminals(context: CompoundContext, build: () => SelectAst)
         }
       },
     }
-  })
+  }
+
+  return cursorTerminals(
+    (signal) => open(signal),
+    (signal) => open(signal, true),
+  )
 }
 
 export type { CompiledQuery } from './compiled'

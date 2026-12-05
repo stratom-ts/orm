@@ -213,6 +213,7 @@ for (const dialect of [postgresDialect, sqliteDialect]) {
         'limit',
         'offset',
         'compile',
+        'stream',
         'batches',
         'withCursor',
         'execute',

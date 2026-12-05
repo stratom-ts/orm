@@ -1,10 +1,15 @@
 import type { CompiledQuery } from '@/dialects'
 
-import type { Cursor } from './cursor'
-import type { ExecutionOptions, QuerySource } from './observation'
+import type { StreamCursor } from './cursor'
+import type { ExecutionOptions, QuerySource, QueryTracing } from './observation'
 
 export type Executor = {
-  openCursor?(query: CompiledQuery, signal?: AbortSignal): Promise<Cursor<unknown>>
+  openCursor?(query: CompiledQuery, signal?: AbortSignal): Promise<StreamCursor<unknown>>
+  openStreamCursor?(
+    query: CompiledQuery,
+    signal?: AbortSignal,
+    tracing?: QueryTracing,
+  ): Promise<StreamCursor<unknown>>
 
   /**
    * Run a query and return result rows (SELECT).
@@ -27,6 +32,7 @@ export type Executor = {
 export function withQuerySource(executor: Executor, source: QuerySource): Executor {
   return {
     openCursor: executor.openCursor?.bind(executor),
+    openStreamCursor: executor.openStreamCursor?.bind(executor),
     execute: (query, options) => executor.execute(query, options ?? { source }),
     run: (query, options) => executor.run(query, options ?? { source }),
   }

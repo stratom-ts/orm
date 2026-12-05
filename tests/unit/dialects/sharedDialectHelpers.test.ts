@@ -228,3 +228,22 @@ it('should use one replaceable lifecycle command compiler for both production me
   expect(compilePostgresOperationCommand(command)).toEqual(expected)
   expect(compileSqliteOperationCommand(command)).toEqual(expected)
 })
+
+it('should compile read-only BEGIN for PostgreSQL and reject it for SQLite', () => {
+  expect(compilePostgresOperationCommand({ kind: 'begin', readOnly: true })).toEqual({
+    sql: 'begin read only',
+    params: [],
+  })
+
+  expect(() => compileSqliteOperationCommand({ kind: 'begin', readOnly: true })).toThrow(
+    /does not support/,
+  )
+
+  expect(() =>
+    compileSqliteOperationCommand({
+      kind: 'begin',
+      readOnly: true,
+      behavior: 'immediate',
+    }),
+  ).toThrow(/does not support/)
+})

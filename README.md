@@ -971,6 +971,57 @@ await db.transaction(async (trx) => {
 })
 ```
 
+### PostgreSQL row streams
+
+Use `.stream()` to read a SELECT as individual rows without buffering its full
+result. Root-client streams own a private read-only transaction and a pinned
+session. The iterator opens on its first read and supports one traversal.
+
+```ts
+for await (const user of db.from(User).orderBy(User.id).stream({ batchSize: 500 })) {
+  await processUser(user)
+}
+```
+
+The default batch size is 100. A batch size must be a positive safe integer.
+The library fetches the next batch only after the consumer requests more rows.
+Rows have the same projection, value mapping, and inferred type as `.execute()`.
+Joins, CTEs, and compound SELECT queries also support `.stream()`.
+
+While a root stream owns the session, other root operations, including another
+stream, reject with `QueryError`. Finish the stream or call its iterator's
+`return()` before starting another root operation. To read and write in the same
+transaction, use the transaction client:
+
+```ts
+await db.transaction(async (tx) => {
+  for await (const user of tx.from(User).orderBy(User.id).stream()) {
+    await processUser(user, tx)
+  }
+})
+```
+
+Transaction-client streams inherit their transaction's mode and scope. They close
+their cursor on exhaustion or early exit, while the caller controls the transaction.
+Other queries on that transaction can run between row reads. Buffered rows cannot
+be read after their transaction or savepoint scope ends.
+
+A root stream closes its cursor and commits its read-only transaction on exhaustion
+or early return. Stream failures roll back that transaction. An exception in a loop
+body reaches the iterator as an early return, so the stream cannot inspect that
+exception. Both forms accept `signal: AbortSignal`. Cancellation during physical
+SQL invalidates the owning transaction and discards its session.
+
+`db.close()` stops active root streams, drains their physical calls, rolls back
+their private transactions, and releases their sessions before provider shutdown.
+It does not wait for abandoned consumers to resume. An abandoned root iterator
+otherwise retains its session until it is returned, aborted, or the database closes.
+
+Streaming requires PostgreSQL cursor support and a pinned session provider. SQLite
+streams reject with `QueryError`, with no materialized fallback. Raw SQL and write
+builders do not expose `.stream()`. Memory bounds cover library batches, not rows
+retained by callers or PostgreSQL query-plan memory.
+
 ### PostgreSQL batch reads
 
 Use an active transaction client to read a SELECT in bounded batches. The default

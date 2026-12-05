@@ -10,6 +10,13 @@ import { createDb0PostgresOperationSessionProvider } from './operationSession'
 export function compilePostgresOperationCommand(
   command: OperationCommand,
 ): CompiledQuery {
+  if (command.kind === 'begin' && command.readOnly && command.behavior === undefined) {
+    return {
+      sql: `begin${command.isolationLevel ? ' isolation level serializable' : ''} read only`,
+      params: [],
+    }
+  }
+
   if (
     command.kind === 'begin' &&
     command.isolationLevel === 'serializable' &&
