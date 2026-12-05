@@ -17,7 +17,33 @@ Expose lazy, single-use `batches` and scoped `withCursor` SELECT terminals over 
 transaction-owned lifecycle. The dialect compiles DECLARE NO SCROLL CURSOR WITHOUT
 HOLD, FETCH FORWARD and CLOSE. Query builders prepare and map each batch using the
 same projection as execute. Bindings and compiled session guards apply at declaration.
-No implicit transaction, raw/write terminal, or SQLite emulation is provided.
+`batches` and `withCursor` require an explicit transaction. No raw/write terminal
+or SQLite emulation is provided.
+
+The row-oriented `stream` SELECT terminal shares cursor preparation and mapping.
+It is lazy and single-use, fetches batches of 100 rows by default, and performs no
+prefetch. It checks scope ownership and cancellation before yielding each buffered
+row, so buffering cannot extend transaction or savepoint lifetime.
+
+Root-client `stream` is the exception to explicit transaction ownership. It owns
+a private read-only transaction on one pinned session. Normal completion and early
+return close the cursor and commit. Stream failures roll back. A loop-body exception
+only invokes iterator return, so it is indistinguishable from a normal early exit.
+Transaction-client streams inherit the caller's transaction and never finalize it
+on normal completion or early return.
+
+The coordinator reserves root execution from stream startup through session
+release. Conflicting root operations reject immediately rather than waiting behind
+a suspended consumer. Independent root operations need separate session leasing
+and remain outside this decision. Transaction-client queries can still run between
+row reads.
+
+Root stream lifetime is registered independently of iterator suspension. An abort
+can release an idle root stream without another consumer read. Database close stops
+root streams, drains accepted physical work, rolls back their private transactions,
+and releases their sessions before provider shutdown. It does not wait for consumers
+to resume. Existing callback-transaction shutdown rules remain unchanged. Without
+return, abort, or database close, an abandoned root stream retains its lease.
 
 Only physical calls occupy transaction queue slots. Fetches accepted before close
 are drained in call order; new fetches reject once closure begins. Scope registries
@@ -41,5 +67,5 @@ cleanup attach that same physical failure only once.
 
 Application work between batches can run queries on the same transaction. Each
 cursor has a private session-unique name and independent position. A retained batch
-belongs to the caller; the library performs no prefetch. The shared lifecycle can
-support a future row-stream terminal without changing the two public scopes.
+belongs to the caller; the library performs no prefetch. The shared lifecycle
+supports row iteration without changing the existing batch and callback scopes.

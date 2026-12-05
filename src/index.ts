@@ -118,4 +118,4 @@ export type { MigrationColumnRename } from './ddl/renameColumn'
 
 export type { CteOptions } from './query/cte'
 
-export type { Cursor, BatchOptions, CursorOptions } from './query/cursor'
+export type { Cursor, BatchOptions, CursorOptions, StreamOptions } from './query/cursor'

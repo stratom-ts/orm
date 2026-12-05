@@ -82,6 +82,7 @@ export type CompoundSelectBuilder<
   TResult,
   P extends readonly unknown[] = readonly unknown[],
 > = SetOperations<TResult, P> & {
+  stream: CursorTerminals<TResult>['stream']
   batches: CursorTerminals<TResult>['batches']
   withCursor: CursorTerminals<TResult>['withCursor']
   readonly [projectionShape]?: P

@@ -8,7 +8,11 @@ export function compileCommonOperationCommand(command: OperationCommand): Compil
     case 'ping':
       return { sql: 'select 1', params: [] }
     case 'begin':
-      if (command.isolationLevel !== undefined || command.behavior !== undefined) {
+      if (
+        command.isolationLevel !== undefined ||
+        command.behavior !== undefined ||
+        command.readOnly !== undefined
+      ) {
         throw new QueryError({
           message: 'Selected dialect does not support the requested transaction options',
         })

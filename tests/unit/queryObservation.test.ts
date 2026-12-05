@@ -45,6 +45,25 @@ function controlled(
   return { db, original, controls, events }
 }
 
+it('should preserve root stream tracing and share its reservation with the original client', async () => {
+  const { db, original, controls, events } = controlled(
+    {},
+    { queryRows: () => [{ id: 'one' }] },
+  )
+
+  const iterator = db.from(Item).where({ id: 'secret' }).stream({ batchSize: 1 })
+  expect((await iterator.next()).value).toEqual({ id: 'one' })
+  await expect(original.ping()).rejects.toThrow(/root stream/)
+  await iterator.return?.()
+  expect(events.map(({ query }) => query)).toEqual(controls.calls.map(({ sql }) => sql))
+
+  expect(events.find(({ query }) => query.startsWith('DECLARE'))?.params).toEqual([
+    '[REDACTED]',
+  ])
+
+  await original.close()
+})
+
 it('should observe raw, builder SELECT and DML exactly once with redacted ordered bindings', async () => {
   const { db, events, controls } = controlled()
   try {

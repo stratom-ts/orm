@@ -236,6 +236,7 @@ class OperationCoordinator {
   private tail = Promise.resolve()
   private closing = false
   private closePromise: Promise<void> | undefined
+  private stream: { stop(): Promise<void> } | undefined
 
   /**
    * Creates a coordinator for one operation session provider.
@@ -294,6 +295,15 @@ class OperationCoordinator {
     operation: (context: OperationContext) => Promise<T>,
     tracing?: QueryTracing,
   ): Promise<T> {
+    if (this.stream) {
+      return Promise.reject(
+        new QueryError({
+          message:
+            'A root stream owns the database session; close it before starting another root operation',
+        }),
+      )
+    }
+
     if (this.currentToken()) {
       return Promise.reject(
         new QueryError({
@@ -317,6 +327,23 @@ class OperationCoordinator {
     return this.runSession(previous, parent, operation, tracing).finally(finish)
   }
 
+  /** Reserves root execution until an externally stoppable stream releases its lease. */
+  runStream<T>(
+    operation: (context: OperationContext) => Promise<T>,
+    stop: () => Promise<void>,
+    tracing?: QueryTracing,
+  ): Promise<T> {
+    const running = this.run(operation, tracing)
+
+    if (this.stream || this.closing || this.currentToken()) return running
+
+    const reservation = { stop }
+    this.stream = reservation
+    return running.finally(() => {
+      if (this.stream === reservation) this.stream = undefined
+    })
+  }
+
   /**
    * Closes the provider after all queued operations finish.
    *
@@ -327,11 +354,20 @@ class OperationCoordinator {
     if (this.closePromise) return this.closePromise
 
     this.closing = true
-    this.closePromise = this.tail
-      .then(() => this.provider.close())
-      .catch((failure: unknown) => {
-        throw this.classify ? classifyDriverError(failure, this.classify) : failure
-      })
+    this.closePromise = (async () => {
+      const stopped = await attempt(async () => this.stream?.stop())
+      await this.tail
+      const closed = await attempt(() => this.provider.close())
+
+      if (!stopped.ok)
+        throw closed.ok
+          ? stopped.error
+          : withOperationCleanupFailure(stopped.error, closed.error)
+
+      if (!closed.ok) throw closed.error
+    })().catch((failure: unknown) => {
+      throw this.classify ? classifyDriverError(failure, this.classify) : failure
+    })
     return this.closePromise
   }
   /**

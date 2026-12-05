@@ -8,6 +8,7 @@ export function compileSqliteOperationCommand(command: OperationCommand): Compil
   if (
     command.kind === 'begin' &&
     command.behavior === 'immediate' &&
+    command.readOnly === undefined &&
     command.isolationLevel === undefined
   ) {
     return { sql: 'begin immediate', params: [] }
