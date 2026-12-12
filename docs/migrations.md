@@ -139,6 +139,43 @@ Default column guards may scan tables and hold locks that block application read
 writes. Previews require runtime condition checks; their SQL cannot be run as an
 unconditional standalone migration script.
 
+## Migrate on startup
+
+`createDatabase()` stays synchronous and runs no migrations. To wait for schema
+readiness before serving requests, use `createMigratedDatabase()` with the same
+client configuration. The caller owns the returned client and closes it on shutdown.
+
+```typescript
+import { createMigratedDatabase } from '@stratom/orm'
+
+const db = await createMigratedDatabase(
+  { connector, schemas: [User] },
+  { signal: shutdownSignal, lockTimeoutMs: 5_000 },
+)
+try {
+  await serveUntilShutdown(db)
+} finally {
+  await db.close()
+}
+```
+
+Each call runs `db.migrate().policy('expand-only').execute(...)` once. A plan
+that includes a drop, even of an all-NULL column, fails before any DDL. Additions
+can still fail, for example when existing rows violate a new unique constraint.
+Use the explicit migration builder for other policies or renames.
+
+Competing instances use PostgreSQL advisory locks or SQLite's `BEGIN IMMEDIATE`.
+Each checks the live catalog under coordination, even after another instance
+succeeds. The optional `lockTimeoutMs` limits lock acquisition only (30 seconds
+by default, zero for an immediate attempt). The rest of startup can take longer.
+Pass an `AbortSignal` to request cancellation during migration.
+
+Readiness waits for convergence, commit and session release. If migration fails,
+times out or is cancelled, the factory awaits client shutdown before rejecting.
+Shutdown failures accompany the original error. A rejection can follow a successful
+commit, so inspect the reported outcome before retrying. The factory never retries
+automatically or replays a saved plan.
+
 ## Concurrent PostgreSQL indexes
 
 ```typescript
