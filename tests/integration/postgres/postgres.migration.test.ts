@@ -4,7 +4,9 @@ import { Client } from 'pg'
 import { boolean, nullable, pipe, string, uuid } from 'valibot'
 import { beforeAll, describe, expect, it } from 'vitest'
 
-import { column, defineTable, reference } from '@/index'
+import { column, defineTable, generateMigrationReview, reference } from '@/index'
+
+import { assertGuardedReview } from '../support/migrationReviewContract'
 
 import { waitForPostgres } from './postgres.setup'
 import type { PostgresDatabaseContext, SessionEvent } from './postgresIntegration'
@@ -277,6 +279,32 @@ it('should guard a quoted physical column containing false', async () => {
       ])
     },
   )
+})
+
+it('should keep the live guard after reviewing a removal in another environment', async () => {
+  await withPostgresDatabase([GuardedBefore], async ({ db, createDatabase }) => {
+    await db.migrate().execute()
+    const row = { id: 'row', removed: 'retained' }
+    await db.insert(GuardedBefore).values(row).execute()
+
+    await assertGuardedReview(
+      generateMigrationReview,
+      GuardedBefore,
+      {
+        dialect: 'postgresql',
+        schemas: [GuardedAfter],
+        namespaceContext: {
+          writableDefault: [
+            { role: 'database', spelling: 'development' },
+            { role: 'schema', spelling: 'app' },
+          ],
+        },
+      },
+      createDatabase([GuardedAfter]).migrate(),
+    )
+
+    expect(await db.from(GuardedBefore).execute()).toEqual([row])
+  })
 })
 
 describe('PostgreSQL populated column drops', () => {
