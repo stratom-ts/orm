@@ -1,8 +1,8 @@
 # Desired schema snapshots
 
 Capture the managed schema your application declares without opening a database.
-For example, two versions of a table can produce the same `create_table` step but
-declare different column types. Their desired schema checksums will differ.
+Two versions of a table can produce the same `create_table` step. If a column's
+normalized storage type changes, the desired schema checksum changes too.
 
 ## Capture and store a declaration
 

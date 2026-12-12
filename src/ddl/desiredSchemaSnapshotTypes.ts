@@ -89,7 +89,7 @@ export type DesiredSchemaCompatibilityReason =
   | 'ownership'
   | 'redactedDefault'
 
-/** Context compatibility and the availability of complete evidence are independent. */
+/** Complete comparison requires compatible declarations and no redacted defaults. */
 export type DesiredSchemaCompatibility = Readonly<{
   declaredChangesCompatible: boolean
   baselineScopeCompatible: boolean
