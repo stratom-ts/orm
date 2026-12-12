@@ -7,6 +7,10 @@ drops require explicit permission. Column drops run by default only when every r
 has SQL `NULL` in the dropped column. Values such as `false`, `0`, and `''` count as
 data and block the drop.
 
+To save the managed schema declared by your application for offline review, see
+[desired schema snapshots](desired-schema-snapshots.md). A snapshot describes the
+registration even when a Migration Plan contains only a `create_table` target.
+
 ```typescript
 const plan = await db.migrate().plan()
 const preview = await db.migrate().dryRun()
