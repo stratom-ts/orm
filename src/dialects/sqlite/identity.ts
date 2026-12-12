@@ -54,6 +54,14 @@ const SQLITE_IDENTITY_POLICY: CanonicalRelationIdentityPolicy = {
 /** SQLite identity semantics, including attached-alias canonicalization. */
 export const sqliteIdentity = {
   id: SQLITE_IDENTITY,
+  /** Desired schemas are supported only for the main database. */
+  supportsSnapshotNamespace(namespace: readonly NamespaceIdentifierInput[]): boolean {
+    return (
+      namespace.length === 1 &&
+      namespace[0].role === 'database' &&
+      asciiFoldSqliteIdentifier(namespace[0].spelling) === 'main'
+    )
+  },
   /** Binds canonical relation identity operations to the configured namespace context. */
   create(options: {
     context: NamespaceContext

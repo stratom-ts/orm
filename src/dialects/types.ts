@@ -37,6 +37,8 @@ export type SqlDataType = string
 export type DialectIdentity = Readonly<{
   /** Stable semantic identity key for MigrationSemanticProfile comparison. */
   readonly id: string
+  /** Checks a fully resolved snapshot namespace before binding untrusted context. */
+  supportsSnapshotNamespace?(namespace: readonly NamespaceIdentifierInput[]): boolean
   /**
    * Binds canonical relation identity operations to the configured namespace context.
    *
@@ -152,6 +154,14 @@ export type StorageDesiredSchema = Readonly<{
 
 /** Whole-graph schema lowering and physical column type behavior. */
 export type DialectSchema = Readonly<{
+  /** Validates and canonicalizes a persisted desired column's physical storage. */
+  snapshotDataType?(dataType: string): string
+  /** Checks that a persisted generation mode can be produced by this adapter. */
+  supportsSnapshotGeneration?(
+    mode: 'always' | 'byDefault' | 'autoIncrement',
+    dataType: string,
+    singlePrimaryKey: boolean,
+  ): boolean
   /**
    * Resolves authored column storage into the selected dialect's desired-schema
    * representation.

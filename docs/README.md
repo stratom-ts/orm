@@ -24,6 +24,7 @@ query output rules, and migration behavior.
 - [Keyset pagination](keyset-pagination.md): cursor-based page reads.
 - [Transactions and PostgreSQL cursors](transactions.md): transactions, row streams, batch reads, and serializable workflows.
 - [Migrations](migrations.md): schema reconciliation, permissions, plans, and column renames.
+- [Desired schema snapshots](desired-schema-snapshots.md) for offline capture, storage and compatibility checks.
 - [Concurrent index execution and recovery](concurrent-indexes.md): PostgreSQL concurrent index operations.
 - [Errors](errors.md): error guards, validation, and recovery.
 - [Query tracing](query-tracing.md): diagnostics channels and physical SQL attempts.

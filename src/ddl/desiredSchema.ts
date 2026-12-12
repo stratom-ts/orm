@@ -2,6 +2,7 @@ import type {
   AuthoredDesiredColumn,
   AuthoredDesiredSchema,
   AuthoredDesiredTable,
+  DialectSchema,
   LoweredDesiredSchema,
   StorageDesiredSchema,
 } from '@/dialects/types'
@@ -11,6 +12,7 @@ import type {
   CanonicalRelationIdentityModule,
   CanonicalRelationRegistry,
 } from '@/migrations/canonicalRelationIdentity'
+import type { ValueMapConfig } from '@/query/mapping'
 import type { ReferenceMetadata } from '@/schemas'
 import { getColumnMetadata } from '@/schemas'
 import { createReferenceResolver } from '@/schemas/actions/lazyReference'
@@ -20,6 +22,23 @@ import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
 import type { TableHandle } from '@/types'
 import type { AnySchema } from '@/types/schema'
 import { MigrationError, isErrorTag } from '@/utils/error'
+
+type DesiredSchemaPolicy = Pick<DialectSchema, 'lowerDesiredSchema' | 'normalizeDataType'>
+
+/** Share mapping availability between offline registrations and client planning. */
+function bindDesiredSchema(
+  schema: DesiredSchemaPolicy,
+  map?: ValueMapConfig,
+): DesiredSchemaPolicy {
+  return {
+    ...schema,
+    lowerDesiredSchema: (graph: AuthoredDesiredSchema) =>
+      schema.lowerDesiredSchema(graph, {
+        hasGlobalResultMapping: typeof map?.mapResultValue === 'function',
+        hasGlobalParameterMapping: typeof map?.mapParamValue === 'function',
+      }),
+  }
+}
 
 /**
  * Checks whether a column is a single-column primary or unique key.
@@ -489,4 +508,4 @@ function resolveReferenceIdentifier(
   )
 }
 
-export { registerDesiredSchema, lowerDesiredSchema }
+export { bindDesiredSchema, registerDesiredSchema, lowerDesiredSchema }
