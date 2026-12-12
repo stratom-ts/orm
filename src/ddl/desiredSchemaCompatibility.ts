@@ -99,8 +99,17 @@ export function checkDesiredSchemaCompatibility(
   previous: DesiredSchemaSnapshot,
   current: DesiredSchemaSnapshot,
 ): DesiredSchemaCompatibility {
-  const left = validateDesiredSchemaSnapshot(previous)
-  const right = validateDesiredSchemaSnapshot(current)
+  return checkValidatedCompatibility(
+    validateDesiredSchemaSnapshot(previous),
+    validateDesiredSchemaSnapshot(current),
+  )
+}
+
+/** The offline comparator also needs the canonical, validated inputs for its walk. */
+export function checkValidatedCompatibility(
+  left: DesiredSchemaSnapshot,
+  right: DesiredSchemaSnapshot,
+): DesiredSchemaCompatibility {
   const reasons: DesiredSchemaCompatibilityReason[] = []
   const from = contextKeys(left)
   const to = contextKeys(right)

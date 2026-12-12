@@ -126,15 +126,19 @@ function snapshotDialect(id: string): Dialect {
   }
 }
 
-/** Validates both created and decoded snapshots before exposing or hashing any data. */
-function validateDesiredSchemaSnapshot(input: unknown): DesiredSchemaSnapshot {
-  if (
+function unsupportedSnapshotVersion(input: unknown): boolean {
+  return (
     typeof input === 'object' &&
     input !== null &&
     'formatVersion' in input &&
     typeof input.formatVersion === 'number' &&
     input.formatVersion !== 1
   )
+}
+
+/** Validates both created and decoded snapshots before exposing or hashing any data. */
+function validateDesiredSchemaSnapshot(input: unknown): DesiredSchemaSnapshot {
+  if (unsupportedSnapshotVersion(input))
     throw new SchemaError({
       message: 'Unsupported desired schema snapshot format version',
     })
@@ -211,6 +215,7 @@ export {
   resolvedNamespace,
   databaseDefault,
   action,
+  unsupportedSnapshotVersion,
   validateSnapshotNamespaceContext,
   validateDesiredSchemaSnapshot,
   serializeDesiredSchemaSnapshot,

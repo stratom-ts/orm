@@ -3907,6 +3907,9 @@ export type {
 }
 
 export {
+  compareCodeUnits,
+  compareMigrationTargets,
+  compareNamespaces,
   desiredIndexes,
   migrationPlanningError,
   normalizeAction,

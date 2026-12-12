@@ -20,6 +20,7 @@ import type {
 /** Explicit physical column mapping. Neither name is an application property key. */
 type MigrationColumnRename = Readonly<{ table: TableHandle; from: string; to: string }>
 type RenameStep = Extract<MigrationStep, { kind: 'rename_column' }>
+type ColumnMapping = Pick<RenameStep, 'target' | 'from'>
 
 type RenameOptions = {
   registrationDefault?: readonly NamespaceIdentifierInput[]
@@ -141,29 +142,10 @@ class RenameProjection {
   }
 
   resolve(): RenameStep[] {
-    const intents: RenameStep[] = []
-
-    const normalized = (this.options.renames ?? []).map((intent) =>
-      this.normalize(intent),
+    const intents = independentRenames(
+      (this.options.renames ?? []).map((intent) => this.normalize(intent)),
+      this.identities,
     )
-
-    normalized.sort(
-      (a, b) =>
-        this.identities.compare(a.target.relation, b.target.relation) ||
-        compare(a.target.column, b.target.column) ||
-        compare(a.from, b.from),
-    )
-
-    for (const step of normalized) {
-      const peers = intents.filter((other) =>
-        this.identities.equals(other.target.relation, step.target.relation),
-      )
-
-      if (!hasMapping(peers, step)) {
-        assertIndependent(peers, step)
-        intents.push(step)
-      }
-    }
 
     return intents.filter((step) =>
       isActiveColumnRename(this.catalog, this.identities, step),
@@ -285,7 +267,35 @@ function fail(message: string): never {
   throw new MigrationError({ message: `Column rename: ${message}` })
 }
 
-function hasMapping(peers: readonly RenameStep[], step: RenameStep): boolean {
+/** Validate the entire intent set before checking which sources still exist. */
+function independentRenames<T extends ColumnMapping>(
+  normalized: T[],
+  identities: CanonicalRelationIdentityModule,
+): T[] {
+  const intents: T[] = []
+
+  normalized.sort(
+    (a, b) =>
+      identities.compare(a.target.relation, b.target.relation) ||
+      compare(a.target.column, b.target.column) ||
+      compare(a.from, b.from),
+  )
+
+  for (const step of normalized) {
+    const peers = intents.filter((other) =>
+      identities.equals(other.target.relation, step.target.relation),
+    )
+
+    if (!hasMapping(peers, step)) {
+      assertIndependent(peers, step)
+      intents.push(step)
+    }
+  }
+
+  return intents
+}
+
+function hasMapping(peers: readonly ColumnMapping[], step: ColumnMapping): boolean {
   return peers.some(
     (other) =>
       other.from.comparisonKey === step.from.comparisonKey &&
@@ -293,7 +303,7 @@ function hasMapping(peers: readonly RenameStep[], step: RenameStep): boolean {
   )
 }
 
-function assertIndependent(peers: readonly RenameStep[], step: RenameStep): void {
+function assertIndependent(peers: readonly ColumnMapping[], step: ColumnMapping): void {
   const overlaps = peers.some((other) =>
     [other.from.comparisonKey, other.target.column.comparisonKey].some(
       (key) =>
@@ -472,5 +482,10 @@ function originalColumnName(
   )
 }
 
-export type { MigrationColumnRename }
-export { hasPendingColumnRenames, projectColumnRenames, originalColumnName }
+export type { ColumnMapping, MigrationColumnRename }
+export {
+  hasPendingColumnRenames,
+  independentRenames,
+  projectColumnRenames,
+  originalColumnName,
+}

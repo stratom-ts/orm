@@ -125,6 +125,8 @@ export {
 export { checkDesiredSchemaCompatibility } from './ddl/desiredSchemaCompatibility'
 export type * from './ddl/desiredSchemaSnapshotTypes'
 export type * from './ddl/migrationHistoryTypes'
+export { compareDesiredSchemas } from './ddl/declaredChanges'
+export type * from './ddl/declaredChangesTypes'
 
 export type { CteOptions } from './query/cte'
 
