@@ -116,6 +116,15 @@ export { add, type Addition, type UpdatePatch } from './query/arithmetic'
 
 export type { MigrationColumnRename } from './ddl/renameColumn'
 
+export { createDesiredSchemaSnapshot } from './ddl/desiredSchemaSnapshot'
+export {
+  desiredSchemaChecksum,
+  parseDesiredSchemaSnapshot,
+  serializeDesiredSchemaSnapshot,
+} from './ddl/desiredSchemaSnapshotCodec'
+export { checkDesiredSchemaCompatibility } from './ddl/desiredSchemaCompatibility'
+export type * from './ddl/desiredSchemaSnapshotTypes'
+
 export type { CteOptions } from './query/cte'
 
 export type { Cursor, BatchOptions, CursorOptions, StreamOptions } from './query/cursor'

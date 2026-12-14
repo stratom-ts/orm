@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 
 import type { MigrateBuilder, MigrationExecuteOptions } from '@/ddl'
 import { createMigrateBuilder } from '@/ddl'
+import { bindDesiredSchema } from '@/ddl/desiredSchema'
 import { isTableHandle } from '@/defineTable'
 import type {
   CompiledQuery as DialectCompiledQuery,
@@ -751,14 +752,7 @@ function clientMigrationAdapter(
     planning: {
       ...dialect.migration.planning,
       columnNames,
-      schema: {
-        ...schema,
-        lowerDesiredSchema: (graph: Parameters<typeof schema.lowerDesiredSchema>[0]) =>
-          schema.lowerDesiredSchema(graph, {
-            hasGlobalResultMapping: typeof map?.mapResultValue === 'function',
-            hasGlobalParameterMapping: typeof map?.mapParamValue === 'function',
-          }),
-      },
+      schema: bindDesiredSchema(schema, map),
     },
   }
 }

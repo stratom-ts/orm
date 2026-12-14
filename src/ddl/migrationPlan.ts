@@ -2263,10 +2263,10 @@ function reserveCreatedPrimaryKey(
     createRegistry(): PhysicalNameRegistry
   }>,
   identity: CanonicalRelationIdentity,
-  desired: LoweredDesiredTable,
+  desired: Pick<LoweredDesiredTable, 'primaryKey'>,
   identities: CanonicalRelationIdentityModule,
   physicalNames: PhysicalNameRegistry,
-) {
+): void {
   const primaryKeyName = naming.generate({
     kind: 'primaryKey',
     owner: identity,
@@ -3906,4 +3906,13 @@ export type {
   PlannedMigration,
 }
 
-export { planMigration, migrationPlanningError }
+export {
+  desiredIndexes,
+  migrationPlanningError,
+  normalizeAction,
+  planMigration,
+  reserveCreatedPrimaryKey,
+  reserveDesiredForeignKey,
+  reserveDesiredUniqueConstraint,
+  validateDesiredNames,
+}
