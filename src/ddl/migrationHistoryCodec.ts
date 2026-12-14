@@ -159,14 +159,22 @@ const evidence = {
 }
 
 const progressSchema = strictObject({ recordedAt: timestamp, ...evidence })
-const completionSchema = strictObject({
-  finishedAt: timestamp,
-  ...evidence,
-  verified: boolean(),
-  outcome: picklist(['applied', 'unchanged', 'rolledBack', 'partial', 'unknown']),
-  stage: optional(picklist(migrationExecutionStages)),
-  actionIndex: optional(position),
-})
+const completionSchema = variant('verified', [
+  strictObject({
+    finishedAt: timestamp,
+    ...evidence,
+    verified: literal(true),
+    outcome: picklist(['applied', 'unchanged']),
+  }),
+  strictObject({
+    finishedAt: timestamp,
+    ...evidence,
+    verified: literal(false),
+    outcome: picklist(['applied', 'unchanged', 'rolledBack', 'partial', 'unknown']),
+    stage: picklist(migrationExecutionStages),
+    actionIndex: optional(position),
+  }),
+])
 
 function planChecksum(plan: MigrationHistoryPlan): string {
   return createHash('sha256').update(JSON.stringify(plan)).digest('hex')
@@ -302,8 +310,6 @@ function validCompletion(completion: MigrationHistoryCompletion, count: number):
     return false
 
   if (!completion.verified) {
-    if (!completion.stage) return false
-
     if (completion.outcome === 'rolledBack' || completion.outcome === 'unchanged')
       return (
         Boolean(completion.rolledBackActions?.length) ===
@@ -317,8 +323,6 @@ function validCompletion(completion: MigrationHistoryCompletion, count: number):
   }
 
   return (
-    completion.stage === undefined &&
-    completion.actionIndex === undefined &&
     !completion.recovery &&
     completion.outcome === (count ? 'applied' : 'unchanged') &&
     completion.completedActions?.length === count

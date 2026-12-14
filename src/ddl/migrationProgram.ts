@@ -184,12 +184,20 @@ export type MigrationHistoryProgress = Readonly<{
 }>
 
 export type MigrationHistoryCompletion = MigrationHistoryProgress &
-  Readonly<{
-    verified: boolean
-    outcome: MigrationExecutionOutcome
-    stage?: MigrationExecutionStage
-    actionIndex?: number
-  }>
+  Readonly<
+    | {
+        verified: true
+        outcome: 'applied' | 'unchanged'
+        stage?: never
+        actionIndex?: never
+      }
+    | {
+        verified: false
+        outcome: MigrationExecutionOutcome
+        stage: MigrationExecutionStage
+        actionIndex?: number
+      }
+  >
 
 /** Bound to one invocation. The runtime controls safe session and transaction boundaries. */
 export type MigrationHistoryRecorder = Readonly<{

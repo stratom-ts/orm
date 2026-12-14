@@ -168,9 +168,10 @@ function registerRollbackEvidence({
   stored,
   resetTable,
 }: HistoryFixture) {
-  it('should reject contradictory rollback evidence instead of reusing an earlier baseline', async () => {
+  it('should retain the earlier baseline only for a proven rollback', async () => {
     const db = client(defaults)
     await db.runMigrations()
+    const [{ runId }] = await historyRuns(db)
     await resetTable()
     await db.runMigrations()
     const { request } = (await stored())[1] as { request: string }
@@ -179,7 +180,7 @@ function registerRollbackEvidence({
     for (const [outcome, rolledBackActions, expected] of [
       ['rolledBack', [], invalid],
       ['unchanged', [0], invalid],
-      ['rolledBack', [0], { state: 'verified' }],
+      ['rolledBack', [0], { state: 'verified', baseline: { runId } }],
     ] as const) {
       const completion = JSON.stringify({
         finishedAt: new Date().toISOString(),

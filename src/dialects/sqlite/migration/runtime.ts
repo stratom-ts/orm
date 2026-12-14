@@ -822,12 +822,22 @@ async function writeHistory(
 function completion(state: State): MigrationHistoryCompletion {
   const { primary, committed, attemptedActions } = state
   const indexes = Array.from({ length: attemptedActions }, (_, index) => index)
+
+  if (committed)
+    return {
+      verified: true,
+      outcome: attemptedActions ? 'applied' : 'unchanged',
+      completedActions: indexes,
+    }
+
+  if (!primary) throw new Error('Missing migration failure after rollback')
+
   return {
-    verified: committed,
+    verified: false,
     outcome: applicationEffect(state),
-    ...(primary ? { stage: failureStage(primary) } : {}),
-    ...(primary?.actionIndex === undefined ? {} : { actionIndex: primary.actionIndex }),
-    ...(committed ? { completedActions: indexes } : { rolledBackActions: indexes }),
+    stage: failureStage(primary),
+    ...(primary.actionIndex === undefined ? {} : { actionIndex: primary.actionIndex }),
+    rolledBackActions: indexes,
   }
 }
 
