@@ -234,12 +234,21 @@ function encodeProgress(facts: MigrationHistoryProgress): string {
   )
 }
 
-function encodeCompletion(facts: MigrationHistoryCompletion): string {
-  return JSON.stringify(
-    checked(
-      safeParse(completionSchema, { ...facts, finishedAt: new Date().toISOString() }),
-    ),
+function encodeCompletion(
+  facts: MigrationHistoryCompletion,
+  actionCount: number,
+): string {
+  const completion = checked(
+    safeParse(completionSchema, { ...facts, finishedAt: new Date().toISOString() }),
   )
+
+  if (!validCompletion(completion, actionCount))
+    throw new MigrationError({
+      message: 'Inconsistent migration history completion',
+      stage: 'history',
+    })
+
+  return JSON.stringify(completion)
 }
 
 function validEvidence(facts: MigrationHistoryProgress, count: number): boolean {
@@ -297,6 +306,8 @@ function validCompletion(completion: MigrationHistoryCompletion, count: number):
 
     if (completion.outcome === 'rolledBack' || completion.outcome === 'unchanged')
       return (
+        Boolean(completion.rolledBackActions?.length) ===
+          (completion.outcome === 'rolledBack') &&
         !completion.completedActions?.length &&
         !completion.uncertainActions?.length &&
         !completion.recovery

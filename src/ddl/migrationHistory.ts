@@ -183,7 +183,7 @@ function createHistoryRecorder(
       return storage.complete(
         executor,
         reservation,
-        encodeCompletion({ ...facts, completedActions }),
+        encodeCompletion({ ...facts, completedActions }, approved.actions.length),
       )
     },
   }

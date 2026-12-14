@@ -162,6 +162,40 @@ function registerScopes({ client, replaceLatest }: HistoryFixture) {
   })
 }
 
+function registerRollbackEvidence({
+  client,
+  replaceLatest,
+  stored,
+  resetTable,
+}: HistoryFixture) {
+  it('should reject contradictory rollback evidence instead of reusing an earlier baseline', async () => {
+    const db = client(defaults)
+    await db.runMigrations()
+    await resetTable()
+    await db.runMigrations()
+    const { request } = (await stored())[1] as { request: string }
+
+    const invalid = { state: 'unavailable', reason: 'invalidRecord' }
+    for (const [outcome, rolledBackActions, expected] of [
+      ['rolledBack', [], invalid],
+      ['unchanged', [0], invalid],
+      ['rolledBack', [0], { state: 'verified' }],
+    ] as const) {
+      const completion = JSON.stringify({
+        finishedAt: new Date().toISOString(),
+        completedActions: [],
+        rolledBackActions,
+        verified: false,
+        outcome,
+        stage: 'ddl',
+      })
+
+      await replaceLatest(request, completion)
+      expect(await db.migrate().baseline()).toMatchObject(expected)
+    }
+  })
+}
+
 function registerInvalidEvidence({ client, replaceLatest, stored }: HistoryFixture) {
   it('should reject newer formats and contradictory completions without reviving an earlier success', async () => {
     const db = client(defaults)
@@ -251,6 +285,7 @@ export function runHistoryContract(fixture: HistoryFixture) {
   registerPinnedRead(fixture)
   registerAdoption(fixture)
   registerScopes(fixture)
+  registerRollbackEvidence(fixture)
   registerInvalidEvidence(fixture)
   registerChecksums(fixture)
   registerRedaction(fixture)
