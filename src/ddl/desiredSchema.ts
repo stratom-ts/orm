@@ -355,11 +355,10 @@ function registerDesiredTable(
   const references = new Map(
     [...entries]
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([name, value]) => [name, resolveReference(value as AnySchema)]),
+      .map(([name, schema]) => [name, resolveReference(schema)]),
   )
 
-  for (const [name, value] of entries) {
-    const schema = value as AnySchema
+  for (const [name, schema] of entries) {
     const reference = references.get(name)
     const columnMetadata = getColumnMetadata(schema)
     const identifier = identities.member(
