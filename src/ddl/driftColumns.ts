@@ -109,9 +109,11 @@ function compareStorage(
   else if (dataType.value.userDefined.state !== 'absent')
     findings.issue(target, 'dataType', evidenceIssue(dataType.value.userDefined.state))
 
+  const expectedNullable = !desired.notNull
+
   if (nullable.state !== 'present')
     findings.issue(target, 'notNull', evidenceIssue(nullable.state))
-  else if (nullable.value === desired.notNull)
+  else if (nullable.value !== expectedNullable)
     findings.difference(target, 'notNull', 'changed')
 
   // SQLite permits AUTOINCREMENT exactly on single INTEGER primary keys. Such a

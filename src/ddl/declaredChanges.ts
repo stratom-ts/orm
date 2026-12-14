@@ -118,16 +118,25 @@ function compareOwnership(
 /** Compare the original property map independently of physical rename projection. */
 function compareMappings(
   previous: DesiredSchemaSnapshotTable,
+  projected: DesiredSchemaSnapshotTable,
   current: DesiredSchemaSnapshotTable,
 ): DesiredSchemaDifference[] {
   const properties = new Map(previous.columns.map((column) => [column.property, column]))
+  // Projection changes physical identifiers but retains the source property.
   const members = new Map(
-    previous.columns.map((column) => [column.identifier.comparisonKey, column]),
+    projected.columns.map(({ identifier, property }) => [
+      identifier.comparisonKey,
+      properties.get(property)!,
+    ]),
   )
 
   const differences: DesiredSchemaDifference[] = []
   for (const { property, identifier } of current.columns) {
-    const before = properties.get(property) ?? members.get(identifier.comparisonKey)
+    const source = members.get(identifier.comparisonKey)
+    const before =
+      source && source.identifier.comparisonKey !== identifier.comparisonKey
+        ? source
+        : (properties.get(property) ?? source)
 
     if (
       !before ||
@@ -197,7 +206,7 @@ function compareTables(
         after: after.shape,
       })
 
-    differences.push(...compareMappings(original.get(before.identity)!, after))
+    differences.push(...compareMappings(original.get(before.identity)!, before, after))
     differences.push(...compareDeclaredMembers(before, after, identities))
   }
 

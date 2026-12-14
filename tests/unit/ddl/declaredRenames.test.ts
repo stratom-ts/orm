@@ -108,6 +108,11 @@ it('should retain other changes against the renamed destination', () => {
   expect(result.differences).toMatchObject([
     { kind: 'renamed', target: { column: { spelling: 'full' } } },
     {
+      property: 'columnMapping',
+      before: { property: 'short', identifier: { spelling: 'short' } },
+      after: { property: 'full', identifier: { spelling: 'full' } },
+    },
+    {
       property: 'notNull',
       before: false,
       after: true,
@@ -224,6 +229,11 @@ it('should reject folded equal SQLite names and use the snapshot spellings for g
     compareDesiredSchemas(left, right, { renames: [intent] }).differences,
   ).toMatchObject([
     { kind: 'renamed', before: { spelling: 'SHORT' }, after: { spelling: 'full' } },
+    {
+      property: 'columnMapping',
+      before: { property: 'SHORT' },
+      after: { property: 'full' },
+    },
   ])
 
   expect(

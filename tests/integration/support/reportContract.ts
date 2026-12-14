@@ -265,6 +265,12 @@ const declaredRename = {
   after: { spelling: 'contact' },
 }
 
+const declaredMapping = {
+  property: 'columnMapping',
+  before: { property: 'email' },
+  after: { property: 'contact' },
+}
+
 function registerRename({ client, stored, exec }: ReportFixture) {
   it('should project explicit rename intent only for declared changes and keep the original drift evidence', async () => {
     await client(defaults).runMigrations()
@@ -273,7 +279,7 @@ function registerRename({ client, stored, exec }: ReportFixture) {
     const rename = (table: typeof Contact) =>
       db.migrate().renameColumn({ table, from: 'email', to: 'contact' })
 
-    const declared = { differences: [declaredRename] }
+    const declared = { differences: [declaredRename, declaredMapping] }
 
     expect(await assertReadOnly(rename(Contact), stored)).toMatchObject({
       status: 'complete',

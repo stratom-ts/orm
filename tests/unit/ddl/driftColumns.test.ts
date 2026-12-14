@@ -132,6 +132,32 @@ const users = createDesiredSchemaSnapshot({ ...postgres, schemas: [Users] })
 const id = observed('id', 'text')
 const email = columnTarget('app', 'users', 'email')
 
+it.each([
+  [false, false, false],
+  [false, true, true],
+  [true, false, true],
+  [true, true, false],
+])(
+  'should compare declared nullable=%s with live nullable=%s',
+  (declared, live, changed) => {
+    const table = defineTable(
+      'users',
+      { id: string(), email: declared ? nullable(string()) : string() },
+      { primaryKey: 'id' },
+    )
+
+    const snapshot = createDesiredSchemaSnapshot({ ...postgres, schemas: [table] })
+    const result = compare(snapshot, [
+      id,
+      observed('email', 'text', { nullable: present(live) }),
+    ])
+
+    expect(result.differences).toEqual(
+      changed ? [{ target: email, property: 'notNull', kind: 'changed' }] : [],
+    )
+  },
+)
+
 it('should check a missing baseline column under both shapes and ignore only permitted extras', () => {
   const additive = createDesiredSchemaSnapshot({
     ...postgres,

@@ -71,10 +71,12 @@ runReportContract({
     admin.exec(sql)
   },
   async storageExists() {
-    return !!admin
-      .prepare(
-        "select 1 from main.sqlite_schema where name = '__stratom_migration_history'",
-      )
-      .get()
+    return (
+      admin
+        .prepare(
+          "select 1 from main.sqlite_schema where name = '__stratom_migration_history'",
+        )
+        .all().length > 0
+    )
   },
 })
