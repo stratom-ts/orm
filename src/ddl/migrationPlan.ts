@@ -3907,10 +3907,12 @@ export type {
 }
 
 export {
+  arraysEqual,
   compareCodeUnits,
   compareMigrationTargets,
   compareNamespaces,
   desiredIndexes,
+  memberKeys,
   migrationPlanningError,
   normalizeAction,
   planMigration,

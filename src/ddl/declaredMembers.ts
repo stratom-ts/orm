@@ -217,7 +217,7 @@ function compareIndexes(previous: Table, current: Table): DesiredSchemaDifferenc
 }
 
 /** Compare two validated declarations after projecting explicit column renames. */
-export function compareDeclaredMembers(
+function compareDeclaredMembers(
   previous: Table,
   current: Table,
   identities: CanonicalRelationIdentityModule,
@@ -235,3 +235,5 @@ export function compareDeclaredMembers(
 
   return [...differences, ...compareIndexes(previous, current)]
 }
+
+export { compareDeclaredMembers, knownDefaultChange }

@@ -209,7 +209,7 @@ function redactions(
   previous: readonly DesiredSchemaSnapshotTable[],
   current: readonly DesiredSchemaSnapshotTable[],
   identities: CanonicalRelationIdentityModule,
-) {
+): Redaction[] {
   const issues: Redaction[] = []
   const seen = identities.createRegistry<Set<string>>()
   for (const { identity, columns } of [...current, ...previous]) {
@@ -262,7 +262,7 @@ function declaredDifferences(
  * Compares two declarations offline. Only a complete comparison can prove equality.
  * Explicit renames describe intent and do not establish database lineage or safety.
  */
-export function compareDesiredSchemas(
+function compareDesiredSchemas(
   previous: DesiredSchemaSnapshot,
   current: DesiredSchemaSnapshot,
   options: DesiredSchemaComparisonOptions = {},
@@ -320,3 +320,5 @@ export function compareDesiredSchemas(
 
   return { status: 'complete', compatibility, differences, issues: [] }
 }
+
+export { compareDesiredSchemas, redactions }
