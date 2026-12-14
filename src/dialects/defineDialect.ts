@@ -4,7 +4,7 @@ import { compileColumnQuery } from './columnQuery'
 import type { Dialect } from './types'
 
 type DialectDefinition = Omit<Dialect, 'migration'> &
-  Pick<DialectMigrationAdapter, 'lower' | 'execute'>
+  Pick<DialectMigrationAdapter, 'lower' | 'execute' | 'history'>
 
 /** Binds one dialect's facets to its derived Migration adapter. */
 export function defineDialect({
@@ -17,6 +17,7 @@ export function defineDialect({
   catalog,
   operations,
   lower,
+  history,
   execute,
 }: DialectDefinition): Dialect {
   return {
@@ -45,6 +46,7 @@ export function defineDialect({
     catalog,
     operations,
     migration: {
+      ...(history ? { history } : {}),
       planning: { identity, naming, schema },
       catalog,
       lower,

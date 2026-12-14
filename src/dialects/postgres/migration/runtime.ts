@@ -1,5 +1,6 @@
 import type {
   MigrationAction,
+  MigrationHistoryProgress,
   MigrationPhase,
   MigrationProgram,
   MigrationRuntimeOptions,
@@ -27,6 +28,7 @@ import {
   releaseCoordinationFailures,
   runCancellable,
 } from './coordination'
+import { historyExecutor, reserveHistory } from './historyRuntime'
 import { schemaFromNamespace } from './targets'
 
 const DEFAULT_POSTGRES_MIGRATION_LOCK_TIMEOUT_MS = 30_000
@@ -379,15 +381,19 @@ async function executeMigrationTransaction(
 async function executePostgresMigration(
   input: MigrationRuntimeOptions,
 ): Promise<MigrationRuntimeSuccess> {
+  const cancellation: CancellationState = { cancelled: false }
   const options: PostgresMigrationRuntimeOptions = {
     ...input,
+    discard() {
+      if (input.history) cancellation.sessionUncertain = true
+
+      input.discard()
+    },
     lockTimeoutMs: input.lockTimeoutMs ?? DEFAULT_POSTGRES_MIGRATION_LOCK_TIMEOUT_MS,
     lockDeadline:
       performance.now() +
       (input.lockTimeoutMs ?? DEFAULT_POSTGRES_MIGRATION_LOCK_TIMEOUT_MS),
   }
-
-  const cancellation: CancellationState = { cancelled: false }
 
   const acquiredLocks = await acquireMigrationCoordination(options, cancellation)
 
@@ -441,10 +447,7 @@ function migrationExecutionOutcome(
     primary: MigrationExecutionFailure | undefined
     progress?: MixedProgress
   },
-  cleanupFailures: Readonly<{
-    stage: 'rollback' | 'unlock' | 'sessionCleanup'
-    cause: unknown
-  }>[],
+  cleanupFailures: MigrationCleanupFailure[],
 ) {
   const { primary, ddlStarted, rollbackAcknowledged, committed, progress } = result
 
@@ -465,6 +468,7 @@ function migrationExecutionOutcome(
       outcome,
       retryable:
         outcome !== 'unknown' &&
+        primary.stage !== 'history' &&
         (primary.cause instanceof PostgresMigrationCancellationError ||
           (primary.stage === 'lock' &&
             isErrorTag(primary.cause, 'DriverError') &&
@@ -506,6 +510,97 @@ function progressFacts(progress: MixedProgress | undefined) {
         ...(progress.recovery ? { recovery: progress.recovery } : {}),
       }
     : {}
+}
+
+/** Persist original action indexes and structured recovery evidence only. */
+function historyFacts(progress: MixedProgress): MigrationHistoryProgress {
+  return {
+    completedActions: progress.completedActions.map(({ actionIndex }) => actionIndex),
+    rolledBackActions: progress.rolledBackActions.map(({ actionIndex }) => actionIndex),
+    ...(progress.recovery ? { recovery: progress.recovery } : {}),
+  }
+}
+
+/** Finalization happens on the coordinated session after an acknowledged outcome. */
+async function completeHistory(
+  state: MigrationTransactionState,
+  options: PostgresMigrationRuntimeOptions,
+  cancellation: CancellationState,
+  cleanup: MigrationCleanupFailure[],
+): Promise<void> {
+  const { progress, primary } = state
+
+  if (
+    !options.history ||
+    !progress ||
+    cancellation.cancelled ||
+    cancellation.sessionUncertain ||
+    primary?.stage === 'history'
+  )
+    return
+
+  const success = successfulOutcome(state.committed, state.ddlStarted)
+  const outcome = progress.outcome ?? success
+  const executor = historyExecutor(options, cancellation)
+  const facts = historyFacts(progress)
+  try {
+    // Preserve the known rollback or recovery even if the completion write fails.
+    if (primary) await options.history.progress(executor, facts)
+
+    await options.history.complete(
+      executor,
+      primary
+        ? {
+            ...facts,
+            outcome,
+            verified: false,
+            stage: primary.stage,
+            ...(primary.actionIndex === undefined
+              ? {}
+              : { actionIndex: primary.actionIndex }),
+          }
+        : { ...facts, verified: true, outcome: success },
+    )
+  } catch (cause) {
+    if (primary) cleanup.push({ stage: 'history', cause })
+    else {
+      progress.outcome = outcome
+      state.primary = { cause, stage: 'history' }
+    }
+
+    retainCancellationFailures(cleanup, cause)
+  }
+}
+
+/** Record the acknowledged prefix and expose uncertainty about only the next phase. */
+async function checkpointHistory(
+  state: MigrationTransactionState,
+  options: PostgresMigrationRuntimeOptions,
+  cancellation: CancellationState,
+  cleanup: MigrationCleanupFailure[],
+  next?: MigrationPhase,
+): Promise<void> {
+  if (
+    !options.history ||
+    !state.progress ||
+    state.primary ||
+    cancellation.cancelled ||
+    cancellation.sessionUncertain
+  )
+    return
+
+  try {
+    await options.history.progress(historyExecutor(options, cancellation), {
+      ...historyFacts(state.progress),
+      ...(next ? { uncertainActions: next.actionIndexes } : {}),
+    })
+  } catch (cause) {
+    state.progress.outcome = next
+      ? 'partial'
+      : successfulOutcome(state.committed, state.ddlStarted)
+    state.primary = { cause, stage: 'history' }
+    retainCancellationFailures(cleanup, cause)
+  }
 }
 
 /**
@@ -577,11 +672,33 @@ async function executeTransaction(
 
   if (!provisional) return
 
-  if (provisional.actions.some((action) => action.transaction === 'forbidden')) {
-    await executeMixedProgram(provisional, state, options, cancellation, cleanupFailures)
-    return
+  if (options.history) {
+    try {
+      await reserveHistory(provisional, options, cancellation, cleanupFailures)
+    } catch (cause) {
+      state.primary = { cause, stage: reportedStage(cause, 'history') }
+      retainCancellationFailures(cleanupFailures, cause)
+      return
+    }
   }
 
+  if (provisional.actions.some((action) => action.transaction === 'forbidden')) {
+    await executeMixedProgram(provisional, state, options, cancellation, cleanupFailures)
+  } else {
+    await executeAtomicProgram(provisional, state, options, cancellation, cleanupFailures)
+  }
+
+  await completeHistory(state, options, cancellation, cleanupFailures)
+}
+
+/** Keep the application transaction and its DDL evidence independent of bootstrap. */
+async function executeAtomicProgram(
+  provisional: MigrationProgram,
+  state: MigrationTransactionState,
+  options: PostgresMigrationRuntimeOptions,
+  cancellation: CancellationState,
+  cleanupFailures: MigrationCleanupFailure[],
+): Promise<void> {
   await beginMigrationTransaction(options, cancellation, state, cleanupFailures)
 
   if (!state.primary)
@@ -592,6 +709,7 @@ async function executeTransaction(
     options,
     cancellation,
     cleanupFailures,
+    true,
   )
 
   if (program && !state.primary) assertLockedTargets(program, provisional, state)
@@ -611,6 +729,28 @@ async function executeTransaction(
     await validateMigrationResult(state, options, cancellation, cleanupFailures)
 
   await completeMigrationTransaction(state, options, cancellation, cleanupFailures)
+
+  if (!options.history) return
+
+  recordAtomicOutcome(state, provisional)
+
+  if (state.ddlStarted)
+    await checkpointHistory(state, options, cancellation, cleanupFailures)
+}
+
+/** Atomic actions run in order until the first failed statement, including its action. */
+function recordAtomicOutcome(
+  state: MigrationTransactionState,
+  program: MigrationProgram,
+): void {
+  state.progress = { completedActions: [], rolledBackActions: [] }
+  const failed = state.primary?.actionIndex
+  const count = failed === undefined ? program.actions.length : failed + 1
+  const attempted = state.ddlStarted
+    ? program.actions.slice(0, count).map((_, index) => actionEvidence(program, index))
+    : []
+
+  recordGroupOutcome(state, attempted)
 }
 
 function assertLockedTargets(
@@ -866,10 +1006,7 @@ async function completeMigrationTransaction(
   state: MigrationTransactionState,
   options: PostgresMigrationRuntimeOptions,
   cancellation: CancellationState,
-  cleanupFailures: Readonly<{
-    stage: 'rollback' | 'unlock' | 'sessionCleanup'
-    cause: unknown
-  }>[],
+  cleanupFailures: MigrationCleanupFailure[],
 ) {
   if (!state.primary) {
     await commitMigrationTransaction(options, cancellation, state, cleanupFailures)
@@ -914,10 +1051,7 @@ async function commitMigrationTransaction(
   options: PostgresMigrationRuntimeOptions,
   cancellation: CancellationState,
   state: MigrationTransactionState,
-  cleanupFailures: Readonly<{
-    stage: 'rollback' | 'unlock' | 'sessionCleanup'
-    cause: unknown
-  }>[],
+  cleanupFailures: MigrationCleanupFailure[],
 ) {
   try {
     await runCancellable({
@@ -960,33 +1094,32 @@ async function prepareMigrationProgram(
   state: MigrationTransactionState,
   options: PostgresMigrationRuntimeOptions,
   cancellation: CancellationState,
-  cleanupFailures: Readonly<{
-    stage: 'rollback' | 'unlock' | 'sessionCleanup'
-    cause: unknown
-  }>[],
+  cleanupFailures: MigrationCleanupFailure[],
+  firstPhase = false,
 ) {
-  let program
+  if (state.primary) return
 
-  if (!state.primary) {
-    try {
-      program = await runCancellable({
-        runtime: options,
-        state: cancellation,
-        stage: 'introspection',
-        operation: options.prepare,
-      })
-      assertExecutableProgram(program, options)
-    } catch (cause) {
-      state.primary = {
-        cause,
-        stage: reportedStage(cause, 'introspection'),
-      }
+  try {
+    const program = await runCancellable({
+      runtime: options,
+      state: cancellation,
+      stage: 'introspection',
+      operation: options.prepare,
+    })
 
-      retainCancellationFailures(cleanupFailures, cause)
+    assertExecutableProgram(program, options)
+
+    if (firstPhase) options.history?.assertPrepared(program)
+
+    return program
+  } catch (cause) {
+    state.primary = {
+      cause,
+      stage: reportedStage(cause, 'introspection'),
     }
-  }
 
-  return state.primary ? undefined : program
+    retainCancellationFailures(cleanupFailures, cause)
+  }
 }
 
 /**
@@ -1003,10 +1136,7 @@ async function beginMigrationTransaction(
   options: PostgresMigrationRuntimeOptions,
   cancellation: CancellationState,
   state: MigrationTransactionState,
-  cleanupFailures: Readonly<{
-    stage: 'rollback' | 'unlock' | 'sessionCleanup'
-    cause: unknown
-  }>[],
+  cleanupFailures: MigrationCleanupFailure[],
 ) {
   try {
     await runCancellable({
@@ -1101,8 +1231,10 @@ async function executeMixedProgram(
 ): Promise<void> {
   state.progress = { completedActions: [], rolledBackActions: [] }
 
-  for (const phase of migrationProgramPhases(approved.actions)) {
+  const phases = migrationProgramPhases(approved.actions)
+  for (const [index, phase] of phases.entries()) {
     await executeMixedPhase(phase, approved, state, options, cancellation, cleanup)
+    await checkpointHistory(state, options, cancellation, cleanup, phases[index + 1])
 
     if (state.primary) break
   }
@@ -1136,7 +1268,13 @@ async function executeMixedPhase(
   cleanup: MigrationCleanupFailure[],
 ): Promise<void> {
   try {
-    const current = await prepareMigrationProgram(state, options, cancellation, cleanup)
+    const current = await prepareMigrationProgram(
+      state,
+      options,
+      cancellation,
+      cleanup,
+      phase.actionIndexes[0] === 0,
+    )
 
     if (!current) return
 
@@ -1244,6 +1382,7 @@ async function prepareMixedGroup(
     options,
     cancellation,
     cleanup,
+    phase.actionIndexes[0] === 0,
   )
 
   if (!authoritative) return

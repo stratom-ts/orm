@@ -40,6 +40,8 @@ export type CatalogCapability =
   | Extract<CatalogNoEvidence, { state: 'unsupported' | 'unavailable' }>
 
 export type CatalogRequest = Readonly<{
+  /** Reserve the dialect's audit storage before its first execution-time bootstrap. */
+  historyEnabled?: boolean
   /**
    * Requests separate dependency evidence without granting ownership; predicates inspect
    * owned evidence.

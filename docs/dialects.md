@@ -803,6 +803,7 @@ The allowed concern-to-title mapping is:
 | DefaultLogicalTypes  | default logical types |
 | DefaultNormalization | default normalization |
 | DesiredSchema        | desired schema        |
+| HistoryRuntime       | history runtime       |
 | LiteralInference     | literal inference     |
 | Mapping              | mapping               |
 | Migration            | migration             |

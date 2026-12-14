@@ -15,7 +15,7 @@ describe('production dialect construction and registration', () => {
     type Definition = Parameters<typeof defineDialect>[0]
 
     type ExpectedDefinition = Omit<Dialect, 'migration'> &
-      Pick<Dialect['migration'], 'lower' | 'execute'>
+      Pick<Dialect['migration'], 'lower' | 'execute' | 'history'>
 
     expectTypeOf<Definition>().toEqualTypeOf<ExpectedDefinition>()
   })
@@ -28,6 +28,7 @@ describe('production dialect construction and registration', () => {
       expect(dialect.migration.planning.naming).toBe(dialect.naming)
       expect(dialect.migration.planning.schema).toBe(dialect.schema)
       expect(dialect.migration.catalog).toBe(dialect.catalog)
+      expect(dialect.migration.history?.storage).toBeDefined()
     }
   })
 })

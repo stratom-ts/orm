@@ -1,10 +1,16 @@
 import type {
+  MigrationHistoryCompletion,
+  MigrationHistoryRecorder,
   MigrationPrecondition,
   MigrationProgram,
   MigrationRuntimeOptions,
 } from '@/ddl/migrationProgram'
-import { migrationExecutionError } from '@/migrations/migrationDiagnostics'
+import {
+  enrichMigrationError,
+  migrationExecutionError,
+} from '@/migrations/migrationDiagnostics'
 import { MigrationOwnershipSchemaError } from '@/migrations/migrationOwnership'
+import type { Executor } from '@/query'
 import type { QuerySource } from '@/query/observation'
 import type { MigrationCleanupFailure, MigrationExecutionStage } from '@/utils/error'
 import { InvariantError, MigrationError, isErrorTag } from '@/utils/error'
@@ -13,6 +19,7 @@ import { sqliteClassifyDriverError } from '../classifyDriverError'
 import { asciiFoldSqliteIdentifier } from '../identity'
 
 import { SqliteMigrationCapabilityError } from './error'
+import { initializeSqliteHistory } from './history'
 import { quoteSqliteIdentifier } from './sql'
 
 const DEFAULT_SQLITE_MIGRATION_LOCK_TIMEOUT_MS = 30_000
@@ -27,7 +34,7 @@ type Failure = {
 
 type State = {
   transactionOpen: boolean
-  ddlStarted: boolean
+  attemptedActions: number
   committed: boolean
   commitAttempted: boolean
   rollbackAcknowledged: boolean
@@ -39,10 +46,8 @@ type State = {
 }
 
 /** Keeps stage selection separate from outcome and provenance reconstruction. */
-function failureStage(
-  error: Failure,
-  structured: MigrationError | undefined,
-): MigrationExecutionStage {
+function failureStage(error: Failure): MigrationExecutionStage {
+  const structured = isErrorTag(error.cause, 'MigrationError') ? error.cause : undefined
   return error.stage === 'validation' ? 'validation' : (structured?.stage ?? error.stage)
 }
 
@@ -73,7 +78,7 @@ function failure(
   retryable = false,
 ): MigrationError {
   const structured = isErrorTag(error.cause, 'MigrationError') ? error.cause : undefined
-  const stage = failureStage(error, structured)
+  const stage = failureStage(error)
 
   return migrationExecutionError(error.cause, {
     message: (actionIndex) => failureMessage(error, stage, actionIndex, structured),
@@ -192,8 +197,39 @@ async function attemptBegin(
   }
 }
 
-/** Takes the plan-atomic writer transaction before any preparation or DDL. */
-async function acquire(options: MigrationRuntimeOptions, state: State): Promise<void> {
+/** Each writer acquisition uses the same deadline and one immediate try. */
+async function beginWriter(
+  options: MigrationRuntimeOptions,
+  state: State,
+  deadline: number,
+): Promise<void> {
+  try {
+    await attemptBegin(options, deadline)
+    state.transactionOpen = true
+  } catch (cause) {
+    lockFailure(options, state, cause)
+  }
+}
+
+function lockFailure(
+  options: MigrationRuntimeOptions,
+  state: State,
+  cause: unknown,
+): void {
+  state.primary = { cause, stage: 'lock' }
+
+  if (!(isErrorTag(cause, 'MigrationError') && cause.retryable)) {
+    state.uncertain = true
+    options.discard()
+  }
+}
+
+/** Takes the writer transaction before any preparation or DDL. */
+async function acquire(
+  options: MigrationRuntimeOptions,
+  state: State,
+  deadline: number,
+): Promise<void> {
   const timeout = options.lockTimeoutMs ?? DEFAULT_SQLITE_MIGRATION_LOCK_TIMEOUT_MS
 
   if (!Number.isFinite(timeout) || timeout < 0) {
@@ -204,7 +240,6 @@ async function acquire(options: MigrationRuntimeOptions, state: State): Promise<
     return
   }
 
-  const deadline = performance.now() + timeout
   try {
     assertNotAborted(options, 'lock')
     state.busyTimeout = await readBusyTimeout(options)
@@ -215,16 +250,12 @@ async function acquire(options: MigrationRuntimeOptions, state: State): Promise<
       throw new InvariantError('SQLite FK enforcement could not be disabled before BEGIN')
 
     await run(options, 'pragma busy_timeout=0', 'coordination')
-    await attemptBegin(options, deadline)
-    state.transactionOpen = true
   } catch (cause) {
-    state.primary = { cause, stage: 'lock' }
-
-    if (!(isErrorTag(cause, 'MigrationError') && cause.retryable)) {
-      state.uncertain = true
-      options.discard()
-    }
+    lockFailure(options, state, cause)
+    return
   }
+
+  await beginWriter(options, state, deadline)
 }
 
 /** Rejects programs whose actions cannot run in the writer transaction. */
@@ -418,10 +449,11 @@ async function runAction(
   options: MigrationRuntimeOptions,
   state: State,
   action: MigrationProgram['actions'][number],
+  actionIndex: number,
 ): Promise<void> {
   for (const statement of action.statements) {
     assertNotAborted(options, 'ddl')
-    state.ddlStarted = true
+    state.attemptedActions = actionIndex + 1
     await options.executor.run(statement, { source: 'ddl' })
   }
 }
@@ -448,7 +480,7 @@ async function executeProgram(
 
   for (const [actionIndex, action] of program.actions.entries()) {
     try {
-      await runAction(options, state, action)
+      await runAction(options, state, action, actionIndex)
     } catch (cause) {
       state.primary = {
         cause,
@@ -461,11 +493,11 @@ async function executeProgram(
   }
 }
 
-/** Prepares inside the transaction and executes only a validated program. */
-async function prepareAndExecute(
+/** Both the request and the application transaction need a freshly permitted program. */
+async function prepareProgram(
   options: MigrationRuntimeOptions,
   state: State,
-): Promise<void> {
+): Promise<MigrationProgram | undefined> {
   if (state.primary) return
 
   try {
@@ -473,8 +505,7 @@ async function prepareAndExecute(
     const program = await options.prepare()
     assertNotAborted(options, 'introspection')
     validateProgram(program)
-    await executeProgram(options, state, program)
-    await validateFinalState(options, state, program)
+    return program
   } catch (cause) {
     state.primary = {
       cause,
@@ -485,6 +516,35 @@ async function prepareAndExecute(
             ? 'planning'
             : 'introspection',
     }
+  }
+}
+
+/** Reject a stale reservation or changed plan before any application action. */
+async function prepareAndExecute(
+  options: MigrationRuntimeOptions,
+  state: State,
+): Promise<void> {
+  if (state.primary) return
+
+  try {
+    if (options.history && !(await options.history.isCurrent(historyExecutor(options)))) {
+      throw new MigrationError({
+        message:
+          'SQLite migration history reservation was superseded. Replan before retrying.',
+        stage: 'history',
+        retryable: true,
+      })
+    }
+
+    const program = await prepareProgram(options, state)
+
+    if (!program) return
+
+    options.history?.assertPrepared(program)
+    await executeProgram(options, state, program)
+    await validateFinalState(options, state, program)
+  } catch (cause) {
+    state.primary = { cause, stage: 'history' }
   }
 }
 
@@ -643,17 +703,22 @@ async function restoreForeignKeys(
   }
 }
 
+/** Only application writes and their acknowledgement affect the migration outcome. */
+function applicationEffect(state: State) {
+  if (state.committed) return state.attemptedActions ? 'applied' : 'unchanged'
+
+  if (state.commitAttempted || (state.attemptedActions && !state.rollbackAcknowledged))
+    return 'unknown'
+
+  return state.attemptedActions ? 'rolledBack' : 'unchanged'
+}
+
 /** Classifies the known effect and preserves primary and cleanup evidence. */
 function outcome(state: State): { outcome: 'applied' | 'unchanged' } {
-  const success = state.committed && state.ddlStarted ? 'applied' : 'unchanged'
+  const success = state.committed && state.attemptedActions ? 'applied' : 'unchanged'
 
   if (state.primary) {
-    const effect =
-      state.commitAttempted || (state.ddlStarted && !state.rollbackAcknowledged)
-        ? 'unknown'
-        : state.ddlStarted
-          ? 'rolledBack'
-          : 'unchanged'
+    const effect = applicationEffect(state)
 
     if (
       isErrorTag(state.primary.cause, 'SchemaError') &&
@@ -677,23 +742,154 @@ function outcome(state: State): { outcome: 'applied' | 'unchanged' } {
   return { outcome: success }
 }
 
-/** Runs one plan-atomic SQLite migration under BEGIN IMMEDIATE coordination. */
-export async function executeSqliteMigration(
-  options: MigrationRuntimeOptions,
-): Promise<{ outcome: 'applied' | 'unchanged' }> {
-  const state: State = {
+/** Each transaction tracks only its own commit and rollback acknowledgements. */
+function transactionState(): State {
+  return {
     transactionOpen: false,
-    ddlStarted: false,
+    attemptedActions: 0,
     committed: false,
     commitAttempted: false,
     rollbackAcknowledged: false,
     uncertain: false,
     cleanupFailures: [],
   }
+}
 
-  await acquire(options, state)
+/** Observe cancellation between storage inspection and any subsequent write. */
+function historyExecutor(options: MigrationRuntimeOptions): Executor {
+  return {
+    execute(query, context) {
+      assertNotAborted(options, 'history')
+      return options.executor.execute(query, context)
+    },
+    run(query, context) {
+      assertNotAborted(options, 'history')
+      return options.executor.run(query, context)
+    },
+  }
+}
+
+/** An audit failure cannot make an acknowledged migration safe to retry. */
+function retainHistoryFailure(state: State, cause: unknown): void {
+  if (state.primary) {
+    state.cleanupFailures.push({ stage: 'history', cause })
+    return
+  }
+
+  state.primary = {
+    stage: 'history',
+    cause: isErrorTag(cause, 'MigrationError')
+      ? enrichMigrationError(cause, { stage: 'history', retryable: false })
+      : cause,
+  }
+}
+
+/** Keep audit transaction effects separate while sharing session safety and diagnostics. */
+async function writeHistory(
+  options: MigrationRuntimeOptions,
+  state: State,
+  deadline: number,
+  write: (executor: Executor) => Promise<void>,
+): Promise<boolean> {
+  const audit = transactionState()
+
+  // Reservation inherits the first writer lock. Completion reacquires it.
+  if (state.transactionOpen) {
+    audit.transactionOpen = true
+    state.transactionOpen = false
+  } else {
+    await beginWriter(options, audit, deadline)
+  }
+
+  if (!audit.primary) {
+    try {
+      assertNotAborted(options, 'history')
+      await write(historyExecutor(options))
+    } catch (cause) {
+      audit.primary = { cause, stage: 'history' }
+    }
+  }
+
+  await finishTransaction(options, audit)
+
+  if (audit.primary) retainHistoryFailure(state, audit.primary.cause)
+
+  state.cleanupFailures.push(...audit.cleanupFailures)
+  state.uncertain ||= audit.uncertain
+  return audit.committed
+}
+
+function completion(state: State): MigrationHistoryCompletion {
+  const { primary, committed, attemptedActions } = state
+  const indexes = Array.from({ length: attemptedActions }, (_, index) => index)
+
+  if (committed)
+    return {
+      verified: true,
+      outcome: attemptedActions ? 'applied' : 'unchanged',
+      completedActions: indexes,
+    }
+
+  if (!primary) throw new Error('Missing migration failure after rollback')
+
+  return {
+    verified: false,
+    outcome: applicationEffect(state),
+    stage: failureStage(primary),
+    ...(primary.actionIndex === undefined ? {} : { actionIndex: primary.actionIndex }),
+    rolledBackActions: indexes,
+  }
+}
+
+/**
+ * Persist the request first, reobserve under the writer lock, then acknowledge the
+ * result.
+ */
+async function executeRecorded(
+  options: MigrationRuntimeOptions,
+  state: State,
+  deadline: number,
+  history: MigrationHistoryRecorder,
+): Promise<void> {
+  const approved = await prepareProgram(options, state)
+
+  if (!approved) return finishTransaction(options, state)
+
+  const reserved = await writeHistory(options, state, deadline, async (executor) => {
+    await initializeSqliteHistory(executor)
+    await history.reserve(executor, approved)
+  })
+
+  if (!reserved) return
+
+  await beginWriter(options, state, deadline)
   await prepareAndExecute(options, state)
   await finishTransaction(options, state)
+
+  if (state.uncertain || (!state.committed && !state.rollbackAcknowledged)) return
+
+  await writeHistory(options, state, deadline, (executor) =>
+    history.complete(executor, completion(state)),
+  )
+}
+
+/** Runs one plan-atomic SQLite migration under BEGIN IMMEDIATE coordination. */
+export async function executeSqliteMigration(
+  options: MigrationRuntimeOptions,
+): Promise<{ outcome: 'applied' | 'unchanged' }> {
+  const state = transactionState()
+  const deadline =
+    performance.now() +
+    (options.lockTimeoutMs ?? DEFAULT_SQLITE_MIGRATION_LOCK_TIMEOUT_MS)
+
+  await acquire(options, state, deadline)
+
+  if (options.history) {
+    await executeRecorded(options, state, deadline, options.history)
+  } else {
+    await prepareAndExecute(options, state)
+    await finishTransaction(options, state)
+  }
 
   if (options.signal?.aborted) {
     options.discard()

@@ -17,9 +17,10 @@ import type {
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
 } from '@/migrations/canonicalRelationIdentity'
-import { InvariantError } from '@/utils/error'
+import { InvariantError, MigrationError } from '@/utils/error'
 
 import { asciiFoldSqliteIdentifier, sqliteIdentity } from './identity'
+import { inspectSqliteHistoryRows, sqliteHistoryTableName } from './migration/history'
 import type {
   ForeignKeyRow,
   IndexInfoRow,
@@ -833,8 +834,16 @@ function collectNameReservations(
   reservationIndexLists: ReadonlyMap<string, readonly IndexListRow[]>,
   identities: ReturnType<typeof sqliteIdentity.create>,
   hasExternalNamespace: boolean,
+  reserveHistory: boolean,
 ) {
   const names: CatalogNameReservation[] = []
+
+  if (reserveHistory)
+    names.push({
+      namespace: identities.resolveNamespace(mainNamespace),
+      name: sqliteHistoryTableName,
+    })
+
   for (const row of schemaRows) {
     if (row.type === 'trigger') continue
 
@@ -859,6 +868,7 @@ function collectNameReservations(
     schemaRows.some(
       (entry) =>
         entry.type === 'table' &&
+        !(reserveHistory && entry.name === sqliteHistoryTableName) &&
         entry.sql !== null &&
         containsNamedSqliteConstraint(entry.sql),
     )
@@ -975,6 +985,7 @@ async function readCatalogContext(executor: CatalogExecutor, request: CatalogReq
     namespaceContext,
     identities,
     resolvedRequest,
+    historyEnabled: request.historyEnabled === true,
   }
 }
 
@@ -1640,6 +1651,7 @@ async function collectConsistentNameReservations(
     consistency.evidence.reservationIndexLists,
     consistency.identities,
     hasExternalNamespace,
+    consistency.reserveHistory,
   )
 }
 
@@ -1946,6 +1958,43 @@ async function readSqliteInventory(
   }
 }
 
+/** Only the exact verified history object falls outside application ownership. */
+async function reserveSqliteHistory(
+  executor: CatalogExecutor,
+  request: ResolvedCatalogRequest,
+  schemaRows: SchemaRow[],
+  enabled: boolean,
+): Promise<boolean> {
+  const matches = (name: string) =>
+    asciiFoldSqliteIdentifier(name) === sqliteHistoryTableName
+
+  const rows = schemaRows.filter((row) => matches(row.name) || matches(row.tbl_name))
+  const state = await inspectSqliteHistoryRows(executor, rows)
+  const explicit =
+    request.relations.some(({ identity }) => matches(identity.relation.spelling)) ||
+    request.absentRelations.some((identity) => matches(identity.relation.spelling))
+
+  if (state === 'collision' || state === 'incompatible') {
+    const marked = rows.some(
+      (row) => row.sql && /constraint "stratom_history_v\d+"/i.test(row.sql),
+    )
+
+    if (enabled || marked || (!explicit && request.completeNamespaces.length > 0))
+      throw new MigrationError({
+        message: 'SQLite migration history storage conflicts with existing objects',
+      })
+
+    return false
+  }
+
+  if (explicit && (enabled || state === 'ready'))
+    throw new MigrationError({
+      message: 'SQLite migration history storage cannot be an application target',
+    })
+
+  return enabled || state === 'ready'
+}
+
 /**
  * Reads requested table evidence and verifies that the native catalog remains unchanged.
  *
@@ -1964,11 +2013,19 @@ async function prepareSqliteCatalogEvidence(
 ) {
   const { identities, resolvedRequest } = context
   const { mainTables, schemaRows } = inventory
+  const reserveHistory = await reserveSqliteHistory(
+    executor,
+    resolvedRequest,
+    schemaRows,
+    context.historyEnabled,
+  )
 
   /** Resolves a native relation name under the current catalog namespace. */
   const scopeIdentity = (name: string) => identities.resolve(relationInput('main', name))
-  const scopeRows = mainTables.filter((row) =>
-    relationRequested(scopeIdentity(row.name), resolvedRequest, identities),
+  const scopeRows = mainTables.filter(
+    (row) =>
+      !(reserveHistory && row.name === sqliteHistoryTableName) &&
+      relationRequested(scopeIdentity(row.name), resolvedRequest, identities),
   )
 
   const completeMain = resolvedRequest.completeNamespaces.some((entry) =>
@@ -1990,7 +2047,14 @@ async function prepareSqliteCatalogEvidence(
     identities,
   })
 
-  return { scopeRows, completeMain, tableEvidence, reservationIndexLists, proof }
+  return {
+    scopeRows,
+    completeMain,
+    tableEvidence,
+    reservationIndexLists,
+    proof,
+    reserveHistory,
+  }
 }
 
 type SqliteNamespaceAssembly = {
@@ -2008,6 +2072,7 @@ type SqliteNamespaceAssembly = {
 }
 
 type SqliteCatalogConsistency = {
+  reserveHistory: boolean
   executor: CatalogExecutor
   databases: Awaited<ReturnType<typeof readDatabaseContext>>['databases']
   tableRows: readonly TableRow[]

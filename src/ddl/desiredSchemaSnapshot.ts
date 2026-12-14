@@ -250,4 +250,4 @@ function createDesiredSchemaSnapshot(
 }
 
 export type { ResolvedDesiredSchemaSnapshotOptions }
-export { createDesiredSchemaSnapshot, projectDesiredSchemaSnapshot }
+export { createDesiredSchemaSnapshot, projectDesiredSchemaSnapshot, snapshotDefault }

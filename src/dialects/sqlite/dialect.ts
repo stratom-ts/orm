@@ -4,6 +4,7 @@ import { sqliteCatalog } from './catalog'
 import { sqliteClassifyDriverError } from './classifyDriverError'
 import { sqliteIdentity } from './identity'
 import { executeSqliteMigration, lowerSqliteMigrationPlan } from './migration'
+import { sqliteHistoryStorage } from './migration/history'
 import { sqliteNaming } from './naming'
 import { sqliteOperations } from './operations'
 import { sqliteQuery } from './query'
@@ -19,6 +20,10 @@ export const sqliteDialect = /* @__PURE__ */ defineDialect({
   query: sqliteQuery,
   catalog: sqliteCatalog,
   operations: sqliteOperations,
+  history: {
+    storage: sqliteHistoryStorage,
+    beginRead: { sql: 'begin', params: [] },
+  },
   lower: lowerSqliteMigrationPlan,
   execute: executeSqliteMigration,
 })

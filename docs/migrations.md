@@ -11,6 +11,9 @@ To save the managed schema declared by your application for offline review, see
 [desired schema snapshots](desired-schema-snapshots.md). A snapshot describes the
 registration even when a Migration Plan contains only a `create_table` target.
 
+Enable [migration history](migration-history.md) to record requests and outcomes in
+the database and read the last verified declaration for an application.
+
 ```typescript
 const plan = await db.migrate().plan()
 const preview = await db.migrate().dryRun()

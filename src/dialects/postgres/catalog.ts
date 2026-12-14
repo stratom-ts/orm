@@ -29,6 +29,11 @@ import { InvariantError, MigrationError } from '@/utils/error'
 
 import { postgresIdentity } from './identity'
 import {
+  inspectPostgresHistoryOwnership,
+  postgresHistorySchema,
+  postgresHistoryTableName,
+} from './migration/history'
+import {
   normalizePostgresDataType,
   normalizePostgresDefaultExpression,
 } from './normalize'
@@ -1514,6 +1519,119 @@ function versionLimitedCatalog(
   }
 }
 
+/** Bootstrap owns the missing namespace and names before the first application action. */
+function reserveHistoryNames(
+  snapshot: CatalogSnapshot,
+  namespace: readonly CanonicalNamespaceSegment[],
+  names: readonly string[],
+): CatalogSnapshot {
+  const reserved: CatalogNamespace = {
+    identity: namespace,
+    owner: { state: 'unknown', reason: 'Migration history bootstrap has not run' },
+    relations: { items: [], coverage: complete },
+  }
+
+  const namespaces = [...snapshot.namespaces.items, reserved].sort((a, b) =>
+    compareNamespaces(a.identity, b.identity),
+  )
+
+  const reservations = [
+    ...snapshot.nameReservations.items,
+    ...names.map((name) => ({ namespace, name })),
+  ].sort(
+    (a, b) =>
+      compareNamespaces(a.namespace, b.namespace) || compareCodeUnits(a.name, b.name),
+  )
+
+  return {
+    ...snapshot,
+    namespaces: { ...snapshot.namespaces, items: namespaces },
+    nameReservations: { ...snapshot.nameReservations, items: reservations },
+  }
+}
+
+/** Preserve full catalog evidence and exclude only the proven storage relation. */
+async function protectPostgresHistory(
+  executor: CatalogExecutor,
+  snapshot: CatalogSnapshot,
+  identities: CanonicalRelationIdentityModule,
+  enabled = false,
+): Promise<CatalogSnapshot> {
+  const target = identities.resolve(
+    relationInput(postgresHistorySchema, postgresHistoryTableName),
+  )
+
+  const inScope = (namespace: readonly CanonicalNamespaceSegment[]) =>
+    sameNamespace(namespace, target.namespace)
+
+  const { request } = snapshot
+
+  if (!requestedNamespaces(request).some(inScope)) return snapshot
+
+  const { state, marked } = await inspectPostgresHistoryOwnership(executor)
+  const claimed = [
+    ...request.relations.map(({ identity }) => identity),
+    ...request.absentRelations,
+  ]
+
+  const explicit = claimed.some((identity) => identities.equals(identity, target))
+  const namespace = snapshot.namespaces.items.find((entry) => inScope(entry.identity))
+  const observed = namespace?.relations.items.some((row) =>
+    identities.equals(row.identity, target),
+  )
+
+  if (state === 'missing' && namespace)
+    throw new MigrationError({
+      message: 'PostgreSQL migration history namespace changed during introspection',
+      retryable: true,
+    })
+
+  if (state === 'collision' || state === 'incompatible') {
+    if (enabled || marked || (observed && !explicit))
+      throw new MigrationError({
+        message: 'PostgreSQL migration history storage conflicts with existing objects',
+      })
+
+    return snapshot
+  }
+
+  if (state === 'missing' && !enabled) return snapshot
+
+  const names = [postgresHistoryTableName, 'runs_pkey', 'runs_ordinal_seq']
+
+  if (
+    claimed.some(
+      (identity) =>
+        inScope(identity.namespace) && names.includes(identity.relation.comparisonKey),
+    )
+  )
+    throw new MigrationError({
+      message: 'PostgreSQL migration history storage cannot be an application target',
+    })
+
+  if (!namespace) return reserveHistoryNames(snapshot, target.namespace, names)
+
+  return excludeHistoryRelation(snapshot, target, identities)
+}
+
+function excludeHistoryRelation(
+  snapshot: CatalogSnapshot,
+  target: CanonicalRelationIdentity,
+  identities: CanonicalRelationIdentityModule,
+): CatalogSnapshot {
+  const namespaces = snapshot.namespaces.items.map((entry) => ({
+    ...entry,
+    relations: {
+      ...entry.relations,
+      items: entry.relations.items.filter(
+        ({ identity }) => !identities.equals(identity, target),
+      ),
+    },
+  }))
+
+  return { ...snapshot, namespaces: { ...snapshot.namespaces, items: namespaces } }
+}
+
 /**
  * Strictly observes the exact migration ownership scope on one PostgreSQL session.
  *
@@ -1558,10 +1676,17 @@ async function introspectPostgresCatalog(
       { resolvedRequest, identities },
     )
 
-  const snapshot = createPostgresSnapshot(
+  const observed = createPostgresSnapshot(
     { version, namespaceContext, resolvedRequest },
     { namespaces, nameReservations, constraintReservations },
     diagnostics,
+  )
+
+  const snapshot = await protectPostgresHistory(
+    executor,
+    observed,
+    identities,
+    request.historyEnabled,
   )
 
   const observeDependencies =

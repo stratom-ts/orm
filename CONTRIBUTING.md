@@ -58,6 +58,11 @@ docker compose down -v
 ```
 
 On PowerShell, use `Copy-Item .env.example .env` for the first command.
+PostgreSQL history tests create and remove temporary databases because the history
+schema has a fixed address. Use the Compose role or a dedicated test role with
+`CREATEDB` and permission to `SET ROLE pg_read_all_data` for the permission tests.
+The application itself never needs `CREATEDB`.
+
 `pnpm test:integration` runs both native profiles; `pnpm test` runs units followed
 by both native profiles. These aggregate commands require both profiles' native
 prerequisites and fail with a setup message when PostgreSQL is unavailable.

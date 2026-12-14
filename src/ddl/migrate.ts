@@ -6,7 +6,11 @@ import type {
 } from '@/ddl/migrationProgram'
 import { migrationTargetsEqual } from '@/ddl/migrationProgram'
 import type { CatalogSnapshot } from '@/dialects/catalog'
-import type { NamespaceIdentifierInput } from '@/migrations/canonicalRelationIdentity'
+import type { Dialect } from '@/dialects/types'
+import type {
+  NamespaceContext,
+  NamespaceIdentifierInput,
+} from '@/migrations/canonicalRelationIdentity'
 import { enrichMigrationError } from '@/migrations/migrationDiagnostics'
 import type { MigrationOwnershipDeclaration } from '@/migrations/migrationOwnership'
 import { createCatalogRequest } from '@/migrations/migrationOwnership'
@@ -24,6 +28,8 @@ import {
   isErrorTag,
 } from '@/utils/error'
 
+import { createHistoryRecorder, historyReaders } from './migrationHistory'
+import type { MigrationBaseline, MigrationHistory } from './migrationHistoryTypes'
 import type {
   MigrationPlan,
   MigrationSemanticProfile,
@@ -80,6 +86,10 @@ type MigrationDryRun = Readonly<{
 }>
 
 type MigrateBuilder = {
+  /** Read audit records in execution order without initializing storage. */
+  history(): Promise<MigrationHistory>
+  /** Resolve the latest acknowledged, converged declaration for this scope. */
+  baseline(): Promise<MigrationBaseline>
   /** Declares an explicit mapping between physical column identifiers. */
   renameColumn(intent: MigrationColumnRename): MigrateBuilder
   /**
@@ -439,6 +449,7 @@ function dryRunProgram(program: MigrationProgram): MigrationDryRun {
 
 type MigrationObservationOptions = Pick<
   MigrateBuilderOptions,
+  | 'historyDialect'
   | 'schemas'
   | 'migration'
   | 'migrationOwnership'
@@ -458,15 +469,16 @@ async function observeMigrationPlan(
   mode: 'preview' | 'execution' = 'execution',
 ) {
   const { schemas, migration, migrationOwnership, defaultNamespace } = options
+  const { planning } = migration
   const planOptions = {
     renames: options.renames,
-    ...(defaultNamespace === undefined ? {} : { registrationDefault: defaultNamespace }),
-    ...(migrationOwnership === undefined ? {} : { migrationOwnership }),
+    registrationDefault: defaultNamespace,
+    migrationOwnership,
   }
 
   const observeRenameDependencies = (snapshot: CatalogSnapshot) => {
     try {
-      return hasPendingColumnRenames(snapshot, migration.planning, planOptions)
+      return hasPendingColumnRenames(snapshot, planning, planOptions)
     } catch (cause) {
       throw phaseError(migrationPlanningError(cause), 'planning', mode)
     }
@@ -477,6 +489,7 @@ async function observeMigrationPlan(
   try {
     request = {
       ...createCatalogRequest(schemas, migrationOwnership ?? [], defaultNamespace),
+      ...(options.historyDialect ? { historyEnabled: true } : {}),
       ...(options.renames?.length ? { observeRenameDependencies } : {}),
     }
   } catch (cause) {
@@ -497,19 +510,15 @@ async function observeMigrationPlan(
   let planned
 
   try {
-    planned = planMigration(schemas, catalog, migration.planning, planOptions)
+    planned = planMigration(schemas, catalog, planning, planOptions)
   } catch (cause) {
     throw phaseError(cause, 'planning', mode)
   }
 
-  const expected = expectedMigrationProfile(
-    schemas,
-    catalog,
-    migration.planning,
-    defaultNamespace,
-  )
-
-  return { planned, expected }
+  return {
+    planned,
+    expected: expectedMigrationProfile(schemas, catalog, planning, defaultNamespace),
+  }
 }
 
 /** Resolves the executing profile independently from the planned registrations. */
@@ -574,24 +583,26 @@ async function prepareMigration(
     }
   }
 
-  return lowerPlan(
+  const program = lowerPlan(
     planningOptions.migration,
     planned,
     expected,
     'execution',
     loweringPolicy(allowed, grants, planningOptions),
   )
+
+  return { program, planned }
 }
 
 async function preparePermittedMigration(
   executor: Executor,
-  planningOptions: MigrationObservationOptions,
+  planningOptions: MigrateBuilderOptions,
   allowed: ReadonlySet<MigrationAllow>,
   grants: readonly TargetGrant[],
   profile: MigrationPolicyProfile | undefined,
-  allowPartialApplication: boolean | undefined,
+  history?: ReturnType<typeof createHistoryRecorder>,
 ) {
-  const program = await prepareMigration(
+  const { program, planned } = await prepareMigration(
     executor,
     planningOptions,
     allowed,
@@ -621,7 +632,7 @@ async function preparePermittedMigration(
 
   if (
     program.actions.some((action) => action.transaction === 'forbidden') &&
-    !allowPartialApplication
+    !planningOptions.allowPartialApplication
   )
     throw new MigrationError({
       message:
@@ -631,10 +642,13 @@ async function preparePermittedMigration(
       retryable: false,
     })
 
+  history?.prepared(program, planned)
   return program
 }
 
 type MigrateBuilderOptions = {
+  historyDialect?: Dialect
+  inTransaction?: boolean
   concurrentIndexes?: boolean
   allowPartialApplication?: boolean
   renames?: readonly MigrationColumnRename[]
@@ -659,6 +673,7 @@ type MigrateBuilderOptions = {
       databaseIdentity: string,
       discard: () => void,
       cancel: () => Promise<void>,
+      namespaceContext?: NamespaceContext,
     ) => Promise<T>,
   ) => Promise<T>
   applicationId?: string
@@ -687,6 +702,7 @@ function createMigrateBuilder(options: MigrateBuilderOptions): MigrateBuilder {
   const { migration, runOperation, applicationId, assertCanExecute } = options
   const { schemas, defaultNamespace, migrationOwnership, renames } = options
   const planningOptions = {
+    historyDialect: options.historyDialect,
     schemas,
     migration,
     defaultNamespace,
@@ -717,7 +733,10 @@ function createMigrateBuilder(options: MigrateBuilderOptions): MigrateBuilder {
       operations: new Set(grant.operations),
     }))
 
+  const readers = historyReaders(options)
   const builder: MigrateBuilder = {
+    history: () => runMigrationPreview(readers.history),
+    baseline: () => runMigrationPreview(readers.baseline),
     renameColumn(intent) {
       intents.push({ table: intent.table, from: intent.from, to: intent.to })
       return builder
@@ -797,20 +816,19 @@ async function executeMigration(
   executeOptions: Parameters<MigrateBuilder['execute']>[0],
 ): Promise<void> {
   const { migration, runOperation, applicationId, assertCanExecute } = options
-  const planningOptions = options
-
   const controls = executionControls(executeOptions)
 
   assertMigrationPermission(assertCanExecute)
 
-  const runtime = {
-    success: undefined as MigrationRuntimeSuccess | undefined,
-  }
+  let success: MigrationRuntimeSuccess | undefined
 
   try {
     await runOperation(async (executor, databaseIdentity, discard, cancel) => {
+      const history = createHistoryRecorder(options, databaseIdentity, profile)
+
       const execution = await attempt(() =>
         migration.execute({
+          ...(history ? { history } : {}),
           executor,
           databaseIdentity,
           discard,
@@ -822,25 +840,23 @@ async function executeMigration(
           prepare: () =>
             preparePermittedMigration(
               executor,
-              planningOptions,
+              options,
               allowed,
               grants,
               profile,
-              options.allowPartialApplication,
+              history,
             ),
           /** Checks the same desired schema against the final authoritative catalog. */
-          validate: () =>
-            validateMigrationResult(executor, planningOptions, allowed, grants),
+          validate: () => validateMigrationResult(executor, options, allowed, grants),
         }),
       )
 
       if (!execution.ok) throwAdapterExecutionError(execution.error, discard)
 
-      runtime.success = execution.value
-      return runtime.success
+      success = execution.value
     })
   } catch (cause) {
-    throwExecutionCleanup(cause, runtime.success)
+    throwExecutionCleanup(cause, success)
   }
 }
 
@@ -1056,6 +1072,7 @@ function isDefect(cause: unknown): boolean {
 }
 
 export type {
+  MigrateBuilderOptions,
   MigrationAllow,
   MigrationPolicyProfile,
   MigrationExecuteOptions,
