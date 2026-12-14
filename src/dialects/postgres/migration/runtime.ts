@@ -539,20 +539,28 @@ async function completeHistory(
   )
     return
 
-  const outcome = progress.outcome ?? successfulOutcome(state.committed, state.ddlStarted)
+  const success = successfulOutcome(state.committed, state.ddlStarted)
+  const outcome = progress.outcome ?? success
   const executor = historyExecutor(options, cancellation)
   const facts = historyFacts(progress)
   try {
     // Preserve the known rollback or recovery even if the completion write fails.
     if (primary) await options.history.progress(executor, facts)
 
-    await options.history.complete(executor, {
-      ...facts,
-      outcome,
-      verified: !primary,
-      ...(primary ? { stage: primary.stage } : {}),
-      ...(primary?.actionIndex === undefined ? {} : { actionIndex: primary.actionIndex }),
-    })
+    await options.history.complete(
+      executor,
+      primary
+        ? {
+            ...facts,
+            outcome,
+            verified: false,
+            stage: primary.stage,
+            ...(primary.actionIndex === undefined
+              ? {}
+              : { actionIndex: primary.actionIndex }),
+          }
+        : { ...facts, verified: true, outcome: success },
+    )
   } catch (cause) {
     if (primary) cleanup.push({ stage: 'history', cause })
     else {
