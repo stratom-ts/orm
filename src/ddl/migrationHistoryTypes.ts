@@ -76,8 +76,14 @@ type MigrationBaseline =
     }>
   | Readonly<{
       state: 'uncertain'
-      baseline: MigrationHistoryRun | null
-      compatibility: DesiredSchemaCompatibility | null
+      baseline: MigrationHistoryRun
+      compatibility: DesiredSchemaCompatibility
+      intervening: readonly MigrationHistoryRun[]
+    }>
+  | Readonly<{
+      state: 'uncertain'
+      baseline: null
+      compatibility: null
       intervening: readonly MigrationHistoryRun[]
     }>
 
