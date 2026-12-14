@@ -468,6 +468,7 @@ function migrationExecutionOutcome(
       outcome,
       retryable:
         outcome !== 'unknown' &&
+        primary.stage !== 'history' &&
         (primary.cause instanceof PostgresMigrationCancellationError ||
           (primary.stage === 'lock' &&
             isErrorTag(primary.cause, 'DriverError') &&

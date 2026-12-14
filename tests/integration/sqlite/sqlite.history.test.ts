@@ -2,6 +2,7 @@ import nodeSqliteConnector from 'db0/connectors/node-sqlite'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach } from 'vitest'
 
+import { createDb0NodeSqliteOperationSessionProvider } from '@/dialects/sqlite/operationSession'
 import type { Db } from '@/index'
 import { createDatabase } from '@/index'
 
@@ -26,6 +27,11 @@ afterEach(async () => {
 })
 
 runHistoryContract({
+  reader() {
+    // Allow the other session to commit while this read snapshot remains open.
+    admin.exec('pragma journal_mode=wal')
+    return createDb0NodeSqliteOperationSessionProvider(nodeSqliteConnector({ path }))
+  },
   client(config) {
     const db = createDatabase({ ...config, connector: nodeSqliteConnector({ path }) })
     clients.push(db)

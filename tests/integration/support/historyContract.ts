@@ -1,10 +1,20 @@
 import { number, pipe, string } from 'valibot'
 import { expect, it } from 'vitest'
 
-import type { CreateDatabaseConfig, Db, MigrationHistoryRun } from '@/index'
+import { resolveMigrationBaseline, withHistoryRead } from '@/ddl/migrationHistory'
+import { resolveDialect } from '@/dialects'
+import type {
+  CreateDatabaseConfig,
+  Db,
+  MigrationHistoryRun,
+  OperationSessionDisposition,
+  OperationSessionProvider,
+} from '@/index'
 import { column, defineTable, desiredSchemaChecksum } from '@/index'
+import type { Executor } from '@/query'
 
 type HistoryFixture = {
+  reader: () => OperationSessionProvider
   client: (config: Omit<CreateDatabaseConfig, 'connector'>) => Db
   stored: () => Promise<unknown[]>
   resetTable: () => Promise<void>
@@ -20,6 +30,59 @@ async function historyRuns(db: Db): Promise<readonly MigrationHistoryRun[]> {
   if (result.state !== 'ready') throw new Error('Expected readable migration history')
 
   return result.runs
+}
+
+function registerPinnedRead({ client, reader }: HistoryFixture) {
+  it('should resolve a baseline at the preceding catalog read even across a concurrent commit', async () => {
+    const provider = reader()
+    const writer = client(defaults)
+    await writer.runMigrations()
+    const [first] = await historyRuns(writer)
+    const { snapshot } = first.request
+    const lease = await provider.open()
+    const session = {
+      dialect: resolveDialect(snapshot.dialect),
+      databaseIdentity: lease.identity.database,
+    }
+
+    const executor: Executor = {
+      execute: (query) => lease.query(query),
+      run: (query) => lease.run(query),
+    }
+
+    const release: { disposition: OperationSessionDisposition } = { disposition: 'reuse' }
+    try {
+      const result = await withHistoryRead(
+        executor,
+        session,
+        () => {
+          release.disposition = 'discard'
+        },
+        false,
+        async () => {
+          await executor.execute({ sql: 'select count(*) from accounts', params: [] })
+          await writer.runMigrations()
+          return resolveMigrationBaseline(executor, session, snapshot)
+        },
+      )
+
+      expect(result).toMatchObject({
+        state: 'verified',
+        baseline: { runId: first.runId },
+      })
+
+      expect(await writer.migrate().baseline()).toMatchObject({
+        state: 'verified',
+        baseline: { ordinal: '2' },
+      })
+    } finally {
+      try {
+        await lease.release(release.disposition)
+      } finally {
+        await provider.close()
+      }
+    }
+  })
 }
 
 function registerAdoption({ client }: HistoryFixture) {
@@ -185,6 +248,7 @@ function registerRedaction({ client, stored }: HistoryFixture) {
 }
 
 export function runHistoryContract(fixture: HistoryFixture) {
+  registerPinnedRead(fixture)
   registerAdoption(fixture)
   registerScopes(fixture)
   registerInvalidEvidence(fixture)

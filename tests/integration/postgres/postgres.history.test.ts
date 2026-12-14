@@ -2,7 +2,7 @@ import postgresql from 'db0/connectors/postgresql'
 import { afterEach } from 'vitest'
 
 import type { Db } from '@/index'
-import { createDatabase } from '@/index'
+import { createDatabase, createDb0PostgresOperationSessionProvider } from '@/index'
 
 import { runHistoryContract } from '../support/historyContract'
 
@@ -16,6 +16,8 @@ afterEach(async () => {
 })
 
 runHistoryContract({
+  reader: () =>
+    createDb0PostgresOperationSessionProvider(postgresql({ url: fixture.url() })),
   client(config) {
     const db = createDatabase({
       ...config,

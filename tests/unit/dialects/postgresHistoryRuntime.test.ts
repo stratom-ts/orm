@@ -61,9 +61,10 @@ function fixture(program: MigrationProgram = atomic) {
     complete: vi.fn<MigrationHistoryRecorder['complete']>().mockResolvedValue(undefined),
   }
 
-  const execute = () =>
+  const execute = (signal?: AbortSignal) =>
     executePostgresMigration({
       executor,
+      signal,
       discard,
       prepare,
       validate,
@@ -186,6 +187,27 @@ function registerCompletionFailure() {
   )
 }
 
+function registerCancelledCompletion() {
+  it('should not suggest retrying after cancellation during audit completion', async () => {
+    const test = fixture()
+    const controller = new AbortController()
+    test.history.complete.mockImplementation(async (executor) => {
+      controller.abort()
+      await executor.run({ sql: 'unexpected history write', params: [] })
+    })
+
+    await expect(test.execute(controller.signal)).rejects.toMatchObject({
+      stage: 'history',
+      outcome: 'applied',
+      retryable: false,
+      completedActions: [{ actionIndex: 0 }],
+    })
+
+    expect(test.discard).toHaveBeenCalledOnce()
+    expect(test.calls.at(-1)).toBe('commit')
+  })
+}
+
 function registerValidationFailure() {
   it('should retain application validation and rollback evidence when audit completion also fails', async () => {
     const test = fixture()
@@ -289,6 +311,7 @@ describe('PostgreSQL history runtime', () => {
   registerChangedProgram()
   registerLostCommit()
   registerCompletionFailure()
+  registerCancelledCompletion()
   registerValidationFailure()
   registerLostRollback()
   registerProgressFailure()
