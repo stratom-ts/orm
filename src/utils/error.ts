@@ -245,20 +245,24 @@ class MigrationError extends TaggedError('MigrationError')<{
 }> {}
 
 /** Observable stage at which migration execution stopped. */
-type MigrationExecutionStage =
-  | 'lock'
-  | 'transaction'
-  | 'introspection'
-  | 'planning'
-  | 'permission'
-  | 'lowering'
-  | 'precondition'
-  | 'ddl'
-  | 'validation'
-  | 'commit'
-  | 'rollback'
-  | 'unlock'
-  | 'sessionCleanup'
+const migrationExecutionStages = [
+  'history',
+  'lock',
+  'transaction',
+  'introspection',
+  'planning',
+  'permission',
+  'lowering',
+  'precondition',
+  'ddl',
+  'validation',
+  'commit',
+  'rollback',
+  'unlock',
+  'sessionCleanup',
+] as const
+
+type MigrationExecutionStage = (typeof migrationExecutionStages)[number]
 
 /** Database effect known after a migration execution attempt. */
 type MigrationExecutionOutcome =
@@ -270,7 +274,7 @@ type MigrationExecutionOutcome =
 
 /** Secondary cleanup failure retained without replacing the primary cause. */
 type MigrationCleanupFailure = Readonly<{
-  stage: 'rollback' | 'unlock' | 'sessionCleanup'
+  stage: 'rollback' | 'unlock' | 'sessionCleanup' | 'history'
   cause: unknown
 }>
 
@@ -508,6 +512,7 @@ export type {
 }
 
 export {
+  migrationExecutionStages,
   attempt,
   attemptSync,
   TaggedError,

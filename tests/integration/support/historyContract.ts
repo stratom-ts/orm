@@ -1,0 +1,193 @@
+import { number, pipe, string } from 'valibot'
+import { expect, it } from 'vitest'
+
+import type { CreateDatabaseConfig, Db, MigrationHistoryRun } from '@/index'
+import { column, defineTable, desiredSchemaChecksum } from '@/index'
+
+type HistoryFixture = {
+  client: (config: Omit<CreateDatabaseConfig, 'connector'>) => Db
+  stored: () => Promise<unknown[]>
+  resetTable: () => Promise<void>
+  replaceLatest: (request: string, completion: string) => Promise<void>
+}
+
+const account = defineTable('accounts', { id: string() }, { primaryKey: 'id' })
+const defaults = { schemas: [account], migrationHistory: true }
+
+async function historyRuns(db: Db): Promise<readonly MigrationHistoryRun[]> {
+  const result = await db.migrate().history()
+
+  if (result.state !== 'ready') throw new Error('Expected readable migration history')
+
+  return result.runs
+}
+
+function registerAdoption({ client }: HistoryFixture) {
+  it('should leave storage absent on preview, disabled execution and read-only inspection', async () => {
+    const ordinary = client({ schemas: [account] })
+    const db = client(defaults)
+    expect(await ordinary.migrate().history()).toEqual({ state: 'disabled' })
+    await ordinary.runMigrations()
+    expect(await db.migrate().plan()).toEqual({ steps: [] })
+    expect(await db.migrate().dryRun()).toMatchObject({ actions: [] })
+    expect(await db.migrate().baseline()).toEqual({ state: 'missing' })
+    expect(await db.migrate().history()).toEqual({ state: 'missing' })
+
+    await db.migrate().policy('expand-only').execute()
+    await db.runMigrations()
+    const runs = await historyRuns(db)
+    expect(runs).toHaveLength(2)
+    expect(runs[0].request.policy).toBe('expand-only')
+    expect(runs[0].runId).not.toBe(runs[1].runId)
+
+    for (const run of runs) {
+      expect(run.completion).toMatchObject({ verified: true, outcome: 'unchanged' })
+      expect(run.request.plan.steps).toEqual([])
+
+      expect(run.request.desiredChecksum).toBe(
+        desiredSchemaChecksum(run.request.snapshot),
+      )
+    }
+
+    await db.transaction(async (tx) => {
+      expect(await tx.migrate().baseline()).toMatchObject({
+        state: 'verified',
+        baseline: { runId: runs[1].runId },
+      })
+    })
+
+    expect(await historyRuns(db)).toEqual(runs)
+  })
+}
+
+function registerScopes({ client, replaceLatest }: HistoryFixture) {
+  it('should never reach past an incompatible newer success or share another application’s history', async () => {
+    const db = client(defaults)
+    await db.runMigrations()
+    const additive = client({
+      ...defaults,
+      migrationOwnership: [{ kind: 'relation', relation: account, shape: 'additive' }],
+    })
+
+    await additive.runMigrations()
+    const runs = await historyRuns(db)
+    expect(await db.migrate().baseline()).toMatchObject({
+      state: 'incompatible',
+      reason: 'scope',
+      runId: runs[1].runId,
+      compatibility: { reasons: ['ownership'] },
+    })
+
+    const isolated = client({ ...defaults, applicationId: 'isolated' })
+    expect(await isolated.migrate().baseline()).toEqual({ state: 'missing' })
+    await isolated.runMigrations()
+    expect(await historyRuns(isolated)).toHaveLength(1)
+    expect(await historyRuns(db)).toHaveLength(2)
+    await replaceLatest('invalid', 'invalid')
+
+    expect(await db.migrate().baseline()).toEqual({
+      state: 'unavailable',
+      reason: 'invalidRecord',
+    })
+
+    expect(await db.migrate().history()).toEqual({
+      state: 'unavailable',
+      reason: 'invalidRecord',
+    })
+
+    expect((await isolated.migrate().baseline()).state).toBe('verified')
+  })
+}
+
+function registerInvalidEvidence({ client, replaceLatest, stored }: HistoryFixture) {
+  it('should reject newer formats and contradictory completions without reviving an earlier success', async () => {
+    const db = client(defaults)
+    await db.runMigrations()
+    await db.runMigrations()
+    const { request, completion } = (await stored())[1] as {
+      request: string
+      completion: string
+    }
+
+    const wire = JSON.parse(request) as { snapshot: string }
+
+    for (const document of [
+      { ...wire, formatVersion: 2 },
+      { ...wire, snapshot: JSON.stringify({ formatVersion: 2 }) },
+    ]) {
+      await replaceLatest(JSON.stringify(document), completion)
+
+      expect(await db.migrate().baseline()).toEqual({
+        state: 'incompatible',
+        reason: 'format',
+      })
+    }
+
+    await replaceLatest(request, completion.replace('unchanged', 'applied'))
+
+    expect(await db.migrate().baseline()).toEqual({
+      state: 'unavailable',
+      reason: 'invalidRecord',
+    })
+  })
+}
+
+function registerChecksums({ client, resetTable }: HistoryFixture) {
+  it('should separate target-only plan checksums from declared table definitions', async () => {
+    const db = client(defaults)
+    await db.runMigrations()
+    await resetTable()
+    const changed = defineTable(
+      'accounts',
+      { id: string(), quantity: number() },
+      { primaryKey: 'id' },
+    )
+
+    const next = client({ ...defaults, schemas: [changed] })
+    expect((await next.migrate().baseline()).state).toBe('verified')
+    await next.migrate().policy('expand-only').execute()
+    const [first, second] = await historyRuns(next)
+    expect(first.request.plan.steps).toMatchObject([{ kind: 'create_table' }])
+    expect(first.request.planChecksum).toBe(second.request.planChecksum)
+    expect(first.request.desiredChecksum).not.toBe(second.request.desiredChecksum)
+    expect(second.request.actions[0].sourceStepIndexes).toEqual([0])
+  })
+}
+
+function registerRedaction({ client, stored }: HistoryFixture) {
+  it('should strip default literals and physical SQL from persisted requests and public reads', async () => {
+    const secret = 'private-canary-32872'
+    const token = pipe(
+      string(),
+      column({ databaseDefault: { kind: 'literal', value: secret } }),
+    )
+
+    const changed = defineTable('accounts', { id: string(), token }, { primaryKey: 'id' })
+    const original = client(defaults)
+    await original.runMigrations()
+    const db = client({ ...defaults, schemas: [changed] })
+    await db.runMigrations()
+    const runs = await historyRuns(db)
+    const baseline = await db.migrate().baseline()
+    expect(baseline).toMatchObject({
+      state: 'verified',
+      compatibility: { comparison: 'unavailable', reasons: ['redactedDefault'] },
+    })
+
+    expect(runs[1].request.plan.steps).toMatchObject([
+      { kind: 'add_column', databaseDefault: { kind: 'redacted' } },
+    ])
+
+    const observed = JSON.stringify([await stored(), runs, baseline])
+    expect(observed).not.toContain(secret)
+    expect(observed).not.toMatch(/alter table|create table|params|statements/i)
+  })
+}
+
+export function runHistoryContract(fixture: HistoryFixture) {
+  registerAdoption(fixture)
+  registerScopes(fixture)
+  registerInvalidEvidence(fixture)
+  registerChecksums(fixture)
+  registerRedaction(fixture)
+}

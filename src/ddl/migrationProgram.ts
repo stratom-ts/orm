@@ -1,8 +1,13 @@
 import type { CatalogIntrospector } from '@/dialects/catalog'
 import type { CompiledQuery } from '@/dialects/types'
 import type { CanonicalRelationIdentity } from '@/migrations/canonicalRelationIdentity'
+import type { HistoryStorage } from '@/migrations/history/storage'
 import type { Executor } from '@/query'
-import type { MigrationError } from '@/utils/error'
+import type {
+  MigrationError,
+  MigrationExecutionOutcome,
+  MigrationExecutionStage,
+} from '@/utils/error'
 
 import type {
   MigrationPlanningContext,
@@ -170,8 +175,34 @@ export type MigrationLoweringResult =
   | Readonly<{ program: MigrationProgram; issues?: never }>
   | Readonly<{ issues: readonly MigrationCapabilityIssue[]; program?: never }>
 
+/** Physical indexes always refer to the originally approved program. */
+export type MigrationHistoryProgress = Readonly<{
+  completedActions?: readonly number[]
+  rolledBackActions?: readonly number[]
+  uncertainActions?: readonly number[]
+  recovery?: MigrationError['recovery']
+}>
+
+export type MigrationHistoryCompletion = MigrationHistoryProgress &
+  Readonly<{
+    verified: boolean
+    outcome: MigrationExecutionOutcome
+    stage?: MigrationExecutionStage
+    actionIndex?: number
+  }>
+
+/** Bound to one invocation. The runtime controls safe session and transaction boundaries. */
+export type MigrationHistoryRecorder = Readonly<{
+  reserve(executor: Executor, program: MigrationProgram): Promise<void>
+  assertPrepared(program: MigrationProgram): void
+  isCurrent(executor: Executor): Promise<boolean>
+  progress(executor: Executor, facts: MigrationHistoryProgress): Promise<void>
+  complete(executor: Executor, facts: MigrationHistoryCompletion): Promise<void>
+}>
+
 /** Inputs owned by a dialect runtime for one coordinated migration execution. */
 export type MigrationRuntimeOptions = Readonly<{
+  history?: MigrationHistoryRecorder
   executor: Executor
   databaseIdentity: string
   applicationId?: string
@@ -208,6 +239,8 @@ export type MigrationRuntimeSuccess = Readonly<{
  * database semantics only through this interface.
  */
 export type DialectMigrationAdapter = Readonly<{
+  /** Optional, private storage and consistent read transaction for this dialect. */
+  history?: Readonly<{ storage: HistoryStorage; beginRead: CompiledQuery }>
   /** Pure planning policies bound by this selected dialect member. */
   planning: MigrationPlanningContext
 

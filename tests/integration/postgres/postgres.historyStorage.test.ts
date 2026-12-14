@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import { Client } from 'pg'
-import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
+import type { Client } from 'pg'
+import { afterEach, beforeEach, expect, it } from 'vitest'
 
 import type { PostgresMigrationRuntimeOptions } from '@/dialects/postgres/migration/coordination'
 import {
@@ -17,62 +16,23 @@ import type { Executor } from '@/query'
 import { deferred } from '../../helpers/deferredPromise'
 import { exerciseHistoryStorage } from '../../helpers/historyStorage'
 
-import { waitForPostgres } from './postgres.setup'
-import { createAdminClient } from './postgresIntegration'
+import { useHistoryDatabase } from './postgresHistoryDatabase'
 
-// The history schema has a fixed database-wide address, shared by all application IDs.
-const database = `stratom_history_${randomUUID().replaceAll('-', '')}`
+const fixture = useHistoryDatabase()
+const { database } = fixture
 const scope = historyScopeKey({ dialect: 'postgresql', database })
 let first: Client
 let second: Client
 
-async function connectIsolated(client: Client) {
-  await client.connect()
-  const result = await client.query<{ name: string }>('select current_database() as name')
-
-  if (result.rows[0].name !== database) throw new Error('Expected isolated test database')
-}
-
-beforeAll(async () => {
-  await waitForPostgres()
-  const admin = await createAdminClient()
-  const url = new URL(process.env.POSTGRESQL_URL!)
-  url.pathname = '/' + database
-  first = new Client({ connectionString: url.href })
-  second = new Client({ connectionString: url.href })
-  let created = false
-  const close = async () => {
-    try {
-      await Promise.all([first.end(), second.end()])
-
-      if (created) await admin.query(`drop database "${database}"`)
-    } finally {
-      await admin.end()
-    }
-  }
-
-  try {
-    await admin.query(`create database "${database}"`)
-    created = true
-
-    await connectIsolated(first)
-    await connectIsolated(second)
-  } catch (error) {
-    await close()
-    throw error
-  }
-
-  return close
-})
-
 beforeEach(async () => {
+  first = fixture.first()
+  second = fixture.second()
   for (const client of [first, second])
     await client.query('begin isolation level read committed')
 })
 
 afterEach(async () => {
   for (const client of [first, second]) await client.query('rollback')
-  await first.query('drop schema if exists _stratom_history cascade')
 })
 
 function runtime(

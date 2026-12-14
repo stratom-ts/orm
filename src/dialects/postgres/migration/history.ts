@@ -17,7 +17,8 @@ import {
 } from './coordination'
 
 const schema = '_stratom_history'
-const table = `"${schema}"."runs"`
+const relation = 'runs'
+const table = `"${schema}"."${relation}"`
 const marker = 'stratom:history:v1'
 
 const bootstrap = [
@@ -67,15 +68,19 @@ const inspectSql = `
            select count(*) = 1 and bool_and(
              i.indisprimary and i.indisvalid and i.indisready and i.indimmediate
              and i.indnatts = 1 and i.indkey[0] = 1
+             and k.relname = 'runs_pkey'
            )
-           from pg_catalog.pg_index i where i.indrelid = t.oid
+           from pg_catalog.pg_index i join pg_catalog.pg_class k on k.oid = i.indexrelid
+           where i.indrelid = t.oid
          )
          and exists (
            select from pg_catalog.pg_depend d
            join pg_catalog.pg_sequence s on s.seqrelid = d.objid
+           join pg_catalog.pg_class q on q.oid = s.seqrelid
            where d.classid = 'pg_catalog.pg_class'::regclass
              and d.refclassid = 'pg_catalog.pg_class'::regclass
              and d.refobjid = t.oid and d.refobjsubid = 1 and d.deptype = 'i'
+             and q.relname = 'runs_ordinal_seq' and q.relnamespace = n.oid
              and s.seqincrement = 1 and s.seqcache = 1 and not s.seqcycle
              and s.seqstart = 1 and s.seqmin = 1 and s.seqmax = 9223372036854775807
          ) as valid
@@ -85,13 +90,15 @@ const inspectSql = `
 `
 
 /** A pre-existing namespace alone is a collision, even if it is empty. */
-async function inspect(executor: Executor): Promise<HistoryStorageState> {
+async function inspectPostgresHistoryOwnership(
+  executor: Pick<Executor, 'execute'>,
+): Promise<{ state: HistoryStorageState; marked: boolean }> {
   const rows = await executor.execute(
     { sql: inspectSql, params: [schema] },
     { source: 'catalog' },
   )
 
-  if (!rows.length) return 'missing'
+  if (!rows.length) return { state: 'missing', marked: false }
 
   const row = rows[0] as {
     namespace_marker?: unknown
@@ -100,14 +107,26 @@ async function inspect(executor: Executor): Promise<HistoryStorageState> {
   } | null
 
   const version = row?.namespace_marker
+  const marked = [version, row?.table_marker].some(
+    (value) => typeof value === 'string' && value.startsWith('stratom:history:'),
+  )
 
   if (rows.length !== 1 || typeof version !== 'string' || version !== row?.table_marker)
-    return 'collision'
+    return { state: 'collision', marked }
 
   if (version !== marker)
-    return /^stratom:history:v[0-9]+$/.test(version) ? 'incompatible' : 'collision'
+    return {
+      state: /^stratom:history:v[0-9]+$/.test(version) ? 'incompatible' : 'collision',
+      marked,
+    }
 
-  return row.valid === true ? 'ready' : 'collision'
+  return { state: row.valid === true ? 'ready' : 'collision', marked }
+}
+
+async function inspect(
+  executor: Pick<Executor, 'execute'>,
+): Promise<HistoryStorageState> {
+  return (await inspectPostgresHistoryOwnership(executor)).state
 }
 
 const postgresHistoryStorage: HistoryStorage = createHistoryStorage({
@@ -234,4 +253,10 @@ async function initializePostgresHistory(
   assertHistoryStorageReady(await call(() => inspect(executor)))
 }
 
-export { initializePostgresHistory, postgresHistoryStorage }
+export {
+  initializePostgresHistory,
+  inspectPostgresHistoryOwnership,
+  postgresHistoryStorage,
+  schema as postgresHistorySchema,
+  relation as postgresHistoryTableName,
+}

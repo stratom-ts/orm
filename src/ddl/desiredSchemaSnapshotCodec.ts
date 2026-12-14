@@ -206,6 +206,11 @@ function desiredSchemaChecksum(snapshot: DesiredSchemaSnapshot): string {
 }
 
 export {
+  identifier,
+  relation,
+  resolvedNamespace,
+  databaseDefault,
+  action,
   validateSnapshotNamespaceContext,
   validateDesiredSchemaSnapshot,
   serializeDesiredSchemaSnapshot,

@@ -359,10 +359,7 @@ async function releaseCancelledLocks(
     canonicalIdentity: string
   }>[],
   options: PostgresMigrationRuntimeOptions,
-  cleanupFailures: Readonly<{
-    stage: 'rollback' | 'unlock' | 'sessionCleanup'
-    cause: unknown
-  }>[],
+  cleanupFailures: MigrationCleanupFailure[],
   sessionCancelled: boolean,
 ) {
   const releasable = state.sessionUncertain ? [] : [...acquired].reverse()

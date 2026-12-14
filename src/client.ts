@@ -205,10 +205,12 @@ type CreateDatabaseConfig<
   defaultNamespace?: readonly NamespaceIdentifierInput[]
   /** Explicit provider for a custom connector. It owns its sessions and shutdown. */
   operationSessionProvider?: OperationSessionProvider
-  /** Stable application identity for future application-scoped migration coordination. */
+  /** Stable application identity for migration coordination and history. */
   applicationId?: string
   /** Optional explicit migration authority beyond exact complete registered relations. */
   migrationOwnership?: readonly MigrationOwnershipDeclaration[]
+  /** Record acknowledged migrations and allow reads of this application's history. */
+  migrationHistory?: boolean
   /**
    * Global JS↔SQL value mapping overrides (applied after column metadata,
    * before dialect defaults when column overrides are absent).
@@ -711,6 +713,9 @@ function createClientMigration(
   ensureClientOpen()
   return createMigrateBuilder({
     schemas: config.schemas,
+    ...(config.migrationHistory === true
+      ? { historyDialect: dialect, inTransaction: !!transactionScope }
+      : {}),
     migration: clientMigrationAdapter(dialect, config.map, columnNames),
     runOperation: createMigrationRunner(
       coordinator,
@@ -1569,13 +1574,20 @@ function createMigrationRunner(
         transactionScope.operation.identity.database,
         transactionScope.operation.discard,
         transactionScope.operation.cancel,
+        transactionScope.operation.identity.namespaceContext,
       )
     }
 
     ensureOpen()
     return coordinator.run(
       ({ executor, identity, discard, cancel }) =>
-        operation(executor, identity.database, discard, cancel),
+        operation(
+          executor,
+          identity.database,
+          discard,
+          cancel,
+          identity.namespaceContext,
+        ),
       tracing,
     )
   }

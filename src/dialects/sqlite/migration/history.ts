@@ -24,7 +24,9 @@ const definition = `(
 const storedDefinition = `CREATE TABLE ${quoteSqliteIdentifier(sqliteHistoryTableName)} ${definition}`
 
 /** TEMP triggers can intercept writes even when the target is explicitly qualified. */
-async function hasTemporaryTrigger(executor: Executor): Promise<boolean> {
+async function hasTemporaryTrigger(
+  executor: Pick<Executor, 'execute'>,
+): Promise<boolean> {
   const databases = await executor.execute(
     { sql: 'pragma database_list', params: [] },
     { source: 'catalog' },
@@ -45,7 +47,9 @@ async function hasTemporaryTrigger(executor: Executor): Promise<boolean> {
 }
 
 /** Proves the complete table declaration and rules out every attached index or trigger. */
-async function inspect(executor: Executor): Promise<HistoryStorageState> {
+async function inspect(
+  executor: Pick<Executor, 'execute'>,
+): Promise<HistoryStorageState> {
   const rows = await executor.execute(
     {
       sql: 'select type, name, tbl_name, sql from main.sqlite_schema where name = ? collate nocase or tbl_name = ? collate nocase',
@@ -54,6 +58,14 @@ async function inspect(executor: Executor): Promise<HistoryStorageState> {
     { source: 'catalog' },
   )
 
+  return inspectSqliteHistoryRows(executor, rows)
+}
+
+/** Catalog observation supplies its own consistency-checked main.sqlite_schema rows. */
+async function inspectSqliteHistoryRows(
+  executor: Pick<Executor, 'execute'>,
+  rows: readonly unknown[],
+): Promise<HistoryStorageState> {
   if (rows.length === 0) return 'missing'
 
   const row = rows[0] as Record<string, unknown>
@@ -107,4 +119,9 @@ async function initializeSqliteHistory(executor: Executor): Promise<void> {
   assertHistoryStorageReady(state)
 }
 
-export { initializeSqliteHistory, sqliteHistoryStorage, sqliteHistoryTableName }
+export {
+  initializeSqliteHistory,
+  inspectSqliteHistoryRows,
+  sqliteHistoryStorage,
+  sqliteHistoryTableName,
+}

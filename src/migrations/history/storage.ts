@@ -40,7 +40,7 @@ type StorageDialect = Readonly<{
   reserveSql: string
   /** Bind the document, scope key, ordinal and run ID. Only pending rows may change. */
   updateSql(field: 'progress' | 'completion'): string
-  inspect(executor: Executor): Promise<HistoryStorageState>
+  inspect(executor: Pick<Executor, 'execute'>): Promise<HistoryStorageState>
 }>
 
 /**
@@ -91,8 +91,10 @@ function assertHistoryStorageReady(state: HistoryStorageState): void {
   throw new MigrationError({ message: `Migration history storage ${reasons[state]}` })
 }
 
+class InvalidHistoryRecordError extends MigrationError {}
+
 function storageError(): MigrationError {
-  return new MigrationError({ message: 'Invalid migration history record' })
+  return new InvalidHistoryRecordError({ message: 'Invalid migration history record' })
 }
 
 function ordinalOf(row: unknown): string {
@@ -213,5 +215,10 @@ function createHistoryStorage(dialect: StorageDialect): HistoryStorage {
   }
 }
 
-export type { HistoryStorage, HistoryStorageState, HistoryReservation }
-export { assertHistoryStorageReady, createHistoryStorage, historyScopeKey }
+export type { HistoryStorage, HistoryStorageState, HistoryReservation, StoredRun }
+export {
+  assertHistoryStorageReady,
+  createHistoryStorage,
+  historyScopeKey,
+  InvalidHistoryRecordError,
+}

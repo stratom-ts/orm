@@ -1143,6 +1143,7 @@ const MEMBER_UNIT_CONCERNS: Readonly<Record<string, string>> = {
   DefaultLogicalTypes: 'default logical types',
   DefaultNormalization: 'default normalization',
   DesiredSchema: 'desired schema',
+  HistoryRuntime: 'history runtime',
   LiteralInference: 'literal inference',
   Mapping: 'mapping',
   Migration: 'migration',
