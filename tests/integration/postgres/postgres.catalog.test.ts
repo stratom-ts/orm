@@ -2,6 +2,8 @@ import type { Client, QueryResult } from 'pg'
 import { integer, nullable, number, pipe, string } from 'valibot'
 import { beforeAll, describe, expect, it } from 'vitest'
 
+import { driftCatalogRequest } from '@/ddl/driftScope'
+import { compareSchemaDrift } from '@/ddl/schemaDrift'
 import type {
   CatalogFact,
   CatalogNamespace,
@@ -10,8 +12,14 @@ import type {
   CatalogSnapshot,
   CatalogTable,
 } from '@/dialects/catalog'
-import type { CanonicalNamespaceSegment } from '@/index'
-import { column, defineTable, postgresDialect, reference } from '@/index'
+import type { CanonicalNamespaceSegment, DesiredSchemaSnapshot } from '@/index'
+import {
+  column,
+  createDesiredSchemaSnapshot,
+  defineTable,
+  postgresDialect,
+  reference,
+} from '@/index'
 import { createCatalogRequest } from '@/migrations/migrationOwnership'
 
 import { waitForPostgres } from './postgres.setup'
@@ -231,6 +239,74 @@ describe('PostgreSQL catalog column collations', () => {
         { columns: ['a'], semantics: { state: 'present' } },
       ])
     })
+  })
+})
+
+async function readDrift(admin: Client, baseline: DesiredSchemaSnapshot) {
+  const catalog = await postgresDialect.catalog.introspectCatalog(
+    {
+      execute: async ({ sql, params }) =>
+        (await admin.query<Record<string, unknown>>(sql, [...params])).rows,
+    },
+    driftCatalogRequest(baseline),
+  )
+
+  return compareSchemaDrift(baseline, catalog)
+}
+
+it('should compare PostgreSQL baseline members independently of the current plan', async () => {
+  await waitForPostgres()
+  const Users = defineTable(
+    'users',
+    { id: string(), email: string() },
+    { primaryKey: 'id' },
+  )
+
+  const Current = defineTable('users', { id: string() }, { primaryKey: 'id' })
+  await withPostgresDatabase([Users], async ({ db, createDatabase, schema, admin }) => {
+    await db.migrate().execute()
+    const current = createDatabase([Current])
+    await admin.query(`set search_path to ${quoteIdentifier(schema)}`)
+    const database = await admin.query<{ name: string }>(
+      'select current_database() as name',
+    )
+
+    const baseline = createDesiredSchemaSnapshot({
+      dialect: 'postgresql',
+      schemas: [Users],
+      namespaceContext: {
+        writableDefault: [
+          { role: 'database', spelling: database.rows[0].name },
+          { role: 'schema', spelling: schema },
+        ],
+      },
+    })
+
+    expect(await readDrift(admin, baseline)).toEqual({
+      status: 'complete',
+      differences: [],
+      issues: [],
+    })
+
+    await admin.query("alter table users alter column email set default 'private'")
+    const result = await readDrift(admin, baseline)
+    expect(result.differences).toMatchObject([
+      { property: 'databaseDefault', kind: 'changed' },
+    ])
+
+    expect(JSON.stringify(result)).not.toContain('private')
+
+    expect((await current.migrate().plan()).steps).toMatchObject([
+      { kind: 'drop_column' },
+    ])
+
+    await admin.query('alter table users drop column email')
+
+    expect((await readDrift(admin, baseline)).differences).toMatchObject([
+      { property: 'column', kind: 'missing' },
+    ])
+
+    expect((await current.migrate().plan()).steps).toEqual([])
   })
 })
 

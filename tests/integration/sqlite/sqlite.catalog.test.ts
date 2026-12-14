@@ -1,11 +1,15 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { integer, number, pipe, string } from 'valibot'
 import { describe, expect, it } from 'vitest'
 
+import { driftCatalogRequest } from '@/ddl/driftScope'
 import { planMigration } from '@/ddl/migrationPlan'
+import { compareSchemaDrift } from '@/ddl/schemaDrift'
 import type { CatalogRelation, CatalogSnapshot, CatalogTable } from '@/dialects'
 import type { CatalogExecutor } from '@/dialects/catalog'
 import { sqliteCatalog } from '@/dialects/sqlite/catalog'
 import { sqliteDialect } from '@/dialects/sqlite/dialect'
+import { createDesiredSchemaSnapshot, defineTable } from '@/index'
 import { InvariantError } from '@/utils/error'
 
 const observesARealSQLiteCatalogWithCanonicalIdentitiesAndRowidGenerationData = `
@@ -1011,6 +1015,55 @@ function createNodeSqliteExecutor(database: DatabaseSync): CatalogExecutor {
       ),
   }
 }
+
+it('should compare original SQLite names, rowid aliases and stored values without exposing literals', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const database = new DatabaseSync(':memory:')
+  const Users = defineTable(
+    'users',
+    { id: pipe(number(), integer()), email: string() },
+    { primaryKey: 'id', indexes: [{ columns: ['email'] }] },
+  )
+
+  const baseline = createDesiredSchemaSnapshot({
+    dialect: 'sqlite',
+    namespaceContext: { writableDefault: [{ role: 'database', spelling: 'main' }] },
+    schemas: [Users],
+  })
+
+  const observe = async () => {
+    const catalog = await sqliteCatalog.introspectCatalog(
+      createNodeSqliteExecutor(database),
+      driftCatalogRequest(baseline),
+    )
+
+    return compareSchemaDrift(baseline, catalog)
+  }
+
+  try {
+    database.exec(`create table Users (id INTEGER primary key, EMAIL text not null);
+      create index legacy on Users(EMAIL);`)
+
+    expect(await observe()).toEqual({ status: 'complete', differences: [], issues: [] })
+
+    database.exec(`drop table Users;
+      create table users (id INT not null primary key, email text not null default 'secret');
+      create index legacy on users(email);`)
+
+    const result = await observe()
+    expect(result).toMatchObject({
+      status: 'complete',
+      differences: [
+        { property: 'databaseDefault', kind: 'changed' },
+        { property: 'generation', kind: 'changed' },
+      ],
+    })
+
+    expect(JSON.stringify(result)).not.toContain('secret')
+  } finally {
+    database.close()
+  }
+})
 
 it('should deduplicate physical reservations and preserve ASCII-folded and Unicode name order', async () => {
   const { DatabaseSync } = await import('node:sqlite')

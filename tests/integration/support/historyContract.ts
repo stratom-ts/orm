@@ -6,6 +6,7 @@ import { resolveDialect } from '@/dialects'
 import type {
   CreateDatabaseConfig,
   Db,
+  MigrationBaseline,
   MigrationHistoryRun,
   OperationSessionDisposition,
   OperationSessionProvider,
@@ -30,6 +31,15 @@ async function historyRuns(db: Db): Promise<readonly MigrationHistoryRun[]> {
   if (result.state !== 'ready') throw new Error('Expected readable migration history')
 
   return result.runs
+}
+
+async function expectUnavailableReport(db: Db, baseline: MigrationBaseline) {
+  await expect(db.migrate().report()).resolves.toMatchObject({
+    status: 'unavailable',
+    baseline,
+    declared: null,
+    drift: null,
+  })
 }
 
 function registerPinnedRead({ client, reader }: HistoryFixture) {
@@ -134,13 +144,15 @@ function registerScopes({ client, replaceLatest }: HistoryFixture) {
 
     await additive.runMigrations()
     const runs = await historyRuns(db)
-    expect(await db.migrate().baseline()).toMatchObject({
+    const incompatible = await db.migrate().baseline()
+    expect(incompatible).toMatchObject({
       state: 'incompatible',
       reason: 'scope',
       runId: runs[1].runId,
       compatibility: { reasons: ['ownership'] },
     })
 
+    await expectUnavailableReport(db, incompatible)
     const isolated = client({ ...defaults, applicationId: 'isolated' })
     expect(await isolated.migrate().baseline()).toEqual({ state: 'missing' })
     await isolated.runMigrations()
@@ -215,18 +227,24 @@ function registerInvalidEvidence({ client, replaceLatest, stored }: HistoryFixtu
     ]) {
       await replaceLatest(JSON.stringify(document), completion)
 
-      expect(await db.migrate().baseline()).toEqual({
+      const incompatible = await db.migrate().baseline()
+      expect(incompatible).toEqual({
         state: 'incompatible',
         reason: 'format',
       })
+
+      await expectUnavailableReport(db, incompatible)
     }
 
     await replaceLatest(request, completion.replace('unchanged', 'applied'))
 
-    expect(await db.migrate().baseline()).toEqual({
+    const invalid = await db.migrate().baseline()
+    expect(invalid).toEqual({
       state: 'unavailable',
       reason: 'invalidRecord',
     })
+
+    await expectUnavailableReport(db, invalid)
   })
 }
 

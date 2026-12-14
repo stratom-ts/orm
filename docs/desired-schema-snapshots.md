@@ -6,12 +6,13 @@ normalized storage type changes, the desired schema checksum changes too.
 
 ## Capture and store a declaration
 
-All five functions are synchronous exports from `@stratom/orm`. The caller owns
+The snapshot functions are synchronous exports from `@stratom/orm`. The caller owns
 file or database storage. The following example uses a file.
 
 ```typescript
 import {
   checkDesiredSchemaCompatibility,
+  compareDesiredSchemas,
   createDesiredSchemaSnapshot,
   defineTable,
   desiredSchemaChecksum,
@@ -86,6 +87,62 @@ state, whether a write committed, or whether indexes and dependencies remain val
 Verify database provenance and acknowledged convergence separately before using a
 stored declaration as a drift baseline. [Live reconciliation](migrations.md) still
 requires fresh catalog evidence and exact execution Semantic Profile checks.
+
+## Compare two declarations offline
+
+Use `compareDesiredSchemas(previous, current, options?)` on two snapshots in memory.
+For a checked-in file, first call `parseDesiredSchemaSnapshot` and handle any
+`SchemaError` as a rejected input. A missing or invalid file cannot stand in for
+an empty declaration. To review a first registration against an intentionally
+empty declaration, capture `schemas: []` with the same explicit environment.
+
+```typescript
+const result = compareDesiredSchemas(previous, current)
+if (result.status === 'complete') {
+  if (result.differences.length === 0) console.log('No declared changes')
+  else console.log(result.differences)
+} else {
+  // Keep the evidence for review. Do not mark the artifact unchanged.
+  console.log(result.status, result.issues, result.differences)
+}
+```
+
+Only `complete` with zero differences establishes equivalent declarations. Check
+the status even when both checksums match.
+
+| Status        | How to interpret the result                                                                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `complete`    | All managed properties could be compared. Ownership and column mapping changes remain visible even when they invalidate baseline scope compatibility.                                       |
+| `incomplete`  | Each `redactedDefault` issue addresses a column whose value cannot be compared. Known changes, including adding or removing a default, remain visible.                                      |
+| `unavailable` | No comparison was made. Check `invalidSnapshot` or `unsupportedFormat` for the rejected input, `incompatibleEnvironment` for incompatible contexts, or `invalidRename` for rejected intent. |
+
+`compatibility` carries the same assessment as `checkDesiredSchemaCompatibility`
+and is `null` if validation failed. Unexpected defects propagate to the caller.
+Differences are ordered by structured Migration Target, then property and kind.
+Each contains `target`, `property`, `kind`, `before` and `after`. An added or
+removed relation, column or index carries its full snapshot definition on the
+present side and `null` on the other. Changes to a shared table identify individual
+properties. Index member order, uniqueness and explicit versus generated naming
+matter. SQLite declared types preserve the exact `INTEGER` primary key distinction.
+
+Supply explicit physical rename intent using a canonical relation identity from
+the current snapshot. For example, when the first table changes a physical name
+from `email` to `contact`, use the following comparison.
+
+```typescript
+const review = compareDesiredSchemas(previous, current, {
+  renames: [{ relation: current.tables[0].identity, from: 'email', to: 'contact' }],
+})
+```
+
+Without intent, a physical replacement appears as removal and addition. A valid
+rename addresses the destination and projects the previous key, index and
+reference members before comparing remaining properties. Mapping changes remain
+separate. Fresh tables and already satisfied destinations need no rename.
+Overlaps, equal comparison keys and both or neither name on an existing table
+make comparison unavailable. This review performs no database access and cannot
+prove live dependencies, safety, applied history or drift. Use a
+[migration report](migration-reports.md) for database-specific evidence.
 
 ## Version 1 storage contract
 

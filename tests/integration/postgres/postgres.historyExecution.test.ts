@@ -2,7 +2,7 @@ import postgresql from 'db0/connectors/postgresql'
 import { string } from 'valibot'
 import { afterEach, expect, it, onTestFinished } from 'vitest'
 
-import type { TableHandle } from '@/index'
+import type { MigrateBuilder, MigrationBaseline, TableHandle } from '@/index'
 import {
   createDatabase,
   createDb0PostgresOperationSessionProvider,
@@ -57,6 +57,32 @@ function client(
   return db
 }
 
+async function expectPartialReport(migration: MigrateBuilder, prior: MigrationBaseline) {
+  const baseline = await migration.baseline()
+  expect(baseline).toMatchObject({
+    state: 'uncertain',
+    baseline: prior.state === 'verified' ? prior.baseline : null,
+    intervening: [
+      {
+        completion: {
+          verified: false,
+          outcome: 'partial',
+          completedActions: [0],
+          actionIndex: 1,
+          recovery: { observedValidity: 'invalid', requires: 'inspectAndReplan' },
+        },
+      },
+    ],
+  })
+
+  await expect(migration.report()).resolves.toMatchObject({
+    status: 'incomplete',
+    baseline,
+    declared: { differences: [{ kind: 'added', property: 'index' }] },
+    drift: { status: 'incomplete', issues: [{ property: 'index' }] },
+  })
+}
+
 it('should retain the previous baseline and acknowledged phases after a concurrent index leaves invalid residue', async () => {
   const base = client([Base, New])
   await base.runMigrations()
@@ -73,22 +99,7 @@ it('should retain the previous baseline and acknowledged phases after a concurre
     .allowPartialApplication()
 
   await expect(migration.execute()).rejects.toMatchObject({ outcome: 'partial' })
-
-  await expect(migration.baseline()).resolves.toMatchObject({
-    state: 'uncertain',
-    baseline: prior.state === 'verified' ? prior.baseline : null,
-    intervening: [
-      {
-        completion: {
-          verified: false,
-          outcome: 'partial',
-          completedActions: [0],
-          actionIndex: 1,
-          recovery: { observedValidity: 'invalid', requires: 'inspectAndReplan' },
-        },
-      },
-    ],
-  })
+  await expectPartialReport(migration, prior)
 
   const plan = await migration.plan()
   expect(plan.steps.map(({ kind }) => kind)).toEqual(['create_index'])
@@ -111,10 +122,18 @@ it('should retain the previous baseline and acknowledged phases after a concurre
     completion: { verified: true, completedActions: [0, 1] },
   })
 
-  await expect(migration.baseline()).resolves.toMatchObject({
+  const verified = await migration.baseline()
+  expect(verified).toMatchObject({
     state: 'verified',
     baseline: { runId: history.runs[2].runId },
     intervening: [],
+  })
+
+  await expect(migration.report()).resolves.toMatchObject({
+    status: 'complete',
+    baseline: verified,
+    declared: { differences: [] },
+    drift: { differences: [] },
   })
 })
 
@@ -186,10 +205,18 @@ it('should keep a lost commit acknowledgement uncertain until fresh no-op verifi
   })
 
   const retry = client([Base]).migrate()
-  await expect(retry.baseline()).resolves.toMatchObject({
+  const baseline = await retry.baseline()
+  expect(baseline).toMatchObject({
     state: 'uncertain',
     baseline: null,
     intervening: [{ progress: { uncertainActions: [0] }, completion: null }],
+  })
+
+  await expect(retry.report()).resolves.toMatchObject({
+    status: 'unavailable',
+    baseline,
+    declared: null,
+    drift: null,
   })
 
   await retry.execute()
@@ -203,5 +230,29 @@ it('should keep a lost commit acknowledgement uncertain until fresh no-op verifi
         completion: { verified: true, outcome: 'unchanged' },
       },
     ],
+  })
+})
+
+it('should compare against the prior verification when a new index commit loses acknowledgement', async () => {
+  await client([Base]).runMigrations()
+  let commits = 0
+
+  const migration = client([Unique], {
+    after(sql) {
+      if (sql === 'commit' && ++commits === 2) throw new Error('acknowledgement lost')
+    },
+  }).migrate()
+
+  await expect(migration.execute()).rejects.toMatchObject({ outcome: 'unknown' })
+
+  await expect(client([Unique]).migrate().report()).resolves.toMatchObject({
+    status: 'incomplete',
+    baseline: {
+      state: 'uncertain',
+      baseline: { ordinal: '1' },
+      intervening: [{ ordinal: '2', completion: null }],
+    },
+    declared: { status: 'complete', differences: [{ property: 'index', kind: 'added' }] },
+    drift: { status: 'complete', differences: [{ property: 'index', kind: 'extra' }] },
   })
 })

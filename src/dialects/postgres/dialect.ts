@@ -4,7 +4,7 @@ import { postgresCatalog } from './catalog'
 import { postgresClassifyDriverError } from './classifyDriverError'
 import { postgresIdentity } from './identity'
 import { executePostgresMigration, lowerPostgresMigrationPlan } from './migration'
-import { postgresHistoryStorage } from './migration/history'
+import { consistentHistoryRead, postgresHistoryStorage } from './migration/history'
 import { postgresNaming } from './naming'
 import { postgresOperations } from './operations'
 import { postgresQuery } from './query'
@@ -36,6 +36,7 @@ export const postgresDialect = /* @__PURE__ */ defineDialect({
   operations: postgresOperations,
   history: {
     storage: postgresHistoryStorage,
+    consistentRead: consistentHistoryRead,
     beginRead: { sql: 'begin isolation level repeatable read read only', params: [] },
   },
   lower: lowerPostgresMigrationPlan,

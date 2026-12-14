@@ -25,6 +25,7 @@ query output rules, and migration behavior.
 - [Transactions and PostgreSQL cursors](transactions.md): transactions, row streams, batch reads, and serializable workflows.
 - [Migrations](migrations.md): schema reconciliation, permissions, plans, and column renames.
 - [Migration history](migration-history.md) for opt-in recording, verified baselines and interrupted runs.
+- [Migration reports](migration-reports.md) for separating declared changes from live drift.
 - [Desired schema snapshots](desired-schema-snapshots.md) for offline capture, storage and compatibility checks.
 - [Concurrent index execution and recovery](concurrent-indexes.md): PostgreSQL concurrent index operations.
 - [Errors](errors.md): error guards, validation, and recovery.
