@@ -358,9 +358,7 @@ function validateOptionalColumn(
  * @throws SchemaError - When portable column structure is invalid
  */
 function validateColumns(schema: TableSchema, tableName: string): void {
-  for (const [columnName, columnSchema] of Object.entries(schema.entries)) {
-    const colSchema = columnSchema as AnySchema
-
+  for (const [columnName, colSchema] of Object.entries(schema.entries)) {
     const lazy = getLazyReferenceMetadata(colSchema)
     const ref = getReferenceMetadata(colSchema)
     validateOptionalColumn(tableName, columnName, colSchema)
