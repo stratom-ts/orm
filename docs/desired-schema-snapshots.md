@@ -141,7 +141,8 @@ reference members before comparing remaining properties. Mapping changes remain
 separate. Fresh tables and already satisfied destinations need no rename.
 Overlaps, equal comparison keys and both or neither name on an existing table
 make comparison unavailable. This review performs no database access and cannot
-prove live dependencies, safety, applied history or drift.
+prove live dependencies, safety, applied history or drift. Use a
+[migration report](migration-reports.md) for database-specific evidence.
 
 ## Version 1 storage contract
 

@@ -37,6 +37,8 @@ import type {
   MigrationTarget,
 } from './migrationPlan'
 import { migrationPlanningError, planMigration } from './migrationPlan'
+import type { MigrationReport } from './migrationReport'
+import { readMigrationReport } from './migrationReport'
 import type { MigrationColumnRename } from './renameColumn'
 import { hasPendingColumnRenames } from './renameColumn'
 
@@ -90,6 +92,11 @@ type MigrateBuilder = {
   history(): Promise<MigrationHistory>
   /** Resolve the latest acknowledged, converged declaration for this scope. */
   baseline(): Promise<MigrationBaseline>
+  /**
+   * Compare the verified baseline independently with current declarations and live
+   * storage.
+   */
+  report(): Promise<MigrationReport>
   /** Declares an explicit mapping between physical column identifiers. */
   renameColumn(intent: MigrationColumnRename): MigrateBuilder
   /**
@@ -719,6 +726,7 @@ function createMigrateBuilder(options: MigrateBuilderOptions): MigrateBuilder {
   const intents: MigrationColumnRename[] = []
   const snapshot = () => ({
     ...planningOptions,
+    inTransaction: options.inTransaction,
     concurrentIndexes,
     allowPartialApplication,
     runOperation,
@@ -737,6 +745,7 @@ function createMigrateBuilder(options: MigrateBuilderOptions): MigrateBuilder {
   const builder: MigrateBuilder = {
     history: () => runMigrationPreview(readers.history),
     baseline: () => runMigrationPreview(readers.baseline),
+    report: () => runMigrationPreview(() => readMigrationReport(snapshot())),
     renameColumn(intent) {
       intents.push({ table: intent.table, from: intent.from, to: intent.to })
       return builder

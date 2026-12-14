@@ -240,7 +240,12 @@ export type MigrationRuntimeSuccess = Readonly<{
  */
 export type DialectMigrationAdapter = Readonly<{
   /** Optional, private storage and consistent read transaction for this dialect. */
-  history?: Readonly<{ storage: HistoryStorage; beginRead: CompiledQuery }>
+  history?: Readonly<{
+    storage: HistoryStorage
+    beginRead: CompiledQuery
+    /** Check whether a caller-owned transaction holds one snapshot across statements. */
+    consistentRead?(executor: Executor): Promise<boolean>
+  }>
   /** Pure planning policies bound by this selected dialect member. */
   planning: MigrationPlanningContext
 

@@ -36,7 +36,7 @@ try {
 
 The default is off. An ordinary migration on a database without history needs no
 additional privileges or metadata. Both `execute()` and `runMigrations()` honor
-the setting. Calling `plan()`, `dryRun()`, `history()` or `baseline()` never creates
+the setting. Calling `plan()`, `dryRun()`, `history()`, `baseline()` or `report()` never creates
 storage. Every execution observes the live catalog, enforces permissions and
 checks convergence. History grants no permissions and never causes a plan to be
 skipped, replayed or retried automatically.
@@ -65,7 +65,9 @@ change the desired schema while retaining the same scope. Remapped columns or
 changes in effective ownership can invalidate it. Redacted defaults make
 `compatibility.comparison` unavailable even for a verified run. Checksums cannot
 recover that evidence. A baseline describes an earlier verification. External
-changes and executions with recording off can still cause drift.
+changes and executions with recording off can still cause drift. A
+[migration report](migration-reports.md) compares that same baseline with a fresh
+catalog observation and the current declaration.
 
 Each request contains the selected policy and execution flags, start time, a v1
 desired snapshot with its semantic profile and ownership, the semantic plan and

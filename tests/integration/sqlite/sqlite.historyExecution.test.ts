@@ -61,6 +61,41 @@ function open(path: string, hooks: Hooks = {}) {
   return { db, connector, releases }
 }
 
+it('should observe without ending a caller-owned transaction or rolling back its writes', async () => {
+  const { db, releases } = open(files.filePath())
+  await db.runMigrations()
+  releases.length = 0
+  const abort = new Error('roll back outer transaction')
+
+  await expect(
+    db.transaction(async (tx) => {
+      await tx.insert(Records).values({ id: 'pending' }).execute()
+      const migration = tx.migrate()
+      const pending = migration.report()
+      migration.renameColumn({ table: Records, from: 'unknown', to: 'absent' })
+
+      expect(await pending).toMatchObject({
+        status: 'complete',
+        declared: { differences: [] },
+        drift: { differences: [] },
+      })
+
+      expect(await migration.report()).toMatchObject({
+        status: 'incomplete',
+        declared: { status: 'unavailable', issues: [{ code: 'invalidRename' }] },
+        drift: { status: 'complete', differences: [] },
+      })
+
+      expect(await tx.from(Records).execute()).toEqual([{ id: 'pending' }])
+      expect(releases).toEqual([])
+      throw abort
+    }),
+  ).rejects.toBe(abort)
+
+  expect(releases).toHaveLength(1)
+  expect(await db.from(Records).execute()).toEqual([])
+})
+
 it('should leave lost application commit acknowledgement uncertain and replan from storage on retry', async () => {
   let commits = 0
   const path = files.filePath()
@@ -78,9 +113,17 @@ it('should leave lost application commit acknowledgement uncertain and replan fr
 
   expect(releases).toEqual(['discard'])
   const retry = open(path).db
-  expect(await retry.migrate().baseline()).toMatchObject({
+  const baseline = await retry.migrate().baseline()
+  expect(baseline).toMatchObject({
     state: 'uncertain',
     baseline: null,
+  })
+
+  expect(await retry.migrate().report()).toMatchObject({
+    status: 'unavailable',
+    baseline,
+    declared: null,
+    drift: null,
   })
 
   await retry.migrate().execute()
@@ -132,6 +175,13 @@ it.each([
     if (baseline.state !== 'uncertain') throw new Error('Expected unverified completion')
 
     expect(baseline.baseline !== null).toBe(adopt)
+
+    expect(await db.migrate().report()).toMatchObject({
+      status: adopt ? 'incomplete' : 'unavailable',
+      baseline,
+      declared: adopt ? { status: 'complete', differences: [] } : null,
+      drift: adopt ? { status: 'complete', differences: [] } : null,
+    })
   },
 )
 
@@ -187,17 +237,32 @@ it('should roll back attempted DDL, preserve the previous verification and repai
     actionIndex: 0,
   })
 
-  expect(await db.migrate().baseline()).toMatchObject({
+  const baseline = await db.migrate().baseline()
+  expect(baseline).toMatchObject({
     state: 'verified',
     baseline: { ordinal: '1' },
     intervening: [{ completion: { outcome: 'rolledBack', rolledBackActions: [0] } }],
   })
 
+  expect(await db.migrate().report()).toMatchObject({
+    status: 'complete',
+    baseline,
+    declared: { differences: [] },
+    drift: { differences: [{ property: 'relation', kind: 'missing' }] },
+  })
+
   expect((await first.migrate().plan()).steps).toMatchObject([{ kind: 'create_table' }])
   await first.runMigrations()
 
-  expect(await first.migrate().baseline()).toMatchObject({
+  const verified = await first.migrate().baseline()
+  expect(verified).toMatchObject({
     state: 'verified',
     baseline: { ordinal: '3' },
+  })
+
+  expect(await first.migrate().report()).toMatchObject({
+    status: 'complete',
+    baseline: verified,
+    drift: { differences: [] },
   })
 })

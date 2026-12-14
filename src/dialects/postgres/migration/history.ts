@@ -21,6 +21,22 @@ const relation = 'runs'
 const table = `"${schema}"."${relation}"`
 const marker = 'stratom:history:v1'
 
+/** READ COMMITTED can observe a different commit between history and catalog reads. */
+async function consistentHistoryRead(executor: Executor): Promise<boolean> {
+  const rows = await executor.execute(
+    { sql: 'show transaction_isolation', params: [] },
+    { source: 'catalog' },
+  )
+
+  const row = rows[0] as { transaction_isolation?: unknown } | undefined
+  const isolation = row?.transaction_isolation
+
+  if (rows.length !== 1 || typeof isolation !== 'string')
+    throw new InvariantError('Missing PostgreSQL transaction isolation evidence')
+
+  return isolation === 'repeatable read' || isolation === 'serializable'
+}
+
 const bootstrap = [
   `create schema "${schema}"`,
   `create table ${table} (
@@ -254,6 +270,7 @@ async function initializePostgresHistory(
 }
 
 export {
+  consistentHistoryRead,
   initializePostgresHistory,
   inspectPostgresHistoryOwnership,
   postgresHistoryStorage,

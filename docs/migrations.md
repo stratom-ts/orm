@@ -14,7 +14,9 @@ registration even when a Migration Plan contains only a `create_table` target.
 to review changes independently of the current database.
 
 Enable [migration history](migration-history.md) to record requests and outcomes in
-the database and read the last verified declaration for an application.
+the database and read the last verified declaration for an application. Use
+[`db.migrate().report()`](migration-reports.md) to compare that declaration with
+both your current registrations and the live database.
 
 ```typescript
 const plan = await db.migrate().plan()

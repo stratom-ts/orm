@@ -353,6 +353,7 @@ function historyReaders(
 export type { HistorySession }
 export {
   createHistoryRecorder,
+  currentSnapshot,
   historyReaders,
   resolveMigrationBaseline,
   selectMigrationBaseline,
