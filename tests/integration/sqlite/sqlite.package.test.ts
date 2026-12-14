@@ -1,9 +1,11 @@
 import { access, readFile } from 'node:fs/promises'
-import { integer, number, pipe, string } from 'valibot'
+import { integer, nullable, number, pipe, string } from 'valibot'
 import { expect, it } from 'vitest'
 
-import type { createDatabase, defineTable } from '@/index'
+import type { createDatabase, defineTable, generateMigrationReview } from '@/index'
 import type { snakeCase } from '@/naming'
+
+import { assertGuardedReview } from '../support/migrationReviewContract'
 
 import { withSqliteDatabase } from './sqliteIntegration'
 
@@ -49,6 +51,50 @@ it('should create a table and round-trip a row through the built package', async
       ])
     },
     { library },
+  )
+})
+
+it('should keep SQLite data guards after reviewing a removal through the built package', async () => {
+  const packageName = '@stratom/orm'
+  const library = (await import(packageName)) as {
+    createDatabase: typeof createDatabase
+    defineTable: typeof defineTable
+    generateMigrationReview: typeof generateMigrationReview
+  }
+
+  const id = pipe(number(), integer())
+  const Before = library.defineTable(
+    'records',
+    { id, removed: nullable(string()) },
+    { primaryKey: 'id' },
+  )
+
+  const After = library.defineTable('records', { id }, { primaryKey: 'id' })
+  const migrationOwnership = [{ kind: 'completeNamespace' }] as const
+
+  await withSqliteDatabase(
+    [After],
+    async ({ db, native }) => {
+      native.exec(`create table records (id INTEGER primary key, removed TEXT);
+                   insert into records values (1, 'retained')`)
+
+      await assertGuardedReview(
+        library.generateMigrationReview,
+        Before,
+        {
+          dialect: 'sqlite',
+          schemas: [After],
+          namespaceContext: { writableDefault: [{ role: 'database', spelling: 'main' }] },
+          migrationOwnership,
+        },
+        db.migrate(),
+      )
+
+      expect(native.prepare('select removed from records').get()).toEqual({
+        removed: 'retained',
+      })
+    },
+    { library, migrationOwnership },
   )
 })
 

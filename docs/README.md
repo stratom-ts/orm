@@ -27,6 +27,7 @@ query output rules, and migration behavior.
 - [Migration history](migration-history.md) for opt-in recording, verified baselines and interrupted runs.
 - [Migration reports](migration-reports.md) for separating declared changes from live drift.
 - [Desired schema snapshots](desired-schema-snapshots.md) for offline capture, storage and compatibility checks.
+- [Reviewing declared schema changes](migration-review.md) for generating and verifying ordered review files.
 - [Concurrent index execution and recovery](concurrent-indexes.md): PostgreSQL concurrent index operations.
 - [Errors](errors.md): error guards, validation, and recovery.
 - [Query tracing](query-tracing.md): diagnostics channels and physical SQL attempts.

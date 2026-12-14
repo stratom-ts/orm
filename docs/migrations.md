@@ -11,7 +11,8 @@ To save the managed schema declared by your application for offline review, see
 [desired schema snapshots](desired-schema-snapshots.md). A snapshot describes the
 registration even when a Migration Plan contains only a `create_table` target.
 [Compare two declarations offline](desired-schema-snapshots.md#compare-two-declarations-offline)
-to review changes independently of the current database.
+to review changes independently of the current database. To check in an ordered
+record of those changes, [generate review files](migration-review.md).
 
 Enable [migration history](migration-history.md) to record requests and outcomes in
 the database and read the last verified declaration for an application. Use

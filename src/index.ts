@@ -134,6 +134,12 @@ export type {
 } from './ddl/schemaDriftTypes'
 export { compareDesiredSchemas } from './ddl/declaredChanges'
 export type * from './ddl/declaredChangesTypes'
+export {
+  generateMigrationReview,
+  type MigrationReviewEntry,
+  type MigrationReviewInput,
+  type MigrationReviewResult,
+} from './ddl/migrationReviewArtifact'
 
 export type { CteOptions } from './query/cte'
 
