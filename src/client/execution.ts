@@ -1,4 +1,4 @@
-import type { DialectOperations } from '@/dialects'
+import type { Dialect, DialectOperations } from '@/dialects'
 import type { OperationCoordinator } from '@/operations/coordinator'
 import {
   contextualOperationError,
@@ -15,8 +15,7 @@ import { runCursorScopeSql, scheduleTransactionScope } from './transactionScope'
 /** Owns root client execution and shutdown through the operation coordinator. */
 function createDatabaseLifecycle(
   coordinator: OperationCoordinator,
-  dialectId: string,
-  operations: DialectOperations,
+  dialect: Dialect,
 ): { ensureOpen: () => void; rootExecutor: Executor; close: () => Promise<void> } {
   let closed = false
   let closePromise: Promise<void> | undefined
@@ -28,7 +27,7 @@ function createDatabaseLifecycle(
     }
   }
 
-  const rootExecutor = createRootExecutor(coordinator, ensureOpen, dialectId, operations)
+  const rootExecutor = createRootExecutor(coordinator, ensureOpen, dialect)
 
   /** Closes the root database client and its operation coordinator. */
   const close = (): Promise<void> => {
@@ -101,25 +100,18 @@ function closeClient(
 function createRootExecutor(
   coordinator: OperationCoordinator,
   ensureOpen: () => void,
-  dialectId: string,
-  operations: DialectOperations,
+  dialect: Dialect,
 ): Executor {
   return {
     openStreamCursor(query, signal, tracing) {
       ensureOpen()
 
-      if (!operations.cursor)
+      if (!dialect.operations.cursor)
         throw new QueryError({
-          message: 'This dialect does not support PostgreSQL streams',
+          message: `The "${dialect.id}" dialect does not support streams`,
         })
 
-      return new RootStreamCursor(
-        coordinator,
-        dialectId,
-        operations,
-        signal,
-        tracing,
-      ).open(query)
+      return new RootStreamCursor(coordinator, dialect, signal, tracing).open(query)
     },
     /**
      * Executes a row-returning query through the operation coordinator.
@@ -155,12 +147,12 @@ function createClientExecutor(
   executor: Executor,
   scope: TransactionScope | undefined,
   ensureClientOpen: () => void,
-  operations: DialectOperations,
+  dialect: Dialect,
 ): Executor {
   return scope
     ? {
         openCursor: (query, signal) =>
-          openTransactionCursor(scope, executor, operations, query, signal),
+          openTransactionCursor(scope, executor, dialect, query, signal),
         /**
          * Executes a row-returning query in the transaction queue.
          *

@@ -149,8 +149,7 @@ function createDatabaseContext<TSchemas extends readonly TableHandle[]>(
 
   const { ensureOpen, rootExecutor, close } = createDatabaseLifecycle(
     coordinator,
-    dialect.id,
-    dialect.operations,
+    dialect,
   )
 
   return {
@@ -199,7 +198,7 @@ function createScopedClient<TSchemas extends readonly TableHandle[]>(
     executor,
     transactionScope,
     ensureClientOpen,
-    dialect.operations,
+    dialect,
   )
 
   /** Executes SQL through the current scope without repeating value mapping. */

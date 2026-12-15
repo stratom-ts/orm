@@ -1,4 +1,8 @@
-import type { CompiledQuery as DialectCompiledQuery, DialectOperations } from '@/dialects'
+import type {
+  Dialect,
+  CompiledQuery as DialectCompiledQuery,
+  DialectOperations,
+} from '@/dialects'
 import { withOperationCleanupFailure } from '@/operations/cleanup'
 import type { Executor } from '@/query'
 import type { StreamCursor } from '@/query/cursor'
@@ -16,17 +20,19 @@ import {
 async function openTransactionCursor(
   scope: TransactionScope,
   executor: Executor,
-  operations: DialectOperations,
+  dialect: Dialect,
   query: DialectCompiledQuery,
   signal?: AbortSignal,
 ): Promise<StreamCursor<unknown>> {
-  if (!operations.cursor)
-    throw new QueryError({ message: 'This dialect does not support PostgreSQL cursors' })
+  const { cursor } = dialect.operations
+
+  if (!cursor)
+    throw new QueryError({
+      message: `The "${dialect.id}" dialect does not support cursors`,
+    })
 
   const name = `stratom_cursor_${scope.context.nextCursorId++}`
-  return new TransactionCursor(scope, executor, operations.cursor, name, signal).open(
-    query,
-  )
+  return new TransactionCursor(scope, executor, cursor, name, signal).open(query)
 }
 
 /** Owns one server cursor; only physical calls occupy a transaction queue slot. */

@@ -1,6 +1,6 @@
 import type {
+  Dialect,
   CompiledQuery as DialectCompiledQuery,
-  DialectOperations,
   OperationCommand,
 } from '@/dialects'
 import type { OperationContext, OperationCoordinator } from '@/operations/coordinator'
@@ -35,8 +35,7 @@ class RootStreamCursor implements StreamCursor<unknown> {
 
   constructor(
     private readonly coordinator: OperationCoordinator,
-    private readonly dialectId: string,
-    private readonly operations: DialectOperations,
+    private readonly dialect: Dialect,
     private readonly signal?: AbortSignal,
     private readonly tracing?: QueryTracing,
   ) {}
@@ -97,13 +96,7 @@ class RootStreamCursor implements StreamCursor<unknown> {
 
     const scope = createTransactionScope(operation)
     const opened = await attempt(() =>
-      openTransactionCursor(
-        scope,
-        operation.executor,
-        this.operations,
-        query,
-        this.signal,
-      ),
+      openTransactionCursor(scope, operation.executor, this.dialect, query, this.signal),
     )
 
     if (opened.ok) {
@@ -119,9 +112,9 @@ class RootStreamCursor implements StreamCursor<unknown> {
   private command(operation: OperationContext, command: OperationCommand): Promise<void> {
     return runOperationCommand(
       operation.executor,
-      this.operations,
+      this.dialect.operations,
       command,
-      this.dialectId,
+      this.dialect.id,
       this.tracing,
     )
   }
