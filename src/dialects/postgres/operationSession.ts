@@ -1,14 +1,15 @@
 import type { Connector, DatabaseCapabilities } from 'db0'
 import { getCapabilities } from 'db0'
 
-import type { CompiledQuery } from '@/dialects'
-import { withOperationCleanupFailure } from '@/operations/cleanup'
 import type {
   OperationSession,
   OperationSessionIdentity,
   OperationSessionProvider,
-} from '@/operations/operationSession'
-import { QueryError, driverError } from '@/utils/error'
+} from '@/operations'
+import { withOperationCleanupFailure } from '@/operations'
+import { QueryError, driverError } from '@/utils'
+
+import type { CompiledQuery } from '../types'
 
 import { postgresClassifyDriverError } from './classifyDriverError'
 import { scanPostgresSql } from './sqlScan'

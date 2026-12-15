@@ -2,7 +2,7 @@ import { baseTable } from '@/defineTable'
 import type { SelectItemAst } from '@/dialects'
 import { isSqlNullable } from '@/schemas'
 import type { ColumnRef, Prettify, TableHandle } from '@/types'
-import { InvariantError, QueryError } from '@/utils/error'
+import { InvariantError, QueryError } from '@/utils'
 
 import { candidateKeys } from './candidateKeys'
 import { isColumnRef } from './expressions'

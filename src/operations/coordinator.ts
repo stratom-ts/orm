@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-import type { NamespaceContext } from '@/migrations/canonicalRelationIdentity'
+import type { NamespaceContext } from '@/migrations'
 import type { Executor } from '@/query'
 import type { QueryTracing } from '@/query/observation'
 import { traceQuery } from '@/query/observation'
 import type { NamespaceRole } from '@/schemas'
-import type { DriverErrorClassifier } from '@/utils/error'
-import { QueryError, attempt, classifyDriverError } from '@/utils/error'
+import type { DriverErrorClassifier } from '@/utils'
+import { QueryError, attempt, classifyDriverError } from '@/utils'
 
 import { operationCleanupFailures, withOperationCleanupFailure } from './cleanup'
 import type {

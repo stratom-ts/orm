@@ -12,9 +12,9 @@ import type {
   CanonicalIdentifier,
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
-  NamespaceIdentifierInput,
-} from '@/migrations/canonicalRelationIdentity'
-import { attemptSync, isErrorTag } from '@/utils/error'
+} from '@/migrations'
+import type { NamespaceIdentifierInput } from '@/schemas'
+import { attemptSync, isErrorTag } from '@/utils'
 
 import { postgresIdentity } from '../identity'
 

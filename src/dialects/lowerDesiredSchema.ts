@@ -1,12 +1,13 @@
+import type { CanonicalRelationIdentity } from '@/migrations'
+import { MigrationError } from '@/utils'
+
 import type {
   AuthoredDesiredColumn,
   AuthoredDesiredSchema,
   AuthoredDesiredTable,
   LoweredDesiredColumn,
   StorageDesiredSchema,
-} from '@/dialects/types'
-import type { CanonicalRelationIdentity } from '@/migrations/canonicalRelationIdentity'
-import { MigrationError } from '@/utils/error'
+} from './types'
 
 /** Dialect decisions consumed by the shared desired-schema graph lowerer. */
 type DesiredSchemaLoweringHooks<Context> = Readonly<{

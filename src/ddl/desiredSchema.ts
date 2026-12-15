@@ -5,23 +5,23 @@ import type {
   DialectSchema,
   LoweredDesiredSchema,
   StorageDesiredSchema,
-} from '@/dialects/types'
+} from '@/dialects'
 import type {
   CanonicalIdentifier,
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
   CanonicalRelationRegistry,
-} from '@/migrations/canonicalRelationIdentity'
-import type { ValueMapConfig } from '@/query/mapping'
+} from '@/migrations'
+import type { ValueMapConfig } from '@/query'
 import type { ReferenceMetadata } from '@/schemas'
 import { getColumnMetadata } from '@/schemas'
 import { createReferenceResolver } from '@/schemas/actions/lazyReference'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { physicalColumnName } from '@/schemas/physicalColumn'
-import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
+import { extractStorageFacts } from '@/schemas/valibot'
 import type { TableHandle } from '@/types'
 import type { AnySchema } from '@/types/schema'
-import { MigrationError, isErrorTag } from '@/utils/error'
+import { MigrationError, isErrorTag } from '@/utils'
 
 type DesiredSchemaPolicy = Pick<DialectSchema, 'lowerDesiredSchema' | 'normalizeDataType'>
 

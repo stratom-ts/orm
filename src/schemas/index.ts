@@ -1,3 +1,3 @@
-export * from './actions/index'
+export * from './actions'
 export type * from './tableSchema'
-export * from './utils/index'
+export * from './utils'

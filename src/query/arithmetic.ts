@@ -1,7 +1,7 @@
-import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
+import { extractStorageFacts } from '@/schemas/valibot'
 import type { ColumnRef, InferSelect, InferUpdate, TableHandle } from '@/types'
 import type { AnySchema } from '@/types/schema'
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 import type { ValueMapper } from './mapping'
 import { validateUpdatePatchWithStructuredValues } from './validate'

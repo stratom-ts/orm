@@ -1,24 +1,21 @@
 import type { Connector } from 'db0'
 
 import type { MigrateBuilder, MigrationExecuteOptions } from '@/ddl'
-import type { NamespaceIdentifierInput } from '@/migrations/canonicalRelationIdentity'
-import type { MigrationOwnershipDeclaration } from '@/migrations/migrationOwnership'
+import type { MigrationOwnershipDeclaration } from '@/migrations'
 import type { ColumnNamingFunction } from '@/naming'
-import type { OperationSessionProvider } from '@/operations/operationSession'
+import type { OperationSessionProvider } from '@/operations'
 import type {
+  CteMethods,
   DeleteBuilder,
+  ExecutableQuery,
   InsertValuesBuilder,
   QueryBuilder,
   UpdateSetBuilder,
   ValueMapConfig,
 } from '@/query'
-import type { CompiledQuery as ExecutableQuery } from '@/query/compiled'
-import type { CteMethods } from '@/query/cte'
+import type { NamespaceIdentifierInput } from '@/schemas'
 import type { SqlTag } from '@/sql'
-import type { TableHandle } from '@/types'
-import type { CteHandle } from '@/types/cte'
-import type { ReadSource } from '@/types/tableHandle'
-import type { InferSelect } from '@/types/views'
+import type { CteHandle, InferSelect, ReadSource, TableHandle } from '@/types'
 
 /** Options established before a root transaction runs its first query. */
 type TransactionOptions =

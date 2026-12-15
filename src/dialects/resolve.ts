@@ -1,6 +1,6 @@
 import type { SQLDialect } from 'db0'
 
-import { SchemaError } from '@/utils/error'
+import { SchemaError } from '@/utils'
 
 import { postgresDialect } from './postgres'
 import { sqliteDialect } from './sqlite'

@@ -2,7 +2,7 @@ import type { unwrap } from 'valibot'
 
 import type { AnySchema } from '@/types/schema'
 
-import { unwrapSchema } from '../valibot/unwrapSchema'
+import { unwrapSchema } from '../valibot'
 
 /** The innermost schema after supported presence and nullability wrappers are removed. */
 type UnwrapDeepSchema<TSchema extends AnySchema> = TSchema extends Parameters<

@@ -1,11 +1,8 @@
 import type { Dialect, DialectOperations } from '@/dialects'
-import type { OperationCoordinator } from '@/operations/coordinator'
-import {
-  contextualOperationError,
-  operationCommandErrorMessage,
-} from '@/operations/errorContext'
+import type { OperationCoordinator } from '@/operations'
+import { contextualOperationError, operationCommandErrorMessage } from '@/operations'
 import type { Executor } from '@/query'
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 import { RootStreamCursor } from './rootStreamCursor'
 import { openTransactionCursor } from './transactionCursor'

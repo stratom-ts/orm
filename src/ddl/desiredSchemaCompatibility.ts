@@ -1,8 +1,5 @@
 import { resolveDialect } from '@/dialects'
-import type {
-  CanonicalNamespaceSegment,
-  CanonicalRelationIdentity,
-} from '@/migrations/canonicalRelationIdentity'
+import type { CanonicalNamespaceSegment, CanonicalRelationIdentity } from '@/migrations'
 
 import { validateDesiredSchemaSnapshot } from './desiredSchemaSnapshotCodec'
 import type {

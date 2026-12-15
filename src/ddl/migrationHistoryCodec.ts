@@ -16,14 +16,14 @@ import {
   variant,
 } from 'valibot'
 
-import type { Dialect } from '@/dialects/types'
-import type { StoredRun } from '@/migrations/history/storage'
+import type { Dialect } from '@/dialects'
+import type { StoredRun } from '@/migrations/history'
 import {
   MigrationError,
   attemptSync,
   isErrorTag,
   migrationExecutionStages,
-} from '@/utils/error'
+} from '@/utils'
 
 import { snapshotDefault } from './desiredSchemaSnapshot'
 import {

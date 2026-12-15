@@ -1,8 +1,6 @@
-import type {
-  CanonicalRelationIdentityPolicy,
-  NamespaceIdentifierInput,
-} from '@/migrations/canonicalRelationIdentity'
+import type { CanonicalRelationIdentityPolicy } from '@/migrations/canonicalRelationIdentity'
 import type { PhysicalNamingProfile } from '@/migrations/physicalNaming'
+import type { NamespaceIdentifierInput } from '@/schemas'
 import { InvariantError } from '@/utils/error'
 
 /**

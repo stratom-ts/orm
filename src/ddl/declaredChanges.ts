@@ -1,6 +1,6 @@
 import { resolveDialect } from '@/dialects'
-import type { CanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
-import { isErrorTag } from '@/utils/error'
+import type { CanonicalRelationIdentityModule } from '@/migrations'
+import { isErrorTag } from '@/utils'
 
 import type {
   DesiredSchemaComparison,

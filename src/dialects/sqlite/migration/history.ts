@@ -1,8 +1,5 @@
-import type { HistoryStorage, HistoryStorageState } from '@/migrations/history/storage'
-import {
-  assertHistoryStorageReady,
-  createHistoryStorage,
-} from '@/migrations/history/storage'
+import type { HistoryStorage, HistoryStorageState } from '@/migrations/history'
+import { assertHistoryStorageReady, createHistoryStorage } from '@/migrations/history'
 import type { Executor } from '@/query'
 
 import { address, quoteSqliteIdentifier } from './sql'

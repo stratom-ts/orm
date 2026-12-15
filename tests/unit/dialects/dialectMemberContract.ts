@@ -7,7 +7,7 @@ import type { CatalogSnapshot } from '@/dialects/catalog'
 import { registerDialectForTest } from '@/dialects/resolve'
 import type { Dialect, OperationCommand } from '@/dialects/types'
 import { createDatabase } from '@/index'
-import type { NamespaceIdentifierInput } from '@/migrations/canonicalRelationIdentity'
+import type { NamespaceIdentifierInput } from '@/schemas'
 import type { TableHandle } from '@/types'
 
 type DialectLifecycleContractRuntime = Readonly<{

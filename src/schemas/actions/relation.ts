@@ -1,4 +1,4 @@
-import { SchemaError } from '@/utils/error'
+import { SchemaError } from '@/utils'
 
 /** Namespace roles understood by portable relation intent. */
 type NamespaceRole = 'catalog' | 'database' | 'schema'

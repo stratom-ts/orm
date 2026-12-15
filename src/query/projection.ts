@@ -6,9 +6,9 @@ import type {
   SqlExprAst,
 } from '@/dialects'
 import type { RelationIdentityInput } from '@/schemas'
+import type { ReadSource } from '@/types'
 import { cteAliases } from '@/types/cte'
-import type { ReadSource } from '@/types/tableHandle'
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 import type { ValueMapper } from './mapping'
 import type { ResultValue } from './result'

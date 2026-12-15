@@ -1,5 +1,5 @@
 import type { OperationCommand } from '@/dialects'
-import { DriverError, QueryError, isErrorTag } from '@/utils/error'
+import { DriverError, QueryError, isErrorTag } from '@/utils'
 
 /** Adds safe operation context without changing native causes or cleanup evidence. */
 export function contextualOperationError(cause: unknown, message: string): unknown {

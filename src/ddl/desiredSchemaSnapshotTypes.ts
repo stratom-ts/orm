@@ -4,11 +4,10 @@ import type {
   CanonicalIdentifier,
   CanonicalNamespaceSegment,
   CanonicalRelationIdentity,
+  MigrationRelationShape,
   NamespaceContext,
-  NamespaceIdentifierInput,
-} from '@/migrations/canonicalRelationIdentity'
-import type { MigrationRelationShape } from '@/migrations/migrationOwnership'
-import type { ReferentialAction } from '@/schemas/actions/types'
+} from '@/migrations'
+import type { NamespaceIdentifierInput, ReferentialAction } from '@/schemas'
 
 /** Registration inputs for offline capture. The writable namespace is always explicit. */
 export type DesiredSchemaSnapshotOptions = Pick<

@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-import type { OperationContext } from '@/operations/coordinator'
-import { withCursorCleanupFailure } from '@/query/cursor'
-import type { Attempt } from '@/utils/error'
-import { QueryError, attempt, isErrorTag } from '@/utils/error'
+import type { OperationContext } from '@/operations'
+import { withCursorCleanupFailure } from '@/query'
+import type { Attempt } from '@/utils'
+import { QueryError, attempt, isErrorTag } from '@/utils'
 
 type TransactionContext = {
   nextCursorId: number

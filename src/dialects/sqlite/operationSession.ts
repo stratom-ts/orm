@@ -2,15 +2,16 @@ import type { Connector, DatabaseCapabilities } from 'db0'
 import { getCapabilities } from 'db0'
 import { realpathSync } from 'node:fs'
 
-import { nativeField } from '@/dialects/nativeError'
-import type { CompiledQuery } from '@/dialects/types'
-import { withOperationCleanupFailure } from '@/operations/cleanup'
 import type {
   OperationSession,
   OperationSessionIdentity,
   OperationSessionProvider,
-} from '@/operations/operationSession'
-import { QueryError, driverError, isErrorTag } from '@/utils/error'
+} from '@/operations'
+import { withOperationCleanupFailure } from '@/operations'
+import { QueryError, driverError, isErrorTag } from '@/utils'
+
+import { nativeField } from '../nativeError'
+import type { CompiledQuery } from '../types'
 
 import { sqliteClassifyDriverError } from './classifyDriverError'
 

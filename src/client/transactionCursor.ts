@@ -3,11 +3,10 @@ import type {
   CompiledQuery as DialectCompiledQuery,
   DialectOperations,
 } from '@/dialects'
-import { withOperationCleanupFailure } from '@/operations/cleanup'
-import type { Executor } from '@/query'
-import type { StreamCursor } from '@/query/cursor'
-import { assertFetchCount } from '@/query/cursor'
-import { QueryError, isErrorTag } from '@/utils/error'
+import { withOperationCleanupFailure } from '@/operations'
+import type { Executor, StreamCursor } from '@/query'
+import { assertFetchCount } from '@/query'
+import { QueryError, isErrorTag } from '@/utils'
 
 import type { ScopeCursor, TransactionScope } from './transactionScope'
 import {

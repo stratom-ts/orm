@@ -1,13 +1,12 @@
-import type { CatalogIntrospector } from '@/dialects/catalog'
-import type { CompiledQuery } from '@/dialects/types'
-import type { CanonicalRelationIdentity } from '@/migrations/canonicalRelationIdentity'
-import type { HistoryStorage } from '@/migrations/history/storage'
+import type { CatalogIntrospector, CompiledQuery } from '@/dialects'
+import type { CanonicalRelationIdentity } from '@/migrations'
+import type { HistoryStorage } from '@/migrations/history'
 import type { Executor } from '@/query'
 import type {
   MigrationError,
   MigrationExecutionOutcome,
   MigrationExecutionStage,
-} from '@/utils/error'
+} from '@/utils'
 
 import type {
   MigrationPlanningContext,

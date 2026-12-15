@@ -2,8 +2,8 @@ import {
   operationCleanupFailures,
   operationPrimaryFailure,
   withOperationCleanupFailure,
-} from '@/operations/cleanup'
-import { QueryError } from '@/utils/error'
+} from '@/operations'
+import { QueryError } from '@/utils'
 
 type CursorOptions = Readonly<{ signal?: AbortSignal }>
 type BatchOptions = CursorOptions & Readonly<{ batchSize?: number }>

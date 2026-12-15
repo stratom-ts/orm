@@ -2,8 +2,8 @@ import type {
   MigrationCleanupFailure,
   MigrationExecutionOutcome,
   MigrationExecutionStage,
-} from '@/utils/error'
-import { MigrationError, isErrorTag } from '@/utils/error'
+} from '@/utils'
+import { MigrationError, isErrorTag } from '@/utils'
 
 type Enrichment = Readonly<{
   message?: string

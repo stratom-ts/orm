@@ -26,8 +26,6 @@ import type {
   CanonicalRelationIdentityModule,
   CanonicalRelationIdentityPolicy,
   NamespaceContext,
-  NamespaceIdentifierInput,
-  NamespaceRole,
 } from '@/migrations/canonicalRelationIdentity'
 import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
 import type { PhysicalNamingProfile } from '@/migrations/physicalNaming'
@@ -40,7 +38,11 @@ import type {
   OperationSession,
   OperationSessionProvider,
 } from '@/operations/operationSession'
-import type { RelationIdentityInput } from '@/schemas'
+import type {
+  NamespaceIdentifierInput,
+  NamespaceRole,
+  RelationIdentityInput,
+} from '@/schemas'
 import { physicalColumnName } from '@/schemas/physicalColumn'
 import type { TableHandle } from '@/types'
 import { InvariantError } from '@/utils/error'

@@ -1,4 +1,10 @@
 import type {
+  CanonicalRelationIdentity,
+  CanonicalRelationIdentityModule,
+} from '@/migrations'
+import type { ReferentialAction } from '@/schemas'
+
+import type {
   CatalogColumn,
   CatalogFact,
   CatalogForeignKey,
@@ -8,12 +14,7 @@ import type {
   CatalogRelation,
   CatalogTable,
   OpaqueCatalogObject,
-} from '@/dialects/catalog'
-import type {
-  CanonicalRelationIdentity,
-  CanonicalRelationIdentityModule,
-} from '@/migrations/canonicalRelationIdentity'
-import type { ReferentialAction } from '@/schemas/actions/types'
+} from '../catalog'
 
 import { isSqliteDefaultLiteral, trimSqliteWhitespace } from './defaultExpression'
 import type { sqliteIdentity } from './identity'

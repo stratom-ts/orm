@@ -1,9 +1,6 @@
-import type { CompiledQuery } from '@/dialects/types'
-import type {
-  CanonicalIdentifier,
-  CanonicalRelationIdentity,
-} from '@/migrations/canonicalRelationIdentity'
+import type { CanonicalIdentifier, CanonicalRelationIdentity } from '@/migrations'
 
+import type { CompiledQuery } from '../../types'
 import { asciiFoldSqliteIdentifier } from '../identity'
 import {
   SqliteReservedObjectNameError,

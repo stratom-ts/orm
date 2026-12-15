@@ -19,11 +19,13 @@ import type {
 import type {
   CanonicalRelationIdentity,
   NamespaceContext,
-  NamespaceIdentifierInput,
-  NamespaceRole,
 } from '@/migrations/canonicalRelationIdentity'
 import type { OperationSession, OperationSessionProvider } from '@/operations'
-import type { RelationIdentityInput } from '@/schemas'
+import type {
+  NamespaceIdentifierInput,
+  NamespaceRole,
+  RelationIdentityInput,
+} from '@/schemas'
 import type { TableHandle } from '@/types'
 import { attempt } from '@/utils/error'
 

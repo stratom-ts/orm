@@ -1,19 +1,26 @@
 import type { MigrationExecuteOptions } from '@/ddl'
 import type { Dialect, DialectQueryResolution } from '@/dialects'
 import { resolveDialect } from '@/dialects'
-import { validateApplicationId } from '@/migrations/coordinationScope'
-import { withOperationCleanupFailure } from '@/operations/cleanup'
-import { OperationCoordinator } from '@/operations/coordinator'
-import type { Executor, ValueMapper } from '@/query'
-import { createValueMapper } from '@/query'
-import type { CompiledQuery as ExecutableQuery } from '@/query/compiled'
-import { assertCompiledQuery, restoreResultNames } from '@/query/compiled'
-import type { QueryTracing, TracingOptions } from '@/query/observation'
-import { createQueryTracing } from '@/query/observation'
+import { validateApplicationId } from '@/migrations'
+import { OperationCoordinator, withOperationCleanupFailure } from '@/operations'
+import type {
+  ExecutableQuery,
+  Executor,
+  QueryTracing,
+  TracingOptions,
+  ValueMapper,
+} from '@/query'
+import {
+  assertCompiledQuery,
+  createQueryTracing,
+  createValueMapper,
+  restoreResultNames,
+} from '@/query'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { resolveColumnNames } from '@/schemas/physicalColumn'
+import { createSqlTag } from '@/sql'
 import type { TableHandle } from '@/types'
-import { QueryError, attempt } from '@/utils/error'
+import { QueryError, attempt } from '@/utils'
 
 import {
   assertClientOpen,
@@ -21,14 +28,13 @@ import {
   createClientExecutor,
   createDatabaseLifecycle,
   pingClient,
-} from './client/execution'
-import { createScopedMigrationMethods } from './client/migrations'
-import { createQueryMethods } from './client/queries'
-import { assertHandles, createRegistrationCheck } from './client/registration'
-import { runClientTransaction } from './client/transactions'
-import type { TransactionScope } from './client/transactionScope'
-import type { CreateDatabaseConfig, Db } from './client/types'
-import { createSqlTag } from './sql'
+} from './execution'
+import { createScopedMigrationMethods } from './migrations'
+import { createQueryMethods } from './queries'
+import { assertHandles, createRegistrationCheck } from './registration'
+import { runClientTransaction } from './transactions'
+import type { TransactionScope } from './transactionScope'
+import type { CreateDatabaseConfig, Db } from './types'
 
 type DatabaseClientContext<TSchemas extends readonly TableHandle[]> = {
   tracing: QueryTracing | undefined
@@ -294,15 +300,5 @@ async function createMigratedDatabase<
 
   throw migration.error
 }
-
-export type { ValueMapConfig } from '@/query'
-
-export type { TableHandle } from '@/types'
-
-export { QUERY_CHANNEL } from '@/query/observation'
-
-export type { QueryEvent, TracingOptions, QuerySource } from '@/query/observation'
-
-export type { TransactionOptions, CreateDatabaseConfig, Db } from './client/types'
 
 export { createDatabase, createMigratedDatabase, withTracing }

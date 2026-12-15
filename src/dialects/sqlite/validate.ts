@@ -1,4 +1,4 @@
-import { MigrationError } from '@/utils/error'
+import { MigrationError } from '@/utils'
 
 import {
   isSqliteDefaultExpression,

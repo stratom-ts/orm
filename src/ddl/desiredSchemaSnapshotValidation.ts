@@ -4,9 +4,9 @@ import type {
   CanonicalNamespaceSegment,
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
-} from '@/migrations/canonicalRelationIdentity'
-import type { PhysicalNameRegistry } from '@/migrations/physicalNaming'
-import { SchemaError } from '@/utils/error'
+  PhysicalNameRegistry,
+} from '@/migrations'
+import { SchemaError } from '@/utils'
 
 import type {
   DesiredSchemaSnapshot,

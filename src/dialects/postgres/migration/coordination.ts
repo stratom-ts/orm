@@ -4,19 +4,13 @@ import type {
   MigrationPrecondition,
   MigrationRuntimeOptions,
 } from '@/ddl/migrationProgram'
-import type { MigrationCoordinationLockIdentity } from '@/migrations/coordinationScope'
+import type { MigrationCoordinationLockIdentity } from '@/migrations'
 import {
   createMigrationCoordinationScope,
   migrationLockAcquisitionOrder,
-} from '@/migrations/coordinationScope'
-import type { MigrationCleanupFailure, MigrationExecutionStage } from '@/utils/error'
-import {
-  InvariantError,
-  MigrationError,
-  TaggedError,
-  attempt,
-  isErrorTag,
-} from '@/utils/error'
+} from '@/migrations'
+import type { MigrationCleanupFailure, MigrationExecutionStage } from '@/utils'
+import { InvariantError, MigrationError, TaggedError, attempt, isErrorTag } from '@/utils'
 
 import { schemaFromNamespace } from './targets'
 

@@ -67,7 +67,6 @@ export default defineConfig({
         'src/types/index.ts',
         'src/utils/index.ts',
         'src/dialects/types.ts',
-        'src/query/ast.ts',
         'src/schemas/tableSchema.ts',
         'src/schemas/actions/types.ts',
         'src/types/constraints.ts',

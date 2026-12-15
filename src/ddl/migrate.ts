@@ -1,32 +1,14 @@
-import type {
-  DialectMigrationAdapter,
-  MigrationLoweringPolicy,
-  MigrationProgram,
-  MigrationRuntimeSuccess,
-} from '@/ddl/migrationProgram'
-import { migrationTargetsEqual } from '@/ddl/migrationProgram'
-import type { CatalogSnapshot } from '@/dialects/catalog'
-import type { Dialect } from '@/dialects/types'
-import type {
-  NamespaceContext,
-  NamespaceIdentifierInput,
-} from '@/migrations/canonicalRelationIdentity'
-import { enrichMigrationError } from '@/migrations/migrationDiagnostics'
-import type { MigrationOwnershipDeclaration } from '@/migrations/migrationOwnership'
-import { createCatalogRequest } from '@/migrations/migrationOwnership'
-import { operationCleanupFailures, operationPrimaryFailure } from '@/operations/cleanup'
+import type { CatalogSnapshot, Dialect } from '@/dialects'
+import type { MigrationOwnershipDeclaration, NamespaceContext } from '@/migrations'
+import { createCatalogRequest, enrichMigrationError } from '@/migrations'
+import { operationCleanupFailures, operationPrimaryFailure } from '@/operations'
 import type { Executor } from '@/query'
-import { withQuerySource } from '@/query/executor'
+import { withQuerySource } from '@/query'
+import type { NamespaceIdentifierInput } from '@/schemas'
 import { columnNamesFingerprint } from '@/schemas/physicalColumn'
 import type { TableHandle } from '@/types'
-import type { MigrationExecutionStage } from '@/utils/error'
-import {
-  MigrationError,
-  SchemaError,
-  attempt,
-  attemptSync,
-  isErrorTag,
-} from '@/utils/error'
+import type { MigrationExecutionStage } from '@/utils'
+import { MigrationError, SchemaError, attempt, attemptSync, isErrorTag } from '@/utils'
 
 import { createHistoryRecorder, historyReaders } from './migrationHistory'
 import type { MigrationBaseline, MigrationHistory } from './migrationHistoryTypes'
@@ -37,6 +19,13 @@ import type {
   MigrationTarget,
 } from './migrationPlan'
 import { migrationPlanningError, planMigration } from './migrationPlan'
+import type {
+  DialectMigrationAdapter,
+  MigrationLoweringPolicy,
+  MigrationProgram,
+  MigrationRuntimeSuccess,
+} from './migrationProgram'
+import { migrationTargetsEqual } from './migrationProgram'
 import type { MigrationReport } from './migrationReport'
 import { readMigrationReport } from './migrationReport'
 import type { MigrationColumnRename } from './renameColumn'

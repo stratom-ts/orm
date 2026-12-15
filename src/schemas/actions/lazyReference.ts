@@ -1,11 +1,10 @@
 import { getMetadata } from 'valibot'
 
 import type { AnySchema } from '@/types/schema'
-import { SchemaError } from '@/utils/error'
+import { SchemaError } from '@/utils'
 
-import { findSchemaMetadata } from './metadata'
 import type { ReferenceOptions, ReferenceTarget } from './reference'
-import { getReferenceMetadata } from './reference'
+import { getLazyReferenceMetadata, getReferenceMetadata } from './referenceMetadata'
 import { createRelationInput, sameRelationInput } from './relation'
 import type { ReferenceMetadata } from './types'
 
@@ -95,16 +94,6 @@ function createLazyReferenceMetadata(
   })
 }
 
-/** Finds deferred intent through the same pipes and wrappers as eager references. */
-function getLazyReferenceMetadata(schema: AnySchema): LazyReferenceMetadata | undefined {
-  const metadata = findSchemaMetadata<ReferenceMetadata | LazyReferenceMetadata>(schema, [
-    'reference',
-    'lazy-reference',
-  ])
-
-  return metadata?.kind === 'lazy-reference' ? metadata : undefined
-}
-
 /** Resolves declarations once within one complete registration or query graph. */
 function createReferenceResolver(
   validate?: (source: AnySchema, target: AnySchema, metadata: ReferenceMetadata) => void,
@@ -129,4 +118,4 @@ function createReferenceResolver(
 
 export type { LazyReferenceMetadata }
 
-export { createLazyReferenceMetadata, getLazyReferenceMetadata, createReferenceResolver }
+export { createLazyReferenceMetadata, createReferenceResolver }

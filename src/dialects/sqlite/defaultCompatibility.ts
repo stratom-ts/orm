@@ -1,6 +1,6 @@
 import type { DatabaseDefault } from '@/schemas'
-import type { StorageFacts } from '@/storage/facts'
-import { MigrationError, isErrorTag } from '@/utils/error'
+import type { StorageFacts } from '@/storage'
+import { MigrationError, isErrorTag } from '@/utils'
 
 import { mapSqliteResultValueFromFacts } from './mapping'
 import { normalizeSqliteDataType } from './normalize'

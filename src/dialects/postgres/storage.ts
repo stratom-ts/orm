@@ -1,7 +1,6 @@
-import type { StorageFacts, StorageStringFormat } from '@/storage/facts'
-import type { NumberConstraints, StringConstraints } from '@/types/constraints'
-import { isNumber } from '@/utils'
-import { SchemaError } from '@/utils/error'
+import type { StorageFacts, StorageStringFormat } from '@/storage'
+import type { NumberConstraints, StringConstraints } from '@/types'
+import { SchemaError, isNumber } from '@/utils'
 
 import type {
   AuthoredDesiredColumn,

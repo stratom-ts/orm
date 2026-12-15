@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { Executor } from '@/query'
-import { MigrationError } from '@/utils/error'
+import { MigrationError } from '@/utils'
 
 import type { MigrationCoordinationScopeInput } from '../coordinationScope'
 import { createMigrationCoordinationScope } from '../coordinationScope'

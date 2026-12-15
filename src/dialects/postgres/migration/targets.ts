@@ -3,11 +3,8 @@ import type {
   MigrationStep,
   PlannedMigration,
 } from '@/ddl/migrationPlan'
-import type {
-  CanonicalIdentifier,
-  CanonicalRelationIdentity,
-} from '@/migrations/canonicalRelationIdentity'
-import { MigrationError, isErrorTag } from '@/utils/error'
+import type { CanonicalIdentifier, CanonicalRelationIdentity } from '@/migrations'
+import { MigrationError, isErrorTag } from '@/utils'
 
 import { postgresNaming } from '../naming'
 

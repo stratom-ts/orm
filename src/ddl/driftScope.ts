@@ -4,12 +4,12 @@ import type {
   CatalogRequest,
   CatalogSnapshot,
   CatalogTable,
-} from '@/dialects/catalog'
+} from '@/dialects'
 import type {
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
   CanonicalRelationRegistry,
-} from '@/migrations/canonicalRelationIdentity'
+} from '@/migrations'
 
 import type {
   DesiredSchemaSnapshot,

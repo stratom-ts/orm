@@ -10,11 +10,10 @@ import type {
 import { getMetadata, metadata, pipe } from 'valibot'
 
 import type { AnySchema } from '@/types/schema'
-import { SchemaError } from '@/utils/error'
+import { SchemaError } from '@/utils'
 
 import type { LazyReferenceMetadata } from './lazyReference'
 import { createLazyReferenceMetadata } from './lazyReference'
-import { findSchemaMetadata } from './metadata'
 import { isTableMetadata } from './table'
 import type { ReferenceMetadata, ReferentialAction } from './types'
 
@@ -180,42 +179,6 @@ function reference(
   )
 }
 
-/**
- * Type guard for reference metadata (`kind: 'reference'`).
- *
- * @example
- *   if (isReferenceMetadata(meta)) console.log(meta.target)
- *
- * @param metadata - Value to check.
- *
- * @returns `true` if `metadata` is `ReferenceMetadata`
- */
-function isReferenceMetadata(
-  metadata: Record<string, unknown> | undefined,
-): metadata is ReferenceMetadata {
-  return metadata?.kind === 'reference'
-}
-
-/**
- * Reads reference metadata from a schema, unwrapping nullability wrappers first.
- *
- * @example
- *   const meta = getReferenceMetadata(PostSchema.entries.authorId)
- *   // { kind: 'reference', target: { relation: { relation: 'users' }, column: 'id' } }
- *
- * @param schema - Column schema that may include `reference()` metadata.
- *
- * @returns Reference metadata, or `undefined` if none
- */
-function getReferenceMetadata(schema: AnySchema): ReferenceMetadata | undefined {
-  const metadata = findSchemaMetadata<ReferenceMetadata | LazyReferenceMetadata>(schema, [
-    'reference',
-    'lazy-reference',
-  ])
-
-  return metadata?.kind === 'reference' ? metadata : undefined
-}
-
 type ReferenceColumnKey<T extends ReferenceTarget> = T extends ReferenceTargetHandle
   ? keyof ReferenceHandleSchemaEntries<T>
   : T extends ReferenceTargetSchema
@@ -249,4 +212,4 @@ type ReferenceSchema<T extends ReferenceTarget, K extends PropertyKey> = SchemaW
 
 export type { ReferenceTarget, ReferenceOptions }
 
-export { reference, isReferenceMetadata, getReferenceMetadata }
+export { reference }

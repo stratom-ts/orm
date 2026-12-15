@@ -1,6 +1,6 @@
 import type { PredicateAst } from '@/dialects'
 import type { ColumnRef } from '@/types'
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 import { and, eq, gt, isColumnRef, lt, neq, or } from './expressions'
 

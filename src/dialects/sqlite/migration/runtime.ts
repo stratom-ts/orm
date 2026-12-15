@@ -6,14 +6,13 @@ import type {
   MigrationRuntimeOptions,
 } from '@/ddl/migrationProgram'
 import {
+  MigrationOwnershipSchemaError,
   enrichMigrationError,
   migrationExecutionError,
-} from '@/migrations/migrationDiagnostics'
-import { MigrationOwnershipSchemaError } from '@/migrations/migrationOwnership'
-import type { Executor } from '@/query'
-import type { QuerySource } from '@/query/observation'
-import type { MigrationCleanupFailure, MigrationExecutionStage } from '@/utils/error'
-import { InvariantError, MigrationError, isErrorTag } from '@/utils/error'
+} from '@/migrations'
+import type { Executor, QuerySource } from '@/query'
+import type { MigrationCleanupFailure, MigrationExecutionStage } from '@/utils'
+import { InvariantError, MigrationError, isErrorTag } from '@/utils'
 
 import { sqliteClassifyDriverError } from '../classifyDriverError'
 import { asciiFoldSqliteIdentifier } from '../identity'

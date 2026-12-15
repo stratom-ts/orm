@@ -3,12 +3,6 @@ import type { ObjectEntries } from 'valibot'
 
 import type { NamespaceIdentifierInput, RelationIdentityInput } from './relation'
 
-export type {
-  NamespaceIdentifierInput,
-  NamespaceRole,
-  RelationIdentityInput,
-} from './relation'
-
 /** Referential action for foreign-key ON DELETE / ON UPDATE. */
 export type ReferentialAction =
   | 'cascade'

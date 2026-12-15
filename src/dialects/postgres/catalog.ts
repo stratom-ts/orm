@@ -1,4 +1,13 @@
 import type {
+  CanonicalNamespaceSegment,
+  CanonicalRelationIdentity,
+  CanonicalRelationIdentityModule,
+  CanonicalRelationRegistry,
+} from '@/migrations'
+import type { ReferentialAction } from '@/schemas'
+import { InvariantError, MigrationError, toNumberOrNull } from '@/utils'
+
+import type {
   CatalogColumn,
   CatalogConstraintNameReservation,
   CatalogDiagnostic,
@@ -16,16 +25,7 @@ import type {
   CatalogTable,
   OpaqueCatalogObject,
   ResolvedCatalogRequest,
-} from '@/dialects/catalog'
-import type {
-  CanonicalNamespaceSegment,
-  CanonicalRelationIdentity,
-  CanonicalRelationIdentityModule,
-  CanonicalRelationRegistry,
-} from '@/migrations/canonicalRelationIdentity'
-import type { ReferentialAction } from '@/schemas/actions/types'
-import { toNumberOrNull } from '@/utils'
-import { InvariantError, MigrationError } from '@/utils/error'
+} from '../catalog'
 
 import { postgresIdentity } from './identity'
 import {

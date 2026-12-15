@@ -1,19 +1,21 @@
 import { isTableHandle } from '@/defineTable'
-import { resolveDialect } from '@/dialects'
 import type {
   Dialect,
   LoweredDatabaseDefault,
   LoweredDesiredColumn,
   LoweredDesiredTable,
-} from '@/dialects/types'
-import type { CanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
-import type { ResolvedMigrationOwnership } from '@/migrations/migrationOwnership'
-import { resolveMigrationOwnership } from '@/migrations/migrationOwnership'
-import { createValueMapper } from '@/query/mapping'
+} from '@/dialects'
+import { resolveDialect } from '@/dialects'
+import type {
+  CanonicalRelationIdentityModule,
+  ResolvedMigrationOwnership,
+} from '@/migrations'
+import { resolveMigrationOwnership } from '@/migrations'
+import { createValueMapper } from '@/query'
 import { validateRelationInput } from '@/schemas/actions/relation'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { columnNamesFingerprint, resolveColumnNames } from '@/schemas/physicalColumn'
-import { SchemaError, isErrorTag } from '@/utils/error'
+import { SchemaError, isErrorTag } from '@/utils'
 
 import { bindDesiredSchema, lowerDesiredSchema } from './desiredSchema'
 import {

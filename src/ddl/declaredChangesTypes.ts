@@ -1,8 +1,8 @@
 import type {
   CanonicalIdentifier,
   CanonicalRelationIdentity,
-} from '@/migrations/canonicalRelationIdentity'
-import type { MigrationRelationShape } from '@/migrations/migrationOwnership'
+  MigrationRelationShape,
+} from '@/migrations'
 
 import type {
   DesiredSchemaCompatibility,

@@ -17,7 +17,6 @@ import {
 import type {
   CanonicalRelationIdentityModule,
   NamespaceContext,
-  NamespaceIdentifierInput,
 } from '@/migrations/canonicalRelationIdentity'
 import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
 import type { PhysicalNameRegistry } from '@/migrations/physicalNaming'
@@ -27,6 +26,7 @@ import {
   validatePhysicalName,
 } from '@/migrations/physicalNaming'
 import { createValueMapper } from '@/query'
+import type { NamespaceIdentifierInput } from '@/schemas'
 import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
 
 import {

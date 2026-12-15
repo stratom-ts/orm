@@ -1,4 +1,4 @@
-import type { DriverErrorClassifier } from '@/utils/error'
+import type { DriverErrorClassifier } from '@/utils'
 
 import { nativeCauses, nativeField } from '../nativeError'
 

@@ -2,6 +2,10 @@ import {
   formatDesiredSchemaIdentity,
   lowerDesiredSchemaGraph,
 } from '@/dialects/lowerDesiredSchema'
+import type { ColumnGeneration, DatabaseDefault } from '@/schemas'
+import type { StorageFacts } from '@/storage'
+import { MigrationError, isErrorTag } from '@/utils'
+
 import type {
   AuthoredDesiredColumn,
   AuthoredDesiredSchema,
@@ -10,10 +14,7 @@ import type {
   LoweredDatabaseDefault,
   LoweredDesiredColumn,
   StorageDesiredSchema,
-} from '@/dialects/types'
-import type { ColumnGeneration, DatabaseDefault } from '@/schemas'
-import type { StorageFacts } from '@/storage/facts'
-import { MigrationError, isErrorTag } from '@/utils/error'
+} from '../types'
 
 import {
   normalizePostgresDataType,

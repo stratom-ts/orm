@@ -58,7 +58,6 @@ const classifiesSComparisonData = [
 
 const ROOT = process.cwd()
 const CORE_PATHS = [
-  'src/client.ts',
   'src/client',
   'src/defineTable.ts',
   'src/ddl',
@@ -101,7 +100,6 @@ const coreFiles = CORE_PATHS.flatMap(sourceFiles)
 const sharedExecutionFiles = SHARED_EXECUTION_PATHS.flatMap(sourceFiles)
 const sharedDriverClassificationFiles = [
   ...sharedExecutionFiles,
-  ...sourceFiles('src/client.ts'),
   ...sourceFiles('src/client'),
   ...sourceFiles('src/utils/error.ts'),
 ]
@@ -1974,7 +1972,7 @@ describe('dialect semantic locality: allows connector dialect only as the resolv
     }
 
     expect(selections).toHaveLength(1)
-    expect(selections[0]).toMatch(/src[/\\]client\.ts:\d+:resolver$/)
+    expect(selections[0]).toMatch(/src[/\\]client[/\\]database\.ts:\d+:resolver$/)
     expect(branches).toEqual([])
   })
 })

@@ -1,9 +1,9 @@
 import type { InferInput, InferOutput } from 'valibot'
 
 import type { ColumnGeneration, TableSchema } from '@/schemas'
-import type { Prettify } from '@/types/prettify'
 
 import type { CteRow } from './cte'
+import type { Prettify } from './prettify'
 import type { AnySchema } from './schema'
 import type { ColumnRef } from './tableHandle'
 

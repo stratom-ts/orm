@@ -3,12 +3,11 @@ import type {
   CompiledQuery as DialectCompiledQuery,
   OperationCommand,
 } from '@/dialects'
-import type { OperationContext, OperationCoordinator } from '@/operations/coordinator'
-import type { StreamCursor } from '@/query/cursor'
-import { withCursorCleanupFailure } from '@/query/cursor'
-import type { QueryTracing } from '@/query/observation'
-import type { Attempt } from '@/utils/error'
-import { QueryError, attempt } from '@/utils/error'
+import type { OperationContext, OperationCoordinator } from '@/operations'
+import type { QueryTracing, StreamCursor } from '@/query'
+import { withCursorCleanupFailure } from '@/query'
+import type { Attempt } from '@/utils'
+import { QueryError, attempt } from '@/utils'
 
 import { openTransactionCursor } from './transactionCursor'
 import { runOperationCommand } from './transactions'

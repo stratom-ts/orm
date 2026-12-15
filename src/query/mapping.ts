@@ -4,15 +4,14 @@ import type {
   DialectValueMappingContext,
 } from '@/dialects'
 import { productionDialects } from '@/dialects/resolve'
-import type { ColumnMetadata, ReferenceMetadata } from '@/schemas'
+import type { ColumnMetadata, ReferenceMetadata, RelationIdentityInput } from '@/schemas'
 import { getColumnMetadata } from '@/schemas'
 import { createReferenceResolver } from '@/schemas/actions/lazyReference'
-import type { RelationIdentityInput } from '@/schemas/actions/relation'
-import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
-import type { StorageFacts } from '@/storage/facts'
+import { extractStorageFacts } from '@/schemas/valibot'
+import type { StorageFacts } from '@/storage'
 import type { TableHandle } from '@/types'
 import type { AnySchema } from '@/types/schema'
-import { QueryError, SchemaError, isErrorTag } from '@/utils/error'
+import { QueryError, SchemaError, isErrorTag } from '@/utils'
 
 import type { ResultContract, ResultValue } from './result'
 

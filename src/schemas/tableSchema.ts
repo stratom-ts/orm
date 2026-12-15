@@ -6,7 +6,7 @@ import type {
   TitleAction,
 } from 'valibot'
 
-import type { TableMetadata } from './actions/types'
+import type { TableMetadata } from './actions'
 
 /** Valibot object schema with `title()` and `table()` metadata. */
 export type TableSchema<N extends string = string> = SchemaWithPipe<

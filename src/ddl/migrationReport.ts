@@ -1,6 +1,6 @@
-import type { NamespaceContext } from '@/migrations/canonicalRelationIdentity'
+import type { NamespaceContext } from '@/migrations'
 import type { Executor } from '@/query'
-import { withQuerySource } from '@/query/executor'
+import { withQuerySource } from '@/query'
 
 import { compareDesiredSchemas } from './declaredChanges'
 import type { DesiredSchemaComparison } from './declaredChangesTypes'

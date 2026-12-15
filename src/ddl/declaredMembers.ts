@@ -1,7 +1,4 @@
-import type {
-  CanonicalIdentifier,
-  CanonicalRelationIdentityModule,
-} from '@/migrations/canonicalRelationIdentity'
+import type { CanonicalIdentifier, CanonicalRelationIdentityModule } from '@/migrations'
 
 import type { DesiredSchemaDifference } from './declaredChangesTypes'
 import type {

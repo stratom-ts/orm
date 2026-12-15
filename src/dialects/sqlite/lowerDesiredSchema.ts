@@ -2,6 +2,11 @@ import {
   formatDesiredSchemaIdentity,
   lowerDesiredSchemaGraph,
 } from '@/dialects/lowerDesiredSchema'
+import type { CanonicalRelationIdentity } from '@/migrations'
+import type { ColumnGeneration, DatabaseDefault } from '@/schemas'
+import type { StorageFacts } from '@/storage'
+import { MigrationError } from '@/utils'
+
 import type {
   AuthoredDesiredColumn,
   AuthoredDesiredSchema,
@@ -10,11 +15,7 @@ import type {
   LoweredDatabaseDefault,
   LoweredDesiredColumn,
   StorageDesiredSchema,
-} from '@/dialects/types'
-import type { CanonicalRelationIdentity } from '@/migrations/canonicalRelationIdentity'
-import type { ColumnGeneration, DatabaseDefault } from '@/schemas'
-import type { StorageFacts } from '@/storage/facts'
-import { MigrationError } from '@/utils/error'
+} from '../types'
 
 import { assertSqliteDefaultCompatibility } from './defaultCompatibility'
 import { normalizeSqliteDataType, normalizeSqliteDefaultExpression } from './normalize'

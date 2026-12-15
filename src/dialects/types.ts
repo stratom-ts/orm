@@ -6,24 +6,23 @@ import type {
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
   NamespaceContext,
-  NamespaceIdentifierInput,
-} from '@/migrations/canonicalRelationIdentity'
-import type { PhysicalNameRegistry, PhysicalNameSeed } from '@/migrations/physicalNaming'
-import type { OperationSessionProvider } from '@/operations/operationSession'
+  PhysicalNameRegistry,
+  PhysicalNameSeed,
+} from '@/migrations'
+import type { OperationSessionProvider } from '@/operations'
 import type {
   ColumnMetadata,
+  NamespaceIdentifierInput,
   ReferenceMetadata,
   RelationIdentityInput,
   TableMetadata,
-} from '@/schemas/actions/types'
+} from '@/schemas'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
-import type { StorageFacts } from '@/storage/facts'
+import type { StorageFacts } from '@/storage'
 import type { TableHandle } from '@/types'
-import type { DriverErrorClassifier } from '@/utils/error'
+import type { DriverErrorClassifier } from '@/utils'
 
 import type { CatalogIntrospector } from './catalog'
-
-export type * from './catalog'
 
 /** SQL type string produced by dialect type inference. */
 export type SqlDataType = string

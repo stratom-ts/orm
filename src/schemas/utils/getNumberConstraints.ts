@@ -1,7 +1,7 @@
-import type { NumberConstraints } from '@/types/constraints'
+import type { NumberConstraints } from '@/types'
 import type { AnySchema, AnySchemaAsync } from '@/types/schema'
 
-import { extractStorageFacts } from '../valibot/storageFacts'
+import { extractStorageFacts } from '../valibot'
 
 /**
  * Reads min/max value and integer constraints from a number schema pipe.
