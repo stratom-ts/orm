@@ -90,21 +90,6 @@ function hasRedactedDefault(snapshot: DesiredSchemaSnapshot): boolean {
   )
 }
 
-/**
- * Checks whether two validated declarations share an environment and ownership scope.
- * Compatibility never establishes database provenance, convergence or execution
- * permission.
- */
-export function checkDesiredSchemaCompatibility(
-  previous: DesiredSchemaSnapshot,
-  current: DesiredSchemaSnapshot,
-): DesiredSchemaCompatibility {
-  return checkValidatedCompatibility(
-    validateDesiredSchemaSnapshot(previous),
-    validateDesiredSchemaSnapshot(current),
-  )
-}
-
 /** The offline comparator also needs the canonical, validated inputs for its walk. */
 export function checkValidatedCompatibility(
   left: DesiredSchemaSnapshot,
@@ -140,4 +125,19 @@ export function checkValidatedCompatibility(
     comparison: declaredChangesCompatible && !redacted ? 'available' : 'unavailable',
     reasons,
   }
+}
+
+/**
+ * Checks whether two validated declarations share an environment and ownership scope.
+ * Compatibility never establishes database provenance, convergence or execution
+ * permission.
+ */
+export function checkDesiredSchemaCompatibility(
+  previous: DesiredSchemaSnapshot,
+  current: DesiredSchemaSnapshot,
+): DesiredSchemaCompatibility {
+  return checkValidatedCompatibility(
+    validateDesiredSchemaSnapshot(previous),
+    validateDesiredSchemaSnapshot(current),
+  )
 }

@@ -39,6 +39,68 @@ type SqliteDatabaseContext<TSchemas extends readonly TableHandle[]> = Readonly<{
   nativeSql(sql: string): Promise<void>
 }>
 
+/** Returns callback success or reports primary and cleanup failures in order. */
+function unwrapSqliteCallback<TResult>(
+  settlement: CallbackSettlement<TResult>,
+  cleanupErrors: unknown[],
+): TResult {
+  if (settlement.status === 'rejected') {
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError(
+        [settlement.reason, ...cleanupErrors],
+        'SQLite test failed',
+      )
+    }
+
+    throw settlement.reason
+  }
+
+  if (cleanupErrors.length > 0) {
+    throw new AggregateError(cleanupErrors, 'SQLite test cleanup failed')
+  }
+
+  return settlement.value
+}
+
+/** Attempts every owned cleanup action and retains its failures in order. */
+async function cleanupSqliteDatabase(
+  db: { close(): Promise<void> } | undefined,
+  connector: ReturnType<typeof nodeSqliteConnector> | undefined,
+  directory: string | undefined,
+  options: SqliteDatabaseOptions,
+): Promise<unknown[]> {
+  const cleanupErrors: unknown[] = []
+  try {
+    await db?.close()
+  } catch (cause) {
+    cleanupErrors.push(cause)
+  }
+
+  try {
+    // db.close() owns claimed sessions; this also closes a native-only connection.
+    await connector?.dispose?.()
+  } catch (cause) {
+    cleanupErrors.push(cause)
+  }
+
+  try {
+    await options.additionalCleanup?.()
+  } catch (cause) {
+    cleanupErrors.push(cause)
+  }
+
+  if (directory) {
+    try {
+      collectClosedSqliteStatements()
+      await rm(directory, { recursive: true, force: true })
+    } catch (cause) {
+      cleanupErrors.push(cause)
+    }
+  }
+
+  return cleanupErrors
+}
+
 /** Owns one native SQLite connection and, when requested, its temporary database file. */
 async function withSqliteDatabase<const TSchemas extends readonly TableHandle[], TResult>(
   schemas: TSchemas,
@@ -108,68 +170,6 @@ async function withSqliteConnector<TResult>(
 
   const cleanupErrors = await cleanupSqliteDatabase(undefined, connector, undefined, {})
   return unwrapSqliteCallback(settlement, cleanupErrors)
-}
-
-/** Returns callback success or reports primary and cleanup failures in order. */
-function unwrapSqliteCallback<TResult>(
-  settlement: CallbackSettlement<TResult>,
-  cleanupErrors: unknown[],
-): TResult {
-  if (settlement.status === 'rejected') {
-    if (cleanupErrors.length > 0) {
-      throw new AggregateError(
-        [settlement.reason, ...cleanupErrors],
-        'SQLite test failed',
-      )
-    }
-
-    throw settlement.reason
-  }
-
-  if (cleanupErrors.length > 0) {
-    throw new AggregateError(cleanupErrors, 'SQLite test cleanup failed')
-  }
-
-  return settlement.value
-}
-
-/** Attempts every owned cleanup action and retains its failures in order. */
-async function cleanupSqliteDatabase(
-  db: { close(): Promise<void> } | undefined,
-  connector: ReturnType<typeof nodeSqliteConnector> | undefined,
-  directory: string | undefined,
-  options: SqliteDatabaseOptions,
-): Promise<unknown[]> {
-  const cleanupErrors: unknown[] = []
-  try {
-    await db?.close()
-  } catch (cause) {
-    cleanupErrors.push(cause)
-  }
-
-  try {
-    // db.close() owns claimed sessions; this also closes a native-only connection.
-    await connector?.dispose?.()
-  } catch (cause) {
-    cleanupErrors.push(cause)
-  }
-
-  try {
-    await options.additionalCleanup?.()
-  } catch (cause) {
-    cleanupErrors.push(cause)
-  }
-
-  if (directory) {
-    try {
-      collectClosedSqliteStatements()
-      await rm(directory, { recursive: true, force: true })
-    } catch (cause) {
-      cleanupErrors.push(cause)
-    }
-  }
-
-  return cleanupErrors
 }
 
 const supported = { state: 'supported' as const }

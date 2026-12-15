@@ -77,6 +77,14 @@ const lifecycleMigration: DialectLifecycleContractRuntime['migration'] = {
   expectedPostMigrationState: ['id', 'label', 'note'],
 }
 
+/** Specifies the capability evidence expected for one profile mismatch. */
+function mismatch(profile: MigrationSemanticProfile, message: string) {
+  return {
+    profile,
+    issues: [{ code: 'profile_mismatch' as const, message, sourceStepIndexes: [] }],
+  }
+}
+
 /** Builds an independently specified empty-catalog production lowering contract. */
 async function createSqliteMigrationCase(): Promise<MigrationContractCase> {
   const catalog = await sqliteDialect.catalog.introspectCatalog(
@@ -121,14 +129,6 @@ async function createSqliteMigrationCase(): Promise<MigrationContractCase> {
   }
 }
 
-/** Specifies the capability evidence expected for one profile mismatch. */
-function mismatch(profile: MigrationSemanticProfile, message: string) {
-  return {
-    profile,
-    issues: [{ code: 'profile_mismatch' as const, message, sourceStepIndexes: [] }],
-  }
-}
-
 /** Exercises unsupported structured targets through the same production lowerer. */
 async function createSqliteUnsupportedCase() {
   const base = await createSqliteMigrationCase()
@@ -163,53 +163,6 @@ async function createSqliteUnsupportedCase() {
       },
     },
     issue,
-  }
-}
-
-/** Runs the public lifecycle against deterministic SQLite catalog and session controls. */
-function createSqliteLifecycleRuntime(): DialectLifecycleContractRuntime {
-  const connector = customConnector('sqlite')
-  const state: LifecycleState = { migrated: false, disposed: false }
-
-  const commands: OperationCommand[] = []
-  const compile = sqliteDialect.operations.compile.bind(sqliteDialect.operations)
-  vi.spyOn(sqliteDialect.operations, 'compile').mockImplementation((command) => {
-    commands.push(command)
-    return compile(command)
-  })
-
-  recordLifecycleProvider(state)
-
-  const directPrepare = vi.fn<() => unknown>()
-  vi.spyOn(connector, 'prepare').mockImplementation(() => {
-    directPrepare()
-    throw new Error('connector methods must go through the provider')
-  })
-
-  return {
-    dialect: sqliteDialect,
-    registerDialect: false,
-    connector,
-    schemas: [Lifecycle],
-    executeQuery: (database) =>
-      database
-        .from(Lifecycle)
-        .select([Lifecycle.id, Lifecycle.label])
-        .where(Lifecycle.label, 'eq', 'connector-selected')
-        .execute(),
-    operationCommands: commands,
-    selectedConnector: () => state.selected,
-    disposed: () => state.disposed,
-    queryParams: () => state.params,
-    foreignPolicyLeak: () => false,
-    directConnectorMethods: [directPrepare],
-    expected: {
-      queryRows: [{ id: 1, label: 'connector-selected' }],
-      queryParam: 'connector-selected',
-    },
-    postMigrationState: () =>
-      state.migrated ? ['id', 'label', 'note'] : ['id', 'label'],
-    migration: lifecycleMigration,
   }
 }
 
@@ -322,6 +275,53 @@ function recordLifecycleProvider(state: LifecycleState): void {
       }
     },
   )
+}
+
+/** Runs the public lifecycle against deterministic SQLite catalog and session controls. */
+function createSqliteLifecycleRuntime(): DialectLifecycleContractRuntime {
+  const connector = customConnector('sqlite')
+  const state: LifecycleState = { migrated: false, disposed: false }
+
+  const commands: OperationCommand[] = []
+  const compile = sqliteDialect.operations.compile.bind(sqliteDialect.operations)
+  vi.spyOn(sqliteDialect.operations, 'compile').mockImplementation((command) => {
+    commands.push(command)
+    return compile(command)
+  })
+
+  recordLifecycleProvider(state)
+
+  const directPrepare = vi.fn<() => unknown>()
+  vi.spyOn(connector, 'prepare').mockImplementation(() => {
+    directPrepare()
+    throw new Error('connector methods must go through the provider')
+  })
+
+  return {
+    dialect: sqliteDialect,
+    registerDialect: false,
+    connector,
+    schemas: [Lifecycle],
+    executeQuery: (database) =>
+      database
+        .from(Lifecycle)
+        .select([Lifecycle.id, Lifecycle.label])
+        .where(Lifecycle.label, 'eq', 'connector-selected')
+        .execute(),
+    operationCommands: commands,
+    selectedConnector: () => state.selected,
+    disposed: () => state.disposed,
+    queryParams: () => state.params,
+    foreignPolicyLeak: () => false,
+    directConnectorMethods: [directPrepare],
+    expected: {
+      queryRows: [{ id: 1, label: 'connector-selected' }],
+      queryParam: 'connector-selected',
+    },
+    postMigrationState: () =>
+      state.migrated ? ['id', 'label', 'note'] : ['id', 'label'],
+    migration: lifecycleMigration,
+  }
 }
 
 export {

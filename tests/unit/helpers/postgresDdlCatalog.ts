@@ -27,51 +27,18 @@ const unquote = (name: string) => name.replaceAll('""', '"')
 const names = (text: string) =>
   [...text.matchAll(/"((?:[^"]|"")+)"/g)].map((match) => unquote(match[1]))
 
-/** Applies the DDL subset used by controlled migration fixtures to observed state. */
-function applyPostgresFixtureDdl(sql: string, tables: FixtureTable[]): void {
-  const create = new RegExp(`^create table ${qualified} \\((.*)\\)$`, 'i').exec(sql)
+/** Reads a column's inline unique clause, naming it as PostgreSQL does when unnamed. */
+function inlineUniqueConstraint(table: string, definition: RegExpMatchArray) {
+  const attributes = definition[3].split(/ (?:default|references) /i)[0]
+  const named = new RegExp(`constraint ${identifier} unique\\b`, 'i').exec(attributes)
 
-  if (create) {
-    tables.push(parseCreateTable(create[1], create[2], create[3]))
+  if (!named && !/\bunique\b/i.test(attributes)) return []
 
-    return
-  }
+  const column = unquote(definition[1])
 
-  applyAlter(sql, tables)
-
-  const index = new RegExp(
-    `^create (unique )?index ${identifier} on ${qualified} \\(([^)]+)\\)`,
-    'i',
-  ).exec(sql)
-
-  if (index) {
-    const table = tables.find(
-      (table) => table.schema === index[3] && table.name === index[4],
-    )
-
-    if (table)
-      (table.indexes ??= []).push({
-        name: index[2],
-        columns: names(index[5]),
-        unique: !!index[1],
-      })
-  }
-
-  const dropTable = new RegExp(`^drop table ${qualified}`, 'i').exec(sql)
-
-  if (dropTable) {
-    const position = tables.findIndex(
-      (table) => table.schema === dropTable[1] && table.name === dropTable[2],
-    )
-
-    if (position >= 0) tables.splice(position, 1)
-  }
-
-  const dropIndex = new RegExp(`^drop index ${qualified}`, 'i').exec(sql)
-
-  if (dropIndex)
-    for (const table of tables)
-      table.indexes = table.indexes?.filter((index) => index.name !== dropIndex[2])
+  return [
+    { name: named ? unquote(named[1]) : `${table}_${column}_key`, columns: [column] },
+  ]
 }
 
 /** Reads the columns, primary key, and inline unique constraints of a create table. */
@@ -104,18 +71,32 @@ function parseCreateTable(schema: string, name: string, body: string): FixtureTa
   }
 }
 
-/** Reads a column's inline unique clause, naming it as PostgreSQL does when unnamed. */
-function inlineUniqueConstraint(table: string, definition: RegExpMatchArray) {
-  const attributes = definition[3].split(/ (?:default|references) /i)[0]
-  const named = new RegExp(`constraint ${identifier} unique\\b`, 'i').exec(attributes)
+/** Moves a column name through local members and inbound foreign-key references. */
+function renameColumn(
+  tables: FixtureTable[],
+  table: FixtureTable,
+  from: string,
+  to: string,
+): void {
+  const rename = (columns: string[]) => columns.map((name) => (name === from ? to : name))
 
-  if (!named && !/\bunique\b/i.test(attributes)) return []
+  for (const column of table.columns) if (column.name === from) column.name = to
 
-  const column = unquote(definition[1])
+  if (table.primaryKey) table.primaryKey = rename(table.primaryKey)
 
-  return [
-    { name: named ? unquote(named[1]) : `${table}_${column}_key`, columns: [column] },
-  ]
+  for (const member of [
+    ...(table.uniqueConstraints ?? []),
+    ...(table.indexes ?? []),
+    ...(table.foreignKeys ?? []),
+  ])
+    member.columns = rename(member.columns)
+
+  for (const key of tables.flatMap((other) => other.foreignKeys ?? []))
+    if (
+      (key.referencedSchema ?? 'public') === table.schema &&
+      key.referencedTable === table.name
+    )
+      key.referencedColumns = rename(key.referencedColumns)
 }
 
 /** Applies fixture column and constraint changes. */
@@ -171,52 +152,75 @@ function applyAlter(sql: string, tables: FixtureTable[]): void {
   }
 }
 
-/** Moves a column name through local members and inbound foreign-key references. */
-function renameColumn(
-  tables: FixtureTable[],
-  table: FixtureTable,
-  from: string,
-  to: string,
-): void {
-  const rename = (columns: string[]) => columns.map((name) => (name === from ? to : name))
+/** Applies the DDL subset used by controlled migration fixtures to observed state. */
+function applyPostgresFixtureDdl(sql: string, tables: FixtureTable[]): void {
+  const create = new RegExp(`^create table ${qualified} \\((.*)\\)$`, 'i').exec(sql)
 
-  for (const column of table.columns) if (column.name === from) column.name = to
+  if (create) {
+    tables.push(parseCreateTable(create[1], create[2], create[3]))
 
-  if (table.primaryKey) table.primaryKey = rename(table.primaryKey)
+    return
+  }
 
-  for (const member of [
-    ...(table.uniqueConstraints ?? []),
-    ...(table.indexes ?? []),
-    ...(table.foreignKeys ?? []),
-  ])
-    member.columns = rename(member.columns)
+  applyAlter(sql, tables)
 
-  for (const key of tables.flatMap((other) => other.foreignKeys ?? []))
-    if (
-      (key.referencedSchema ?? 'public') === table.schema &&
-      key.referencedTable === table.name
+  const index = new RegExp(
+    `^create (unique )?index ${identifier} on ${qualified} \\(([^)]+)\\)`,
+    'i',
+  ).exec(sql)
+
+  if (index) {
+    const table = tables.find(
+      (table) => table.schema === index[3] && table.name === index[4],
     )
-      key.referencedColumns = rename(key.referencedColumns)
+
+    if (table)
+      (table.indexes ??= []).push({
+        name: index[2],
+        columns: names(index[5]),
+        unique: !!index[1],
+      })
+  }
+
+  const dropTable = new RegExp(`^drop table ${qualified}`, 'i').exec(sql)
+
+  if (dropTable) {
+    const position = tables.findIndex(
+      (table) => table.schema === dropTable[1] && table.name === dropTable[2],
+    )
+
+    if (position >= 0) tables.splice(position, 1)
+  }
+
+  const dropIndex = new RegExp(`^drop index ${qualified}`, 'i').exec(sql)
+
+  if (dropIndex)
+    for (const table of tables)
+      table.indexes = table.indexes?.filter((index) => index.name !== dropIndex[2])
 }
 
-/** Returns catalog rows for tables created by controlled session tests. */
-function postgresFixtureCatalogRows(
-  sql: string,
-  tables: FixtureTable[],
-): unknown[] | undefined {
-  if (/-- catalog:namespace/i.test(sql) && tables.length)
-    return [...new Set(tables.map((table) => table.schema))].map((schema) => ({
-      schema,
-      owner: 'app',
-    }))
-
-  if (/as relation_kind/i.test(sql)) return relationRows(tables)
-
-  if (/-- catalog:column/i.test(sql)) return columnRows(tables)
-
-  if (/con.contype as constraint_type/i.test(sql)) return constraintRows(tables)
-
-  return undefined
+/** Projects one primary or unique key constraint row. */
+function keyConstraintRow(
+  table: FixtureTable,
+  name: string,
+  type: 'p' | 'u',
+  columns: string[],
+  definition: string,
+) {
+  return {
+    schema: table.schema,
+    table_name: table.name,
+    constraint_name: name,
+    constraint_type: type,
+    columns,
+    is_valid: true,
+    is_deferrable: false,
+    initially_deferred: false,
+    backing_index_is_valid: true,
+    has_supported_backing_index_semantics: true,
+    backing_index_nulls_not_distinct: false,
+    native_definition: definition,
+  }
 }
 
 /** Projects primary, unique, and foreign-key constraints for the controlled provider. */
@@ -261,30 +265,6 @@ function constraintRows(tables: FixtureTable[]) {
       native_definition: `foreign key (${constraint.columns.join(', ')}) references ${constraint.referencedTable}`,
     })),
   ])
-}
-
-/** Projects one primary or unique key constraint row. */
-function keyConstraintRow(
-  table: FixtureTable,
-  name: string,
-  type: 'p' | 'u',
-  columns: string[],
-  definition: string,
-) {
-  return {
-    schema: table.schema,
-    table_name: table.name,
-    constraint_name: name,
-    constraint_type: type,
-    columns,
-    is_valid: true,
-    is_deferrable: false,
-    initially_deferred: false,
-    backing_index_is_valid: true,
-    has_supported_backing_index_semantics: true,
-    backing_index_nulls_not_distinct: false,
-    native_definition: definition,
-  }
 }
 
 /** Projects ordinary table inventory for the controlled provider. */
@@ -332,6 +312,26 @@ function columnRows(tables: FixtureTable[]) {
       generation_expression: null,
     })),
   )
+}
+
+/** Returns catalog rows for tables created by controlled session tests. */
+function postgresFixtureCatalogRows(
+  sql: string,
+  tables: FixtureTable[],
+): unknown[] | undefined {
+  if (/-- catalog:namespace/i.test(sql) && tables.length)
+    return [...new Set(tables.map((table) => table.schema))].map((schema) => ({
+      schema,
+      owner: 'app',
+    }))
+
+  if (/as relation_kind/i.test(sql)) return relationRows(tables)
+
+  if (/-- catalog:column/i.test(sql)) return columnRows(tables)
+
+  if (/con.contype as constraint_type/i.test(sql)) return constraintRows(tables)
+
+  return undefined
 }
 
 export { applyPostgresFixtureDdl, postgresFixtureCatalogRows }

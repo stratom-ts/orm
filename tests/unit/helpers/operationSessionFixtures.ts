@@ -37,97 +37,6 @@ type ProviderControls = {
 }
 
 /**
- * Creates an exclusive-session provider fixture with deterministic failure and
- * synchronization controls.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns An exclusive-session provider fixture with deterministic failure and
- *   synchronization controls.
- */
-function createControllableProvider(
-  options?: ProviderContractFactoryOptions & {
-    queryRows?: (sql: string) => unknown[]
-    beforeCancel?: (session: number) => Promise<void>
-    beforeRelease?: (session: number) => Promise<void>
-    failSession?: number
-    openFailure?: { session: number; value: unknown }
-    closeFailure?: { value: unknown }
-    rowCount?: number
-  },
-): ProviderControls {
-  const state: ControllableProviderState = {
-    events: [],
-    calls: [],
-    openCount: 0,
-    activeCalls: 0,
-    maxActiveCalls: 0,
-    closeCount: 0,
-  }
-
-  const provider: OperationSessionProvider = {
-    nativeTransactions: true,
-    /** Opens an exclusive fixture session with lifecycle controls. */
-    open: () => openControllableSession(state, options),
-    /** Closes the fixture provider after its leases settle. */
-    async close() {
-      state.closeCount++
-      state.events.push('provider-closed')
-
-      if (options?.closeFailure) throw options.closeFailure.value
-    },
-  }
-
-  return {
-    provider,
-    events: state.events,
-    calls: state.calls,
-    /** Reports the number of native session leases opened by the fixture. */
-    get openCount() {
-      return state.openCount
-    },
-    /** Reports the largest number of concurrent calls observed by the fixture. */
-    get maxActiveCalls() {
-      return state.maxActiveCalls
-    },
-    /** Reports the number of provider shutdown calls observed by the fixture. */
-    get closeCount() {
-      return state.closeCount
-    },
-  }
-}
-
-/**
- * Creates the operation session common runtime fixture used by the contract scenario.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns The operation session common runtime fixture used by the contract scenario.
- */
-function createOperationSessionCommonRuntime(
-  options?: Parameters<typeof createControllableProvider>[0],
-) {
-  const controls = createControllableProvider(options)
-  return {
-    controls,
-    runtime: {
-      provider: controls.provider,
-      /** Returns semantic operation events recorded by the fixture. */
-      events: () =>
-        controls.events.flatMap((event) => {
-          if (event === 'statement:1:contract query') return ['query' as const]
-          if (event === 'statement:1:contract run') return ['run' as const]
-          if (event === 'cancel-requested:1') return ['cancel' as const]
-          if (event === 'release-finished:1:reuse') return ['release:reuse' as const]
-          if (event === 'provider-closed') return ['close' as const]
-
-          return []
-        }),
-    },
-  }
-}
-
-/**
  * Builds a connector that requires calls to go through its custom session provider.
  *
  * @returns A connector that requires calls to go through its custom session provider.
@@ -154,64 +63,6 @@ type ControllableProviderState = {
   activeCalls: number
   maxActiveCalls: number
   closeCount: number
-}
-
-/**
- * Opens a fixture lease whose identity, queued calls, cancellation, and release can be
- * observed.
- *
- * @param state - Mutable fixture state shared across observed calls and cleanup.
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns A controlled session lease with observable identity, calls, and cleanup.
- */
-async function openControllableSession(
-  state: ControllableProviderState,
-  options: Parameters<typeof createControllableProvider>[0],
-) {
-  const id = ++state.openCount
-  state.events.push(`lease-opened:${id}`)
-
-  if (options?.openFailure?.session === id) throw options.openFailure.value
-
-  const sessionState: ControllableSessionState = createControllableSessionState()
-
-  const identity = {
-    database: options?.invalidInitialSession === 'identity' ? '' : 'coordinator_test',
-    physicalSession: `physical-${id}`,
-  }
-
-  /** Serializes fixture SQL and records its physical-session ownership. */
-  const call = <T>(sql: string, operation: () => Promise<T>) =>
-    callControllableSession(sql, operation, sessionState, state, id, options, identity)
-
-  const session: OperationSession = {
-    /** Returns the session identity observed by the provider contract. */
-    get identity() {
-      return readControllableIdentity(sessionState, options, id, identity)
-    },
-    /** Runs fixture SQL and records physical-session ownership. */
-    query(query) {
-      return call(query.sql, async () => {
-        return options?.queryRows?.(query.sql) ?? []
-      })
-    },
-    /** Runs a fixture statement with configured outcomes. */
-    run(query) {
-      return call(query.sql, async () => options?.rowCount)
-    },
-    /** Cancels the active physical-session operation. */
-    cancel: () => cancelControllableSession(state, id, options),
-    /** Releases the fixture lease with configured cleanup behavior. */
-    release: (disposition) =>
-      releaseControllableSession(disposition, sessionState, state, id, options),
-  }
-
-  if (options?.invalidInitialSession === 'capability') {
-    Object.assign(session as unknown as { cancel?: unknown }, { cancel: undefined })
-  }
-
-  return session
 }
 
 type ControllableSessionState = {
@@ -411,6 +262,155 @@ function createControllableSessionState(): ControllableSessionState {
     queue: Promise.resolve(),
     identityMutated: false,
     identityReads: 0,
+  }
+}
+
+/**
+ * Opens a fixture lease whose identity, queued calls, cancellation, and release can be
+ * observed.
+ *
+ * @param state - Mutable fixture state shared across observed calls and cleanup.
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ *
+ * @returns A controlled session lease with observable identity, calls, and cleanup.
+ */
+async function openControllableSession(
+  state: ControllableProviderState,
+  options: Parameters<typeof createControllableProvider>[0],
+) {
+  const id = ++state.openCount
+  state.events.push(`lease-opened:${id}`)
+
+  if (options?.openFailure?.session === id) throw options.openFailure.value
+
+  const sessionState: ControllableSessionState = createControllableSessionState()
+
+  const identity = {
+    database: options?.invalidInitialSession === 'identity' ? '' : 'coordinator_test',
+    physicalSession: `physical-${id}`,
+  }
+
+  /** Serializes fixture SQL and records its physical-session ownership. */
+  const call = <T>(sql: string, operation: () => Promise<T>) =>
+    callControllableSession(sql, operation, sessionState, state, id, options, identity)
+
+  const session: OperationSession = {
+    /** Returns the session identity observed by the provider contract. */
+    get identity() {
+      return readControllableIdentity(sessionState, options, id, identity)
+    },
+    /** Runs fixture SQL and records physical-session ownership. */
+    query(query) {
+      return call(query.sql, async () => {
+        return options?.queryRows?.(query.sql) ?? []
+      })
+    },
+    /** Runs a fixture statement with configured outcomes. */
+    run(query) {
+      return call(query.sql, async () => options?.rowCount)
+    },
+    /** Cancels the active physical-session operation. */
+    cancel: () => cancelControllableSession(state, id, options),
+    /** Releases the fixture lease with configured cleanup behavior. */
+    release: (disposition) =>
+      releaseControllableSession(disposition, sessionState, state, id, options),
+  }
+
+  if (options?.invalidInitialSession === 'capability') {
+    Object.assign(session as unknown as { cancel?: unknown }, { cancel: undefined })
+  }
+
+  return session
+}
+
+/**
+ * Creates an exclusive-session provider fixture with deterministic failure and
+ * synchronization controls.
+ *
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ *
+ * @returns An exclusive-session provider fixture with deterministic failure and
+ *   synchronization controls.
+ */
+function createControllableProvider(
+  options?: ProviderContractFactoryOptions & {
+    queryRows?: (sql: string) => unknown[]
+    beforeCancel?: (session: number) => Promise<void>
+    beforeRelease?: (session: number) => Promise<void>
+    failSession?: number
+    openFailure?: { session: number; value: unknown }
+    closeFailure?: { value: unknown }
+    rowCount?: number
+  },
+): ProviderControls {
+  const state: ControllableProviderState = {
+    events: [],
+    calls: [],
+    openCount: 0,
+    activeCalls: 0,
+    maxActiveCalls: 0,
+    closeCount: 0,
+  }
+
+  const provider: OperationSessionProvider = {
+    nativeTransactions: true,
+    /** Opens an exclusive fixture session with lifecycle controls. */
+    open: () => openControllableSession(state, options),
+    /** Closes the fixture provider after its leases settle. */
+    async close() {
+      state.closeCount++
+      state.events.push('provider-closed')
+
+      if (options?.closeFailure) throw options.closeFailure.value
+    },
+  }
+
+  return {
+    provider,
+    events: state.events,
+    calls: state.calls,
+    /** Reports the number of native session leases opened by the fixture. */
+    get openCount() {
+      return state.openCount
+    },
+    /** Reports the largest number of concurrent calls observed by the fixture. */
+    get maxActiveCalls() {
+      return state.maxActiveCalls
+    },
+    /** Reports the number of provider shutdown calls observed by the fixture. */
+    get closeCount() {
+      return state.closeCount
+    },
+  }
+}
+
+/**
+ * Creates the operation session common runtime fixture used by the contract scenario.
+ *
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ *
+ * @returns The operation session common runtime fixture used by the contract scenario.
+ */
+function createOperationSessionCommonRuntime(
+  options?: Parameters<typeof createControllableProvider>[0],
+) {
+  const controls = createControllableProvider(options)
+  return {
+    controls,
+    runtime: {
+      provider: controls.provider,
+      /** Returns semantic operation events recorded by the fixture. */
+      events: () =>
+        controls.events.flatMap((event) => {
+          if (event === 'statement:1:contract query') return ['query' as const]
+          if (event === 'statement:1:contract run') return ['run' as const]
+          if (event === 'cancel-requested:1') return ['cancel' as const]
+          if (event === 'release-finished:1:reuse') return ['release:reuse' as const]
+          if (event === 'provider-closed') return ['close' as const]
+
+          return []
+        }),
+    },
   }
 }
 

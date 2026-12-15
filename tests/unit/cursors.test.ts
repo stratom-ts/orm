@@ -460,6 +460,10 @@ it('should retain abort identity and cancellation failure diagnostics', async ()
   await db.close()
 })
 
+async function rejectLoopBody(primary: unknown): Promise<void> {
+  throw primary
+}
+
 it.each([Object.freeze(new Error('loop body')), 'loop body'])(
   'should retain loop body failure %s and one close failure at scope exit',
   async (primary) => {
@@ -557,7 +561,3 @@ it('should reject successful callbacks that catch a close failure', async () => 
   expect(controls.events).toContain('release-finished:1:discard')
   await db.close()
 })
-
-async function rejectLoopBody(primary: unknown): Promise<void> {
-  throw primary
-}

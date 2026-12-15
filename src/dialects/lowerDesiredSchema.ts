@@ -75,35 +75,6 @@ function orderedColumns(table: AuthoredDesiredTable): AuthoredDesiredColumn[] {
   )
 }
 
-/** Lowers one complete desired-schema graph through narrow dialect-owned decisions. */
-function lowerDesiredSchemaGraph<Context>(
-  graph: AuthoredDesiredSchema,
-  context: Context,
-  hooks: DesiredSchemaLoweringHooks<Context>,
-): StorageDesiredSchema {
-  const resolvedTypes = new Map<AuthoredDesiredColumn, string>()
-
-  for (const table of graph.tables) {
-    registerTable(table, resolvedTypes, context, hooks)
-  }
-
-  resolveReferenceTypes(graph, resolvedTypes, hooks)
-
-  const loweredColumns = new Map<AuthoredDesiredColumn, LoweredDesiredColumn>()
-  for (const table of graph.tables) {
-    for (const column of orderedColumns(table)) {
-      loweredColumns.set(
-        column,
-        Object.freeze(
-          hooks.lowerColumn(table, column, resolvedTypes.get(column)!, context),
-        ),
-      )
-    }
-  }
-
-  return freezeLoweredSchema(graph, loweredColumns)
-}
-
 /** Validates one table and registers independent physical types. */
 function registerTable<Context>(
   table: AuthoredDesiredTable,
@@ -130,38 +101,6 @@ type PendingReference = Readonly<{
   table: AuthoredDesiredTable
   column: AuthoredDesiredColumn
 }>
-
-/** Resolves reference types in dependency order and rejects cycles without progress. */
-function resolveReferenceTypes<Context>(
-  graph: AuthoredDesiredSchema,
-  resolvedTypes: Map<AuthoredDesiredColumn, string>,
-  hooks: DesiredSchemaLoweringHooks<Context>,
-): void {
-  let pending = graph.tables.flatMap((table) =>
-    orderedColumns(table)
-      .filter((column) => column.reference !== undefined)
-      .map((column) => ({ table, column })),
-  )
-
-  while (pending.length > 0) {
-    const unresolved: PendingReference[] = []
-    let progress = false
-
-    for (const item of pending) {
-      progress =
-        resolvePendingReference(item, unresolved, graph, resolvedTypes, hooks) || progress
-    }
-
-    if (!progress) {
-      const first = unresolved[0]
-      throw new MigrationError({
-        message: `Cannot resolve reference-only physical type cycle at ${formatDesiredSchemaIdentity(first.table.identity, first.column.name)}`,
-      })
-    }
-
-    pending = unresolved
-  }
-}
 
 /** Resolves one reference type or defers it until its target type is available. */
 function resolvePendingReference<Context>(
@@ -208,6 +147,38 @@ function resolvePendingReference<Context>(
   return true
 }
 
+/** Resolves reference types in dependency order and rejects cycles without progress. */
+function resolveReferenceTypes<Context>(
+  graph: AuthoredDesiredSchema,
+  resolvedTypes: Map<AuthoredDesiredColumn, string>,
+  hooks: DesiredSchemaLoweringHooks<Context>,
+): void {
+  let pending = graph.tables.flatMap((table) =>
+    orderedColumns(table)
+      .filter((column) => column.reference !== undefined)
+      .map((column) => ({ table, column })),
+  )
+
+  while (pending.length > 0) {
+    const unresolved: PendingReference[] = []
+    let progress = false
+
+    for (const item of pending) {
+      progress =
+        resolvePendingReference(item, unresolved, graph, resolvedTypes, hooks) || progress
+    }
+
+    if (!progress) {
+      const first = unresolved[0]
+      throw new MigrationError({
+        message: `Cannot resolve reference-only physical type cycle at ${formatDesiredSchemaIdentity(first.table.identity, first.column.name)}`,
+      })
+    }
+
+    pending = unresolved
+  }
+}
+
 /** Builds and freezes the common lowered-schema result shape. */
 function freezeLoweredSchema(
   graph: AuthoredDesiredSchema,
@@ -242,6 +213,35 @@ function freezeLoweredSchema(
       }),
     ),
   })
+}
+
+/** Lowers one complete desired-schema graph through narrow dialect-owned decisions. */
+function lowerDesiredSchemaGraph<Context>(
+  graph: AuthoredDesiredSchema,
+  context: Context,
+  hooks: DesiredSchemaLoweringHooks<Context>,
+): StorageDesiredSchema {
+  const resolvedTypes = new Map<AuthoredDesiredColumn, string>()
+
+  for (const table of graph.tables) {
+    registerTable(table, resolvedTypes, context, hooks)
+  }
+
+  resolveReferenceTypes(graph, resolvedTypes, hooks)
+
+  const loweredColumns = new Map<AuthoredDesiredColumn, LoweredDesiredColumn>()
+  for (const table of graph.tables) {
+    for (const column of orderedColumns(table)) {
+      loweredColumns.set(
+        column,
+        Object.freeze(
+          hooks.lowerColumn(table, column, resolvedTypes.get(column)!, context),
+        ),
+      )
+    }
+  }
+
+  return freezeLoweredSchema(graph, loweredColumns)
 }
 
 export { formatDesiredSchemaIdentity, lowerDesiredSchemaGraph }

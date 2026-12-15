@@ -119,6 +119,49 @@ describe('catalog evidence: requires complete empty coverage before creating a r
   })
 })
 
+/**
+ * Builds explicit unsupported, unavailable, unmanaged, and unknown coverage cases.
+ *
+ * @returns Coverage cases with the exact diagnostic evidence expected by the tests.
+ */
+function createIncompleteCoverageCases() {
+  return [
+    {
+      coverage: {
+        state: 'unsupported' as const,
+        by: 'adapter' as const,
+        reason: 'gap',
+      },
+      evidence: 'unsupported by adapter',
+    },
+    {
+      coverage: {
+        state: 'unavailable' as const,
+        cause: 'permission' as const,
+        reason: 'hidden',
+      },
+      evidence: 'unavailable (permission)',
+    },
+    {
+      coverage: {
+        state: 'unavailable' as const,
+        cause: 'version' as const,
+        actual: '1',
+        requires: '2',
+      },
+      evidence: 'unavailable (version)',
+    },
+    {
+      coverage: { state: 'unmanaged' as const, reason: 'outside ownership' },
+      evidence: 'unmanaged',
+    },
+    {
+      coverage: { state: 'unknown' as const, reason: 'raced' },
+      evidence: 'unknown',
+    },
+  ]
+}
+
 describe('catalog evidence: fails closed for every non-complete collection coverage state', () => {
   it('should fail closed for every non-complete collection coverage state', () => {
     const cases = createIncompleteCoverageCases()
@@ -215,6 +258,68 @@ describe('catalog collection coverage states', () => {
     },
   )
 })
+
+/**
+ * Copies the catalog fixture with one column's nullability evidence deliberately
+ * unavailable.
+ *
+ * @param catalog - Observed catalog evidence used for desired-schema comparison.
+ * @param namespace - Ordered role-tagged namespace segments used for identity resolution.
+ * @param relation - Authored or canonical relation addressed by this operation.
+ * @param table - Table metadata or evidence used to resolve its members.
+ * @param email - Authored email value used by the write-validation scenario.
+ *
+ * @returns The catalog fixture with one column's nullability evidence deliberately
+ *   unavailable.
+ */
+function createUnavailableColumnCatalog(
+  catalog: CompletePostgresCatalogFixture,
+  namespace: CatalogSnapshot['namespaces']['items'][number],
+  relation: CatalogRelation,
+  table: CatalogTable,
+  email: CatalogColumn,
+): CatalogSnapshot {
+  return {
+    ...catalog,
+    namespaces: {
+      coverage: { state: 'complete' },
+      items: [
+        {
+          ...namespace,
+          relations: {
+            coverage: { state: 'complete' },
+            items: [
+              {
+                ...relation,
+                table: {
+                  state: 'present',
+                  value: {
+                    ...table,
+                    columns: {
+                      coverage: { state: 'complete' },
+                      items: table.columns.items.map((column) =>
+                        column.name === email.name
+                          ? {
+                              ...column,
+                              nullable: {
+                                state: 'unavailable' as const,
+                                cause: 'permission' as const,
+                                reason: 'column metadata hidden',
+                              },
+                            }
+                          : column,
+                      ),
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  }
+}
 
 describe('catalog evidence management and ownership', () => {
   it('should block a managed comparison when one observed fact is unavailable', () => {
@@ -390,108 +495,3 @@ describe('catalog evidence management and ownership: preserves opaque objects an
     ).toEqual({ steps: [] })
   })
 })
-
-/**
- * Copies the catalog fixture with one column's nullability evidence deliberately
- * unavailable.
- *
- * @param catalog - Observed catalog evidence used for desired-schema comparison.
- * @param namespace - Ordered role-tagged namespace segments used for identity resolution.
- * @param relation - Authored or canonical relation addressed by this operation.
- * @param table - Table metadata or evidence used to resolve its members.
- * @param email - Authored email value used by the write-validation scenario.
- *
- * @returns The catalog fixture with one column's nullability evidence deliberately
- *   unavailable.
- */
-function createUnavailableColumnCatalog(
-  catalog: CompletePostgresCatalogFixture,
-  namespace: CatalogSnapshot['namespaces']['items'][number],
-  relation: CatalogRelation,
-  table: CatalogTable,
-  email: CatalogColumn,
-): CatalogSnapshot {
-  return {
-    ...catalog,
-    namespaces: {
-      coverage: { state: 'complete' },
-      items: [
-        {
-          ...namespace,
-          relations: {
-            coverage: { state: 'complete' },
-            items: [
-              {
-                ...relation,
-                table: {
-                  state: 'present',
-                  value: {
-                    ...table,
-                    columns: {
-                      coverage: { state: 'complete' },
-                      items: table.columns.items.map((column) =>
-                        column.name === email.name
-                          ? {
-                              ...column,
-                              nullable: {
-                                state: 'unavailable' as const,
-                                cause: 'permission' as const,
-                                reason: 'column metadata hidden',
-                              },
-                            }
-                          : column,
-                      ),
-                    },
-                  },
-                },
-              },
-            ],
-          },
-        },
-      ],
-    },
-  }
-}
-
-/**
- * Builds explicit unsupported, unavailable, unmanaged, and unknown coverage cases.
- *
- * @returns Coverage cases with the exact diagnostic evidence expected by the tests.
- */
-function createIncompleteCoverageCases() {
-  return [
-    {
-      coverage: {
-        state: 'unsupported' as const,
-        by: 'adapter' as const,
-        reason: 'gap',
-      },
-      evidence: 'unsupported by adapter',
-    },
-    {
-      coverage: {
-        state: 'unavailable' as const,
-        cause: 'permission' as const,
-        reason: 'hidden',
-      },
-      evidence: 'unavailable (permission)',
-    },
-    {
-      coverage: {
-        state: 'unavailable' as const,
-        cause: 'version' as const,
-        actual: '1',
-        requires: '2',
-      },
-      evidence: 'unavailable (version)',
-    },
-    {
-      coverage: { state: 'unmanaged' as const, reason: 'outside ownership' },
-      evidence: 'unmanaged',
-    },
-    {
-      coverage: { state: 'unknown' as const, reason: 'raced' },
-      evidence: 'unknown',
-    },
-  ]
-}

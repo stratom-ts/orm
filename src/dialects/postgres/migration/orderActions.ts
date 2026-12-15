@@ -239,25 +239,6 @@ function followsReferencingTable(
   )
 }
 
-/** Reports whether one physical action must follow another. */
-function actionDependsOn(
-  current: ActionDraft,
-  other: ActionDraft,
-  planned: PlannedMigration,
-): boolean {
-  const relation = stepRelation(current.step)
-  return (
-    followsNamespace(other, relation) ||
-    followsCreatedRelation(current, other, relation, planned) ||
-    followsReferencedRelation(current, other, planned) ||
-    followsIndexedColumn(current, other, planned) ||
-    followsForeignKeyColumn(current, other, planned) ||
-    followsUniqueIndex(current, other, planned) ||
-    followsDroppedIndex(current, other, planned) ||
-    followsReferencingTable(current, other, planned)
-  )
-}
-
 /** A foreign key can depend on a concurrently built referenced unique index. */
 function followsUniqueIndex(
   current: ActionDraft,
@@ -278,6 +259,25 @@ function followsUniqueIndex(
     ) &&
     other.step.columns.length === 1 &&
     other.step.columns[0].comparisonKey === current.step.references.column.comparisonKey
+  )
+}
+
+/** Reports whether one physical action must follow another. */
+function actionDependsOn(
+  current: ActionDraft,
+  other: ActionDraft,
+  planned: PlannedMigration,
+): boolean {
+  const relation = stepRelation(current.step)
+  return (
+    followsNamespace(other, relation) ||
+    followsCreatedRelation(current, other, relation, planned) ||
+    followsReferencedRelation(current, other, planned) ||
+    followsIndexedColumn(current, other, planned) ||
+    followsForeignKeyColumn(current, other, planned) ||
+    followsUniqueIndex(current, other, planned) ||
+    followsDroppedIndex(current, other, planned) ||
+    followsReferencingTable(current, other, planned)
   )
 }
 
@@ -340,6 +340,35 @@ function topologicalOrder(
   }
 
   return ordered
+}
+
+/**
+ * Pops one strongly connected component and retains cycles, including self-edges.
+ *
+ * @param node - Root node of the completed component.
+ * @param dependencies - Action prerequisites indexed by node.
+ * @param stack - Active depth-first traversal stack.
+ * @param onStack - Nodes still on the traversal stack.
+ * @param cycles - Mutable cycle components collected so far.
+ */
+function collectDependencyCycle(
+  node: number,
+  dependencies: readonly Set<number>[],
+  stack: number[],
+  onStack: Set<number>,
+  cycles: number[][],
+) {
+  const component: number[] = []
+  let member: number
+  do {
+    member = stack.pop()!
+    onStack.delete(member)
+    component.push(member)
+  } while (member !== node)
+
+  if (component.length > 1 || (component.length === 1 && dependencies[node].has(node))) {
+    cycles.push(component)
+  }
 }
 
 /** Finds strongly connected components in an action dependency graph. */
@@ -421,35 +450,6 @@ function orderActions(
   if (ordered.length === drafts.length) return { ordered, issues: [] }
 
   return { ordered: [], issues: cycleIssues(drafts, dependencies) }
-}
-
-/**
- * Pops one strongly connected component and retains cycles, including self-edges.
- *
- * @param node - Root node of the completed component.
- * @param dependencies - Action prerequisites indexed by node.
- * @param stack - Active depth-first traversal stack.
- * @param onStack - Nodes still on the traversal stack.
- * @param cycles - Mutable cycle components collected so far.
- */
-function collectDependencyCycle(
-  node: number,
-  dependencies: readonly Set<number>[],
-  stack: number[],
-  onStack: Set<number>,
-  cycles: number[][],
-) {
-  const component: number[] = []
-  let member: number
-  do {
-    member = stack.pop()!
-    onStack.delete(member)
-    component.push(member)
-  } while (member !== node)
-
-  if (component.length > 1 || (component.length === 1 && dependencies[node].has(node))) {
-    cycles.push(component)
-  }
 }
 
 export type { ActionDraft }

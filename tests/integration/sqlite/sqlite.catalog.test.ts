@@ -107,6 +107,86 @@ function tableOf(relation: CatalogRelation): CatalogTable {
   return relation.table.value
 }
 
+/**
+ * Checks the parent table's native storage, defaults, and rowid generation evidence.
+ *
+ * @param parentTable - Parent relation used to check referenced-key evidence.
+ */
+function assertSqliteParentColumns(parentTable: CatalogTable) {
+  expect(parentTable.columns.items[0].dataType).toMatchObject({
+    state: 'present',
+    value: { native: 'INTEGER', comparisonKey: 'integer' },
+  })
+
+  expect(parentTable.columns.items[0].generation).toEqual({
+    state: 'present',
+    value: { kind: 'rowidAlias', autoIncrement: true },
+  })
+
+  expect(parentTable.columns.items[1].default).toMatchObject({
+    state: 'present',
+    value: {
+      kind: 'literal',
+      native: "'parent'",
+      comparisonKey: { state: 'present', value: "'parent'" },
+    },
+  })
+
+  expect(parentTable.columns.items[1].nullable).toEqual({
+    state: 'present',
+    value: false,
+  })
+
+  expect(parentTable.columns.items[2].nullable).toEqual({
+    state: 'present',
+    value: true,
+  })
+}
+
+/**
+ * Checks real SQLite catalog identity, table management, and decoded member evidence.
+ *
+ * @param snapshot - Observed catalog snapshot whose evidence is checked or projected.
+ *
+ * @returns Verified child-table evidence for subsequent foreign-key assertions.
+ */
+function assertSqliteCatalogTables(snapshot: CatalogSnapshot) {
+  expect(snapshot.source).toMatchObject({ dialect: 'sqlite' })
+  expect(snapshot.namespaces.coverage).toEqual({ state: 'complete' })
+  const relations = snapshot.namespaces.items[0]?.relations.items ?? []
+  expect(relations.map(({ identity }) => identity.relation.spelling)).toEqual([
+    'child',
+    'parent',
+  ])
+
+  const parent = relationNamed(snapshot, 'parent')
+  const child = relationNamed(snapshot, 'child')
+  const parentTable = tableOf(parent)
+  const childTable = tableOf(child)
+
+  expect(parent.management).toBe('managed')
+
+  assertSqliteParentColumns(parentTable)
+
+  expect(childTable.foreignKeys.items[0]).toMatchObject({
+    columns: ['parent_id'],
+    referencedRelation: {
+      namespace: [
+        {
+          role: 'database',
+          identifier: { spelling: 'main', comparisonKey: 'main' },
+        },
+      ],
+      relation: { spelling: 'parent', comparisonKey: 'parent' },
+    },
+    referencedColumns: ['id'],
+    validity: { state: 'present', value: 'valid' },
+    onDelete: 'cascade',
+  })
+
+  return childTable
+}
+
 describe('SQLite catalog introspection with node:sqlite', () => {
   it('should observe a real SQLite catalog with canonical identities and rowid generation', async () => {
     const { DatabaseSync } = await import('node:sqlite')
@@ -150,6 +230,28 @@ describe('SQLite catalog introspection with node:sqlite', () => {
     }
   })
 })
+
+/**
+ * Executes catalog SQL through node:sqlite after checking supported parameter values.
+ *
+ * @param database - Native database identity or spelling used to scope fixture resources.
+ *
+ * @returns A catalog executor that validates bindings before node:sqlite execution.
+ */
+function createNodeSqliteExecutor(database: DatabaseSync): CatalogExecutor {
+  return {
+    /** Executes fixture SQL with the configured native observations. */
+    execute: async ({ sql, params }) =>
+      database.prepare(sql).all(
+        ...params.map((value) => {
+          if (!isSqlInputValue(value))
+            throw new TypeError('Invalid node:sqlite SQL input value')
+
+          return value
+        }),
+      ),
+  }
+}
 
 describe('SQLite catalog introspection with inherited index collations', () => {
   it('should inherit a native column collation when classifying a bare user-index term', async () => {
@@ -355,6 +457,12 @@ function mutatedDeclaredTypeExecutor(
   }
 }
 
+const mainRequest = {
+  relations: [],
+  absentRelations: [],
+  completeNamespaces: [[{ role: 'database' as const, spelling: 'main' }]],
+}
+
 describe('SQLite catalog introspection with contradictory quoted declared types', () => {
   it.each(declaredTypeContradictionCases)(
     'should reject a stable %s mutation',
@@ -439,12 +547,6 @@ describe('SQLite catalog introspection with node:sqlite: observes attached and t
     }
   })
 })
-
-const mainRequest = {
-  relations: [],
-  absentRelations: [],
-  completeNamespaces: [[{ role: 'database' as const, spelling: 'main' }]],
-}
 
 /** Removes the same native observation on every read, optionally reversing all row orders. */
 function omittedConstraintExecutor(
@@ -913,108 +1015,6 @@ it.each(['target', 'action'] as const)(
     }
   },
 )
-
-/**
- * Checks real SQLite catalog identity, table management, and decoded member evidence.
- *
- * @param snapshot - Observed catalog snapshot whose evidence is checked or projected.
- *
- * @returns Verified child-table evidence for subsequent foreign-key assertions.
- */
-function assertSqliteCatalogTables(snapshot: CatalogSnapshot) {
-  expect(snapshot.source).toMatchObject({ dialect: 'sqlite' })
-  expect(snapshot.namespaces.coverage).toEqual({ state: 'complete' })
-  const relations = snapshot.namespaces.items[0]?.relations.items ?? []
-  expect(relations.map(({ identity }) => identity.relation.spelling)).toEqual([
-    'child',
-    'parent',
-  ])
-
-  const parent = relationNamed(snapshot, 'parent')
-  const child = relationNamed(snapshot, 'child')
-  const parentTable = tableOf(parent)
-  const childTable = tableOf(child)
-
-  expect(parent.management).toBe('managed')
-
-  assertSqliteParentColumns(parentTable)
-
-  expect(childTable.foreignKeys.items[0]).toMatchObject({
-    columns: ['parent_id'],
-    referencedRelation: {
-      namespace: [
-        {
-          role: 'database',
-          identifier: { spelling: 'main', comparisonKey: 'main' },
-        },
-      ],
-      relation: { spelling: 'parent', comparisonKey: 'parent' },
-    },
-    referencedColumns: ['id'],
-    validity: { state: 'present', value: 'valid' },
-    onDelete: 'cascade',
-  })
-
-  return childTable
-}
-
-/**
- * Checks the parent table's native storage, defaults, and rowid generation evidence.
- *
- * @param parentTable - Parent relation used to check referenced-key evidence.
- */
-function assertSqliteParentColumns(parentTable: CatalogTable) {
-  expect(parentTable.columns.items[0].dataType).toMatchObject({
-    state: 'present',
-    value: { native: 'INTEGER', comparisonKey: 'integer' },
-  })
-
-  expect(parentTable.columns.items[0].generation).toEqual({
-    state: 'present',
-    value: { kind: 'rowidAlias', autoIncrement: true },
-  })
-
-  expect(parentTable.columns.items[1].default).toMatchObject({
-    state: 'present',
-    value: {
-      kind: 'literal',
-      native: "'parent'",
-      comparisonKey: { state: 'present', value: "'parent'" },
-    },
-  })
-
-  expect(parentTable.columns.items[1].nullable).toEqual({
-    state: 'present',
-    value: false,
-  })
-
-  expect(parentTable.columns.items[2].nullable).toEqual({
-    state: 'present',
-    value: true,
-  })
-}
-
-/**
- * Executes catalog SQL through node:sqlite after checking supported parameter values.
- *
- * @param database - Native database identity or spelling used to scope fixture resources.
- *
- * @returns A catalog executor that validates bindings before node:sqlite execution.
- */
-function createNodeSqliteExecutor(database: DatabaseSync): CatalogExecutor {
-  return {
-    /** Executes fixture SQL with the configured native observations. */
-    execute: async ({ sql, params }) =>
-      database.prepare(sql).all(
-        ...params.map((value) => {
-          if (!isSqlInputValue(value))
-            throw new TypeError('Invalid node:sqlite SQL input value')
-
-          return value
-        }),
-      ),
-  }
-}
 
 it('should compare original SQLite names, rowid aliases and stored values without exposing literals', async () => {
   const { DatabaseSync } = await import('node:sqlite')

@@ -36,66 +36,6 @@ function isConcurrentIndex(
   )
 }
 
-/**
- * Compiles concurrency and recovery from catalog evidence, never from name existence
- * alone.
- */
-function concurrentActions(
-  draft: ActionDraft,
-  planned: PlannedMigration,
-  policy: MigrationLoweringPolicy,
-  issues: MigrationCapabilityIssue[],
-): MigrationAction[] {
-  const ordinary: MigrationAction = {
-    sourceStepIndexes: [draft.sourceStepIndex],
-    transaction: 'required',
-    ...(policy.concurrentIndexes ? { target: draft.step.target } : {}),
-    statements: [draft.statement],
-  }
-
-  const { step } = draft
-
-  if (step.kind !== 'create_index' && step.kind !== 'drop_index') return [ordinary]
-
-  const { relation, table, observed, repairTarget } = indexEvidence(step, planned)
-
-  const invalid =
-    observed?.validity.state === 'present' && observed.validity.value === 'invalid'
-
-  const concurrent = isConcurrentIndex(draft, planned, policy)
-
-  if (!concurrent && !invalid) return [ordinary]
-
-  const supported =
-    concurrent && supportsConcurrentTarget(relation, table, observed, step.kind)
-
-  if (!supported) {
-    issues.push({
-      code: 'invalid_target',
-      message:
-        'Concurrent index operations and invalid-index recovery require a supported standalone index on an existing ordinary PostgreSQL table',
-      sourceStepIndexes: [draft.sourceStepIndex],
-    })
-
-    return []
-  }
-
-  const ast = stepToAst(step, planned)
-
-  if (!ast || (ast.kind !== 'create_index' && ast.kind !== 'drop_index')) return []
-
-  const action: MigrationAction = {
-    ...ordinary,
-    target: step.target,
-    transaction: 'forbidden',
-    statements: [compilePostgresDdl({ ...ast, concurrently: true })],
-  }
-
-  if (!invalid || step.kind !== 'create_index') return [action]
-
-  return repairActions(action, ast.schema, ast.table, repairTarget ?? step.target)
-}
-
 function indexEvidence(
   step: Extract<MigrationStep, { kind: 'create_index' | 'drop_index' }>,
   planned: PlannedMigration,
@@ -156,6 +96,66 @@ function repairActions(
     },
     { ...action, repair: 'create' },
   ]
+}
+
+/**
+ * Compiles concurrency and recovery from catalog evidence, never from name existence
+ * alone.
+ */
+function concurrentActions(
+  draft: ActionDraft,
+  planned: PlannedMigration,
+  policy: MigrationLoweringPolicy,
+  issues: MigrationCapabilityIssue[],
+): MigrationAction[] {
+  const ordinary: MigrationAction = {
+    sourceStepIndexes: [draft.sourceStepIndex],
+    transaction: 'required',
+    ...(policy.concurrentIndexes ? { target: draft.step.target } : {}),
+    statements: [draft.statement],
+  }
+
+  const { step } = draft
+
+  if (step.kind !== 'create_index' && step.kind !== 'drop_index') return [ordinary]
+
+  const { relation, table, observed, repairTarget } = indexEvidence(step, planned)
+
+  const invalid =
+    observed?.validity.state === 'present' && observed.validity.value === 'invalid'
+
+  const concurrent = isConcurrentIndex(draft, planned, policy)
+
+  if (!concurrent && !invalid) return [ordinary]
+
+  const supported =
+    concurrent && supportsConcurrentTarget(relation, table, observed, step.kind)
+
+  if (!supported) {
+    issues.push({
+      code: 'invalid_target',
+      message:
+        'Concurrent index operations and invalid-index recovery require a supported standalone index on an existing ordinary PostgreSQL table',
+      sourceStepIndexes: [draft.sourceStepIndex],
+    })
+
+    return []
+  }
+
+  const ast = stepToAst(step, planned)
+
+  if (!ast || (ast.kind !== 'create_index' && ast.kind !== 'drop_index')) return []
+
+  const action: MigrationAction = {
+    ...ordinary,
+    target: step.target,
+    transaction: 'forbidden',
+    statements: [compilePostgresDdl({ ...ast, concurrently: true })],
+  }
+
+  if (!invalid || step.kind !== 'create_index') return [action]
+
+  return repairActions(action, ast.schema, ast.table, repairTarget ?? step.target)
 }
 
 export { concurrentActions, isConcurrentIndex }

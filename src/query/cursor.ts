@@ -39,6 +39,106 @@ function assertFetchCount(count: number): void {
     })
 }
 
+/**
+ * Checks scope validity before exposing rows retained from the last physical fetch.
+ *
+ * @yields One mapped row while its owning scope remains active.
+ */
+async function* fetchRows<Row>(
+  cursor: StreamCursor<Row>,
+  count: number,
+  signal?: AbortSignal,
+): AsyncIterableIterator<Row> {
+  while (true) {
+    cursor.assertActive()
+    const rows = await cursor.fetch(count)
+
+    if (!rows.length) return
+
+    for (const row of rows) {
+      signal?.throwIfAborted()
+      cursor.assertActive()
+      yield row
+    }
+  }
+}
+
+/** Repeated closure observes the same physical failure at several ownership boundaries. */
+function withCursorCleanupFailure(primary: unknown, cleanup: unknown): unknown {
+  if (
+    primary === cleanup ||
+    operationPrimaryFailure(primary) === cleanup ||
+    operationCleanupFailures(primary).some((failure) => failure.cause === cleanup)
+  )
+    return primary
+
+  if (operationPrimaryFailure(cleanup) === operationPrimaryFailure(primary))
+    return operationCleanupFailures(cleanup).reduce(
+      (combined, failure) =>
+        operationCleanupFailures(combined).some(({ cause }) => cause === failure.cause)
+          ? combined
+          : withOperationCleanupFailure(combined, failure.cause),
+      primary,
+    )
+
+  return withOperationCleanupFailure(primary, cleanup)
+}
+
+async function closeStreamCursor(
+  cursor: StreamCursor<unknown>,
+  failure?: { cause: unknown },
+): Promise<void> {
+  try {
+    await cursor.close(failure)
+  } catch (cleanup) {
+    throw failure ? withCursorCleanupFailure(failure.cause, cleanup) : cleanup
+  }
+}
+
+async function* streamRows<Row>(
+  open: (signal?: AbortSignal) => Promise<StreamCursor<Row>>,
+  options?: StreamOptions,
+): AsyncIterableIterator<Row> {
+  const count = options?.batchSize ?? 100
+  assertFetchCount(count)
+  options?.signal?.throwIfAborted()
+  const cursor = await open(options?.signal)
+  let failure: { cause: unknown } | undefined
+  try {
+    yield* fetchRows(cursor, count, options?.signal)
+  } catch (cause) {
+    failure = { cause }
+    throw cause
+  } finally {
+    await closeStreamCursor(cursor, failure)
+  }
+}
+
+async function closeCursor(
+  cursor: Cursor<unknown>,
+  failed: boolean,
+  primary: unknown,
+): Promise<void> {
+  try {
+    await cursor.close()
+  } catch (error) {
+    throw failed ? withCursorCleanupFailure(primary, error) : error
+  }
+}
+
+async function* fetchBatches<Row>(
+  cursor: Cursor<Row>,
+  count: number,
+): AsyncIterableIterator<Row[]> {
+  while (true) {
+    const rows = await cursor.fetch(count)
+
+    if (!rows.length) return
+
+    yield rows
+  }
+}
+
 /** Shares scoped cleanup between explicit fetching and lazy batch iteration. */
 function cursorTerminals<Row>(
   open: (signal?: AbortSignal) => Promise<Cursor<Row>>,
@@ -80,106 +180,6 @@ function cursorTerminals<Row>(
       }
     },
   }
-}
-
-/**
- * Checks scope validity before exposing rows retained from the last physical fetch.
- *
- * @yields One mapped row while its owning scope remains active.
- */
-async function* fetchRows<Row>(
-  cursor: StreamCursor<Row>,
-  count: number,
-  signal?: AbortSignal,
-): AsyncIterableIterator<Row> {
-  while (true) {
-    cursor.assertActive()
-    const rows = await cursor.fetch(count)
-
-    if (!rows.length) return
-
-    for (const row of rows) {
-      signal?.throwIfAborted()
-      cursor.assertActive()
-      yield row
-    }
-  }
-}
-
-async function* streamRows<Row>(
-  open: (signal?: AbortSignal) => Promise<StreamCursor<Row>>,
-  options?: StreamOptions,
-): AsyncIterableIterator<Row> {
-  const count = options?.batchSize ?? 100
-  assertFetchCount(count)
-  options?.signal?.throwIfAborted()
-  const cursor = await open(options?.signal)
-  let failure: { cause: unknown } | undefined
-  try {
-    yield* fetchRows(cursor, count, options?.signal)
-  } catch (cause) {
-    failure = { cause }
-    throw cause
-  } finally {
-    await closeStreamCursor(cursor, failure)
-  }
-}
-
-async function closeStreamCursor(
-  cursor: StreamCursor<unknown>,
-  failure?: { cause: unknown },
-): Promise<void> {
-  try {
-    await cursor.close(failure)
-  } catch (cleanup) {
-    throw failure ? withCursorCleanupFailure(failure.cause, cleanup) : cleanup
-  }
-}
-
-async function closeCursor(
-  cursor: Cursor<unknown>,
-  failed: boolean,
-  primary: unknown,
-): Promise<void> {
-  try {
-    await cursor.close()
-  } catch (error) {
-    throw failed ? withCursorCleanupFailure(primary, error) : error
-  }
-}
-
-async function* fetchBatches<Row>(
-  cursor: Cursor<Row>,
-  count: number,
-): AsyncIterableIterator<Row[]> {
-  while (true) {
-    const rows = await cursor.fetch(count)
-
-    if (!rows.length) return
-
-    yield rows
-  }
-}
-
-/** Repeated closure observes the same physical failure at several ownership boundaries. */
-function withCursorCleanupFailure(primary: unknown, cleanup: unknown): unknown {
-  if (
-    primary === cleanup ||
-    operationPrimaryFailure(primary) === cleanup ||
-    operationCleanupFailures(primary).some((failure) => failure.cause === cleanup)
-  )
-    return primary
-
-  if (operationPrimaryFailure(cleanup) === operationPrimaryFailure(primary))
-    return operationCleanupFailures(cleanup).reduce(
-      (combined, failure) =>
-        operationCleanupFailures(combined).some(({ cause }) => cause === failure.cause)
-          ? combined
-          : withOperationCleanupFailure(combined, failure.cause),
-      primary,
-    )
-
-  return withOperationCleanupFailure(primary, cleanup)
 }
 
 export type {

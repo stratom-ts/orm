@@ -26,23 +26,6 @@ function quoteSqliteIdentifier(value: string): string {
   return `"${value.replaceAll('"', '""')}"`
 }
 
-/** Verifies a structured identifier rather than accepting a forged comparison key. */
-function assertIdentifier(identifier: CanonicalIdentifier): void {
-  if (!hasValidIdentifierSpelling(identifier.spelling))
-    throw new SqliteMigrationCapabilityError(
-      'invalid_target',
-      'SQLite migration target contains an invalid identifier',
-    )
-
-  sqliteNaming.validate(identifier.spelling, 'SQLite migration identifier')
-
-  if (asciiFoldSqliteIdentifier(identifier.spelling) !== identifier.comparisonKey)
-    throw new SqliteMigrationCapabilityError(
-      'invalid_target',
-      'Invalid SQLite canonical identifier',
-    )
-}
-
 /** Recognizes authored-name failures rejected by physical name validation. */
 function hasValidIdentifierSpelling(value: string): boolean {
   if (!value || value.includes('\0')) return false
@@ -60,6 +43,23 @@ function hasValidIdentifierSpelling(value: string): boolean {
   }
 
   return true
+}
+
+/** Verifies a structured identifier rather than accepting a forged comparison key. */
+function assertIdentifier(identifier: CanonicalIdentifier): void {
+  if (!hasValidIdentifierSpelling(identifier.spelling))
+    throw new SqliteMigrationCapabilityError(
+      'invalid_target',
+      'SQLite migration target contains an invalid identifier',
+    )
+
+  sqliteNaming.validate(identifier.spelling, 'SQLite migration identifier')
+
+  if (asciiFoldSqliteIdentifier(identifier.spelling) !== identifier.comparisonKey)
+    throw new SqliteMigrationCapabilityError(
+      'invalid_target',
+      'Invalid SQLite canonical identifier',
+    )
 }
 
 /** Rejects targets outside the supported main profile before SQL compilation. */

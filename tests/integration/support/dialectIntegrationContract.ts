@@ -444,60 +444,6 @@ function registerDialectIntegrationScenario(
   register(title, test)
 }
 
-/** Registers public, reusable integration behavior for one complete Dialect member. */
-function registerDialectIntegrationScenarios(adapter: DialectIntegrationAdapter): void {
-  describe(`${adapter.name} shared integration scenarios`, () => {
-    validateDialectIntegrationCapabilities(adapter.capabilities)
-    registerLifecycleIntegration(adapter)
-    registerCrudIntegration(adapter)
-    registerTemporalIntegration(adapter)
-    registerCompositeIntegrations(adapter)
-    registerWriteCountIntegration(adapter)
-    registerUpsertIntegration(adapter)
-    registerTransactionIntegration(adapter)
-    registerDriverErrorIntegration(adapter)
-    registerConstraintDriverErrorIntegration(adapter)
-    registerQueryDriverErrorIntegration(adapter)
-
-    registerDialectIntegrationScenario(
-      adapter,
-      ['migration', 'query'],
-      'should execute a portable Migration Plan',
-      async () => {
-        await adapter.withDatabase([ContractRecords], async ({ db }) => {
-          const plan = await db.migrate().plan()
-          expect(plan.steps.map((step) => step.kind)).toEqual([
-            'create_table',
-            'create_index',
-          ])
-
-          expect(plan.steps.every((step) => !('sql' in step))).toBe(true)
-          await expect(db.migrate().execute()).resolves.toBeUndefined()
-          await db.insert(ContractRecords).values({ label: 'migrated' }).execute()
-
-          await expect(db.from(ContractRecords).execute()).resolves.toMatchObject([
-            { label: 'migrated' },
-          ])
-        })
-      },
-    )
-
-    registerDialectIntegrationScenario(
-      adapter,
-      ['convergence', 'migration'],
-      'should converge to an empty second plan',
-      async () => {
-        await adapter.withDatabase([ContractRecords], async ({ db }) => {
-          const initial = await db.migrate().plan()
-          expect(initial.steps.length).toBeGreaterThan(0)
-          await db.migrate().execute()
-          await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
-        })
-      },
-    )
-  })
-}
-
 /**
  * Registers the scenario that commits and rolls back root transactions.
  *
@@ -599,24 +545,6 @@ function registerDriverErrorIntegration(adapter: DialectIntegrationAdapter): voi
 
         expect((transaction as DriverError).sql).not.toContain(secret)
       })
-    },
-  )
-}
-
-/** Exercises native constraints through the same public write paths on each member. */
-function registerConstraintDriverErrorIntegration(
-  adapter: DialectIntegrationAdapter,
-): void {
-  registerDialectIntegrationScenario(
-    adapter,
-    ['query'],
-    'should classify real constraint failures across write operations',
-    async () => {
-      await adapter.withDatabase(
-        [ContractParents, ContractFailures],
-        async ({ db, nativeSql }) =>
-          assertConstraintFailures(db, nativeSql, adapter.dialectId),
-      )
     },
   )
 }
@@ -768,6 +696,24 @@ async function assertConstraintFailures(
   }
 }
 
+/** Exercises native constraints through the same public write paths on each member. */
+function registerConstraintDriverErrorIntegration(
+  adapter: DialectIntegrationAdapter,
+): void {
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query'],
+    'should classify real constraint failures across write operations',
+    async () => {
+      await adapter.withDatabase(
+        [ContractParents, ContractFailures],
+        async ({ db, nativeSql }) =>
+          assertConstraintFailures(db, nativeSql, adapter.dialectId),
+      )
+    },
+  )
+}
+
 /** Verifies a row query failure before the relation exists in the database. */
 function registerQueryDriverErrorIntegration(adapter: DialectIntegrationAdapter): void {
   registerDialectIntegrationScenario(
@@ -811,75 +757,44 @@ function registerQueryDriverErrorIntegration(adapter: DialectIntegrationAdapter)
   )
 }
 
-function registerCrudIntegration(adapter: DialectIntegrationAdapter) {
-  registerSubqueryIntegration(adapter)
+/** Verifies inserted, updated, and skipped conflict outcomes on an existing fixture. */
+async function assertUpsertCounts(
+  db: Db<readonly [typeof ContractRecords]>,
+): Promise<void> {
+  const records = ContractRecords
+  await expect(
+    db.update(records).set({ active: false }).all().returningNone().execute(),
+  ).resolves.toEqual({ rowCount: 3 })
 
-  registerTransformedNullIntegration(adapter)
-  registerNullableOutputIntegration(adapter)
+  await expect(
+    db
+      .insert(records)
+      .values({ label: 'four' })
+      .returningNone()
+      .onConflict([records.label])
+      .doUpdate({ active: true })
+      .execute(),
+  ).resolves.toEqual({ rowCount: 1 })
 
-  registerDialectIntegrationScenario(
-    adapter,
-    ['query', 'migration'],
-    'should round-trip representative CRUD',
-    async () => {
-      await adapter.withDatabase([ContractRecords], async ({ db }) => {
-        await db.migrate().execute()
-        const inserted = await db
-          .insert(ContractRecords)
-          .values({ label: 'shared query' })
-          .executeTakeFirstOrThrow()
+  await expect(
+    db
+      .insert(records)
+      .values({ label: 'four' })
+      .onConflict([records.label])
+      .doUpdate({ active: false })
+      .returningNone()
+      .execute(),
+  ).resolves.toEqual({ rowCount: 1 })
 
-        expect(inserted).toMatchObject({ label: 'shared query', active: true })
-
-        await expect(
-          db.from(ContractRecords).where(ContractRecords.id, 'eq', inserted.id).execute(),
-        ).resolves.toEqual([inserted])
-
-        await expect(
-          db
-            .update(ContractRecords)
-            .set({ active: false })
-            .where(ContractRecords.id, 'eq', inserted.id)
-            .execute(),
-        ).resolves.toMatchObject([{ active: false }])
-
-        await expect(
-          db.from(ContractRecords).where(ContractRecords.id, 'eq', inserted.id).execute(),
-        ).resolves.toMatchObject([{ active: false }])
-
-        await expect(
-          db
-            .delete(ContractRecords)
-            .where(ContractRecords.id, 'eq', inserted.id)
-            .execute(),
-        ).resolves.toHaveLength(1)
-
-        await expect(
-          db.from(ContractRecords).where(ContractRecords.id, 'eq', inserted.id).execute(),
-        ).resolves.toEqual([])
-      })
-    },
-  )
-}
-
-/** Verifies the same native DML counts through every public client scope. */
-function registerWriteCountIntegration(adapter: DialectIntegrationAdapter) {
-  for (const scope of ['root', 'transaction', 'nested transaction'] as const) {
-    registerDialectIntegrationScenario(
-      adapter,
-      scope === 'root' ? ['query', 'migration'] : ['query', 'migration', 'transaction'],
-      `should return affected-row counts in a ${scope} scope`,
-      async () => {
-        await adapter.withDatabase([ContractRecords], async ({ db }) => {
-          await db.migrate().execute()
-
-          if (scope === 'root') await assertWriteCounts(db)
-          else if (scope === 'transaction') await db.transaction(assertWriteCounts)
-          else await db.transaction((trx) => trx.transaction(assertWriteCounts))
-        })
-      },
-    )
-  }
+  await expect(
+    db
+      .insert(records)
+      .values({ label: 'four' })
+      .onConflict([records.label])
+      .doNothing()
+      .returningNone()
+      .execute(),
+  ).resolves.toEqual({ rowCount: 0 })
 }
 
 /** Exercises independently known single, batch, no-match, and conflict counts. */
@@ -925,44 +840,24 @@ async function assertWriteCounts(
   await expect(db.from(records).execute()).resolves.toEqual([])
 }
 
-/** Verifies inserted, updated, and skipped conflict outcomes on an existing fixture. */
-async function assertUpsertCounts(
-  db: Db<readonly [typeof ContractRecords]>,
-): Promise<void> {
-  const records = ContractRecords
-  await expect(
-    db.update(records).set({ active: false }).all().returningNone().execute(),
-  ).resolves.toEqual({ rowCount: 3 })
+/** Verifies the same native DML counts through every public client scope. */
+function registerWriteCountIntegration(adapter: DialectIntegrationAdapter) {
+  for (const scope of ['root', 'transaction', 'nested transaction'] as const) {
+    registerDialectIntegrationScenario(
+      adapter,
+      scope === 'root' ? ['query', 'migration'] : ['query', 'migration', 'transaction'],
+      `should return affected-row counts in a ${scope} scope`,
+      async () => {
+        await adapter.withDatabase([ContractRecords], async ({ db }) => {
+          await db.migrate().execute()
 
-  await expect(
-    db
-      .insert(records)
-      .values({ label: 'four' })
-      .returningNone()
-      .onConflict([records.label])
-      .doUpdate({ active: true })
-      .execute(),
-  ).resolves.toEqual({ rowCount: 1 })
-
-  await expect(
-    db
-      .insert(records)
-      .values({ label: 'four' })
-      .onConflict([records.label])
-      .doUpdate({ active: false })
-      .returningNone()
-      .execute(),
-  ).resolves.toEqual({ rowCount: 1 })
-
-  await expect(
-    db
-      .insert(records)
-      .values({ label: 'four' })
-      .onConflict([records.label])
-      .doNothing()
-      .returningNone()
-      .execute(),
-  ).resolves.toEqual({ rowCount: 0 })
+          if (scope === 'root') await assertWriteCounts(db)
+          else if (scope === 'transaction') await db.transaction(assertWriteCounts)
+          else await db.transaction((trx) => trx.transaction(assertWriteCounts))
+        })
+      },
+    )
+  }
 }
 
 /** Registers shared insert conflict behavior for PostgreSQL and SQLite. */
@@ -1048,6 +943,23 @@ function registerLifecycleIntegration(adapter: DialectIntegrationAdapter) {
   )
 }
 
+/** Checks native predicate encoding for all temporal representations. */
+async function assertTemporalPredicates(db: TemporalDb): Promise<void> {
+  for (const predicate of [
+    { minuteTime: '03:04' },
+    { secondTime: '03:04:05' },
+    { minuteLocal: '2026-01-02T03:04' },
+    { secondLocal: '2026-01-02T03:04:05' },
+    { instant: '2026-01-02T03:04:05.123456Z' },
+    { asDate: new Date('2026-01-02T03:04:05.123Z') },
+    { convertedDate: new Date('2026-01-02T03:04:05.123Z') },
+  ]) {
+    const selected = await db.from(ContractTemporal).where(predicate).execute()
+    expect(selected).toHaveLength(1)
+    expect(selected[0]?.id).toBe('0042-01-02')
+  }
+}
+
 /** Checks both returning and selected values after temporal insertion. */
 async function assertTemporalInsert(db: TemporalDb): Promise<void> {
   const input = {
@@ -1089,23 +1001,6 @@ async function assertTemporalInsert(db: TemporalDb): Promise<void> {
 
   expect(selected).toEqual(inserted)
   await assertTemporalPredicates(db)
-}
-
-/** Checks native predicate encoding for all temporal representations. */
-async function assertTemporalPredicates(db: TemporalDb): Promise<void> {
-  for (const predicate of [
-    { minuteTime: '03:04' },
-    { secondTime: '03:04:05' },
-    { minuteLocal: '2026-01-02T03:04' },
-    { secondLocal: '2026-01-02T03:04:05' },
-    { instant: '2026-01-02T03:04:05.123456Z' },
-    { asDate: new Date('2026-01-02T03:04:05.123Z') },
-    { convertedDate: new Date('2026-01-02T03:04:05.123Z') },
-  ]) {
-    const selected = await db.from(ContractTemporal).where(predicate).execute()
-    expect(selected).toHaveLength(1)
-    expect(selected[0]?.id).toBe('0042-01-02')
-  }
 }
 
 /** Checks the updated logical values without requiring a particular session offset. */
@@ -1230,59 +1125,6 @@ function registerTemporalIntegration(adapter: DialectIntegrationAdapter): void {
   )
 }
 
-/** Proves known output mappings without repeating their input transformations on reads. */
-function registerKnownOutputIntegration(adapter: DialectIntegrationAdapter): void {
-  registerDialectIntegrationScenario(
-    adapter,
-    ['query', 'migration', 'convergence'],
-    'should preserve known transforms and JSON collections through CRUD and catalog storage',
-    async () => {
-      await adapter.withDatabase(
-        [ContractKnownOutputs],
-        async ({ db, readColumnTypes }) => {
-          await db.migrate().execute()
-          await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
-
-          expect(await readColumnTypes('contract_known_outputs')).toEqual(
-            adapter.dialectId === 'postgresql'
-              ? {
-                  id: 'text',
-                  numeric: 'double precision',
-                  truthy: 'boolean',
-                  parsed: 'boolean',
-                  rendered: 'text',
-                  recovered: 'double precision',
-                  payload: 'jsonb',
-                  list: 'jsonb',
-                  pair: 'jsonb',
-                  dictionary: 'jsonb',
-                }
-              : {
-                  id: 'TEXT',
-                  numeric: 'REAL',
-                  truthy: 'BOOLEAN',
-                  parsed: 'BOOLEAN',
-                  rendered: 'TEXT',
-                  recovered: 'REAL',
-                  payload: 'JSON',
-                  list: 'JSON',
-                  pair: 'JSON',
-                  dictionary: 'JSON',
-                },
-          )
-
-          expect(
-            await db.insert(ContractKnownOutputs).values(knownOutputInput).execute(),
-          ).toEqual([knownOutputRow])
-
-          await assertKnownOutputPredicates(db)
-          await assertKnownOutputUpdate(db)
-        },
-      )
-    },
-  )
-}
-
 /** Checks each distinct scalar/structured mapping in native predicate parameters. */
 async function assertKnownOutputPredicates(
   db: Db<readonly [typeof ContractKnownOutputs]>,
@@ -1341,6 +1183,59 @@ async function assertKnownOutputUpdate(
   expect(await db.from(ContractKnownOutputs).where({ numeric: 2.5 }).execute()).toEqual([
     output,
   ])
+}
+
+/** Proves known output mappings without repeating their input transformations on reads. */
+function registerKnownOutputIntegration(adapter: DialectIntegrationAdapter): void {
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration', 'convergence'],
+    'should preserve known transforms and JSON collections through CRUD and catalog storage',
+    async () => {
+      await adapter.withDatabase(
+        [ContractKnownOutputs],
+        async ({ db, readColumnTypes }) => {
+          await db.migrate().execute()
+          await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
+
+          expect(await readColumnTypes('contract_known_outputs')).toEqual(
+            adapter.dialectId === 'postgresql'
+              ? {
+                  id: 'text',
+                  numeric: 'double precision',
+                  truthy: 'boolean',
+                  parsed: 'boolean',
+                  rendered: 'text',
+                  recovered: 'double precision',
+                  payload: 'jsonb',
+                  list: 'jsonb',
+                  pair: 'jsonb',
+                  dictionary: 'jsonb',
+                }
+              : {
+                  id: 'TEXT',
+                  numeric: 'REAL',
+                  truthy: 'BOOLEAN',
+                  parsed: 'BOOLEAN',
+                  rendered: 'TEXT',
+                  recovered: 'REAL',
+                  payload: 'JSON',
+                  list: 'JSON',
+                  pair: 'JSON',
+                  dictionary: 'JSON',
+                },
+          )
+
+          expect(
+            await db.insert(ContractKnownOutputs).values(knownOutputInput).execute(),
+          ).toEqual([knownOutputRow])
+
+          await assertKnownOutputPredicates(db)
+          await assertKnownOutputUpdate(db)
+        },
+      )
+    },
+  )
 }
 
 /** Checks insert, returning, selection, default, and inherited reference mapping. */
@@ -1427,14 +1322,6 @@ async function assertCompositeUpdate(db: CompositeDb): Promise<void> {
     expect(await db.from(ContractComposite).where(predicate).execute()).toEqual([updated])
 }
 
-/** Exercises composite inference, validation, mapping, and native convergence. */
-function registerCompositeIntegrations(adapter: DialectIntegrationAdapter): void {
-  registerKnownOutputIntegration(adapter)
-  registerCompositeIntegration(adapter)
-  registerRecoveredJsonCompositeIntegration(adapter)
-  registerMappedJsonCompositeIntegration(adapter)
-}
-
 /** Checks the final structured output through native JSON storage and reads. */
 function registerRecoveredJsonCompositeIntegration(
   adapter: DialectIntegrationAdapter,
@@ -1494,54 +1381,6 @@ function registerRecoveredJsonCompositeIntegration(
   )
 }
 
-function registerCompositeIntegration(adapter: DialectIntegrationAdapter): void {
-  registerDialectIntegrationScenario(
-    adapter,
-    ['query', 'migration', 'convergence'],
-    'should round-trip nullable unions and JSON variants through CRUD',
-    async () => {
-      await adapter.withDatabase(
-        CONTRACT_COMPOSITE_TABLES,
-        async ({ db, readColumnTypes }) => {
-          await db.migrate().execute()
-          await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
-
-          expect(await readColumnTypes('contract_composite')).toEqual(
-            adapter.dialectId === 'postgresql'
-              ? {
-                  id: 'text',
-                  value: 'character varying',
-                  integerValue: 'integer',
-                  realValue: 'double precision',
-                  bigValue: 'numeric',
-                  when: 'timestamp with time zone',
-                  merged: 'jsonb',
-                  defaulted: 'text',
-                  payload: 'jsonb',
-                }
-              : {
-                  id: 'TEXT',
-                  value: 'TEXT',
-                  integerValue: 'INTEGER',
-                  realValue: 'REAL',
-                  bigValue: 'BIGINT',
-                  when: 'DATETIME',
-                  merged: 'JSON',
-                  defaulted: 'TEXT',
-                  payload: 'JSON',
-                },
-          )
-
-          await assertCompositeInsert(db)
-          await assertCompositeUpdate(db)
-        },
-      )
-    },
-  )
-
-  registerCompositeNullableDefaultIntegration(adapter)
-}
-
 /** Verifies nullable storage from a defaulted branch through native insert and selection. */
 function registerCompositeNullableDefaultIntegration(
   adapter: DialectIntegrationAdapter,
@@ -1596,6 +1435,54 @@ function registerCompositeNullableDefaultIntegration(
       )
     },
   )
+}
+
+function registerCompositeIntegration(adapter: DialectIntegrationAdapter): void {
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration', 'convergence'],
+    'should round-trip nullable unions and JSON variants through CRUD',
+    async () => {
+      await adapter.withDatabase(
+        CONTRACT_COMPOSITE_TABLES,
+        async ({ db, readColumnTypes }) => {
+          await db.migrate().execute()
+          await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
+
+          expect(await readColumnTypes('contract_composite')).toEqual(
+            adapter.dialectId === 'postgresql'
+              ? {
+                  id: 'text',
+                  value: 'character varying',
+                  integerValue: 'integer',
+                  realValue: 'double precision',
+                  bigValue: 'numeric',
+                  when: 'timestamp with time zone',
+                  merged: 'jsonb',
+                  defaulted: 'text',
+                  payload: 'jsonb',
+                }
+              : {
+                  id: 'TEXT',
+                  value: 'TEXT',
+                  integerValue: 'INTEGER',
+                  realValue: 'REAL',
+                  bigValue: 'BIGINT',
+                  when: 'DATETIME',
+                  merged: 'JSON',
+                  defaulted: 'TEXT',
+                  payload: 'JSON',
+                },
+          )
+
+          await assertCompositeInsert(db)
+          await assertCompositeUpdate(db)
+        },
+      )
+    },
+  )
+
+  registerCompositeNullableDefaultIntegration(adapter)
 }
 
 /** Checks native insert returning and selection after null inputs are consumed. */
@@ -1830,45 +1717,12 @@ function registerMappedJsonCompositeIntegration(
   )
 }
 
-function registerSubqueryIntegration(adapter: DialectIntegrationAdapter): void {
-  registerSubqueryNullIntegration(adapter)
-
-  registerDialectIntegrationScenario(
-    adapter,
-    ['query', 'migration', 'transaction'],
-    'should execute scalar, IN and correlated EXISTS through the outer scope',
-    async () => {
-      await adapter.withDatabase([ContractRecords], async ({ db }) => {
-        await db.migrate().execute()
-
-        await db
-          .insert(ContractRecords)
-          .values([{ label: 'a' }, { label: 'b' }])
-          .execute()
-
-        await assertSubqueryReads(db)
-        const inner = alias(ContractRecords, 'inner')
-
-        await db.transaction(async (trx) => {
-          const ids = trx.from(inner).select([inner.id]).where(eq(inner.label, 'a'))
-          expect(
-            await trx
-              .from(ContractRecords)
-              .where(inQuery(ContractRecords.id, ids))
-              .execute(),
-          ).toHaveLength(1)
-
-          await trx
-            .update(ContractRecords)
-            .set({ active: false })
-            .where((b) => b.inQuery(ContractRecords.id, ids))
-            .execute()
-        })
-
-        await assertSubqueryDelete(db)
-      })
-    },
-  )
+/** Exercises composite inference, validation, mapping, and native convergence. */
+function registerCompositeIntegrations(adapter: DialectIntegrationAdapter): void {
+  registerKnownOutputIntegration(adapter)
+  registerCompositeIntegration(adapter)
+  registerRecoveredJsonCompositeIntegration(adapter)
+  registerMappedJsonCompositeIntegration(adapter)
 }
 
 async function assertSubqueryDelete(
@@ -1906,6 +1760,59 @@ async function assertSubqueryDelete(
       .select([ContractRecords.label, ContractRecords.active])
       .execute(),
   ).toEqual([{ label: 'b', active: true }])
+}
+
+async function assertCorrelatedSubqueryReads(
+  db: Db<readonly [typeof ContractRecords]>,
+): Promise<void> {
+  const inner = alias(ContractRecords, 'inner')
+
+  const correlated = db
+    .from(inner)
+    .where((b) => b.and(eq(inner.id, outer(ContractRecords.id)), eq(inner.label, 'a')))
+
+  expect(
+    await db
+      .from(ContractRecords)
+      .select([ContractRecords.label])
+      .where(exists(correlated))
+      .execute(),
+  ).toEqual([{ label: 'a' }])
+
+  const correlatedLabels = db
+    .from(inner)
+    .select([inner.label])
+    .where(eq(inner.id, outer(ContractRecords.id)))
+
+  expect(
+    await db
+      .from(ContractRecords)
+      .select((b) => [ContractRecords.label, b.as(scalar(correlatedLabels), 'value')])
+      .orderBy(ContractRecords.label)
+      .execute(),
+  ).toEqual([
+    { label: 'a', value: 'a' },
+    { label: 'b', value: 'b' },
+  ])
+
+  // Without the correlation predicate, the inner row projects either outer label.
+  expect(
+    await db
+      .from(ContractRecords)
+      .select([ContractRecords.label])
+      .where(
+        inQuery(
+          ContractRecords.label,
+          db
+            .from(inner)
+            .select((b) => [b.as(b.outer(ContractRecords.label), 'label')])
+            .where((b) =>
+              b.and(eq(inner.id, b.outer(ContractRecords.id)), eq(inner.label, 'a')),
+            ),
+        ),
+      )
+      .execute(),
+  ).toEqual([{ label: 'a' }])
 }
 
 async function assertSubqueryReads(
@@ -1964,59 +1871,6 @@ async function assertSubqueryReads(
   ).toHaveLength(1)
 }
 
-async function assertCorrelatedSubqueryReads(
-  db: Db<readonly [typeof ContractRecords]>,
-): Promise<void> {
-  const inner = alias(ContractRecords, 'inner')
-
-  const correlated = db
-    .from(inner)
-    .where((b) => b.and(eq(inner.id, outer(ContractRecords.id)), eq(inner.label, 'a')))
-
-  expect(
-    await db
-      .from(ContractRecords)
-      .select([ContractRecords.label])
-      .where(exists(correlated))
-      .execute(),
-  ).toEqual([{ label: 'a' }])
-
-  const correlatedLabels = db
-    .from(inner)
-    .select([inner.label])
-    .where(eq(inner.id, outer(ContractRecords.id)))
-
-  expect(
-    await db
-      .from(ContractRecords)
-      .select((b) => [ContractRecords.label, b.as(scalar(correlatedLabels), 'value')])
-      .orderBy(ContractRecords.label)
-      .execute(),
-  ).toEqual([
-    { label: 'a', value: 'a' },
-    { label: 'b', value: 'b' },
-  ])
-
-  // Without the correlation predicate, the inner row projects either outer label.
-  expect(
-    await db
-      .from(ContractRecords)
-      .select([ContractRecords.label])
-      .where(
-        inQuery(
-          ContractRecords.label,
-          db
-            .from(inner)
-            .select((b) => [b.as(b.outer(ContractRecords.label), 'label')])
-            .where((b) =>
-              b.and(eq(inner.id, b.outer(ContractRecords.id)), eq(inner.label, 'a')),
-            ),
-        ),
-      )
-      .execute(),
-  ).toEqual([{ label: 'a' }])
-}
-
 const ContractSubqueryValues = defineTable(
   'contract_subquery_values',
   { id: pipe(number(), integer()), value: nullable(pipe(number(), integer())) },
@@ -2067,6 +1921,152 @@ function registerSubqueryNullIntegration(adapter: DialectIntegrationAdapter): vo
       })
     },
   )
+}
+
+function registerSubqueryIntegration(adapter: DialectIntegrationAdapter): void {
+  registerSubqueryNullIntegration(adapter)
+
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration', 'transaction'],
+    'should execute scalar, IN and correlated EXISTS through the outer scope',
+    async () => {
+      await adapter.withDatabase([ContractRecords], async ({ db }) => {
+        await db.migrate().execute()
+
+        await db
+          .insert(ContractRecords)
+          .values([{ label: 'a' }, { label: 'b' }])
+          .execute()
+
+        await assertSubqueryReads(db)
+        const inner = alias(ContractRecords, 'inner')
+
+        await db.transaction(async (trx) => {
+          const ids = trx.from(inner).select([inner.id]).where(eq(inner.label, 'a'))
+          expect(
+            await trx
+              .from(ContractRecords)
+              .where(inQuery(ContractRecords.id, ids))
+              .execute(),
+          ).toHaveLength(1)
+
+          await trx
+            .update(ContractRecords)
+            .set({ active: false })
+            .where((b) => b.inQuery(ContractRecords.id, ids))
+            .execute()
+        })
+
+        await assertSubqueryDelete(db)
+      })
+    },
+  )
+}
+
+function registerCrudIntegration(adapter: DialectIntegrationAdapter) {
+  registerSubqueryIntegration(adapter)
+
+  registerTransformedNullIntegration(adapter)
+  registerNullableOutputIntegration(adapter)
+
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration'],
+    'should round-trip representative CRUD',
+    async () => {
+      await adapter.withDatabase([ContractRecords], async ({ db }) => {
+        await db.migrate().execute()
+        const inserted = await db
+          .insert(ContractRecords)
+          .values({ label: 'shared query' })
+          .executeTakeFirstOrThrow()
+
+        expect(inserted).toMatchObject({ label: 'shared query', active: true })
+
+        await expect(
+          db.from(ContractRecords).where(ContractRecords.id, 'eq', inserted.id).execute(),
+        ).resolves.toEqual([inserted])
+
+        await expect(
+          db
+            .update(ContractRecords)
+            .set({ active: false })
+            .where(ContractRecords.id, 'eq', inserted.id)
+            .execute(),
+        ).resolves.toMatchObject([{ active: false }])
+
+        await expect(
+          db.from(ContractRecords).where(ContractRecords.id, 'eq', inserted.id).execute(),
+        ).resolves.toMatchObject([{ active: false }])
+
+        await expect(
+          db
+            .delete(ContractRecords)
+            .where(ContractRecords.id, 'eq', inserted.id)
+            .execute(),
+        ).resolves.toHaveLength(1)
+
+        await expect(
+          db.from(ContractRecords).where(ContractRecords.id, 'eq', inserted.id).execute(),
+        ).resolves.toEqual([])
+      })
+    },
+  )
+}
+
+/** Registers public, reusable integration behavior for one complete Dialect member. */
+function registerDialectIntegrationScenarios(adapter: DialectIntegrationAdapter): void {
+  describe(`${adapter.name} shared integration scenarios`, () => {
+    validateDialectIntegrationCapabilities(adapter.capabilities)
+    registerLifecycleIntegration(adapter)
+    registerCrudIntegration(adapter)
+    registerTemporalIntegration(adapter)
+    registerCompositeIntegrations(adapter)
+    registerWriteCountIntegration(adapter)
+    registerUpsertIntegration(adapter)
+    registerTransactionIntegration(adapter)
+    registerDriverErrorIntegration(adapter)
+    registerConstraintDriverErrorIntegration(adapter)
+    registerQueryDriverErrorIntegration(adapter)
+
+    registerDialectIntegrationScenario(
+      adapter,
+      ['migration', 'query'],
+      'should execute a portable Migration Plan',
+      async () => {
+        await adapter.withDatabase([ContractRecords], async ({ db }) => {
+          const plan = await db.migrate().plan()
+          expect(plan.steps.map((step) => step.kind)).toEqual([
+            'create_table',
+            'create_index',
+          ])
+
+          expect(plan.steps.every((step) => !('sql' in step))).toBe(true)
+          await expect(db.migrate().execute()).resolves.toBeUndefined()
+          await db.insert(ContractRecords).values({ label: 'migrated' }).execute()
+
+          await expect(db.from(ContractRecords).execute()).resolves.toMatchObject([
+            { label: 'migrated' },
+          ])
+        })
+      },
+    )
+
+    registerDialectIntegrationScenario(
+      adapter,
+      ['convergence', 'migration'],
+      'should converge to an empty second plan',
+      async () => {
+        await adapter.withDatabase([ContractRecords], async ({ db }) => {
+          const initial = await db.migrate().plan()
+          expect(initial.steps.length).toBeGreaterThan(0)
+          await db.migrate().execute()
+          await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
+        })
+      },
+    )
+  })
 }
 
 export type { IntegrationScenarioRegistrar, DialectIntegrationAdapter }

@@ -46,21 +46,6 @@ async function hasTemporaryTrigger(
   return triggers.length > 0
 }
 
-/** Proves the complete table declaration and rules out every attached index or trigger. */
-async function inspect(
-  executor: Pick<Executor, 'execute'>,
-): Promise<HistoryStorageState> {
-  const rows = await executor.execute(
-    {
-      sql: 'select type, name, tbl_name, sql from main.sqlite_schema where name = ? collate nocase or tbl_name = ? collate nocase',
-      params: [sqliteHistoryTableName, sqliteHistoryTableName],
-    },
-    { source: 'catalog' },
-  )
-
-  return inspectSqliteHistoryRows(executor, rows)
-}
-
 /** Catalog observation supplies its own consistency-checked main.sqlite_schema rows. */
 async function inspectSqliteHistoryRows(
   executor: Pick<Executor, 'execute'>,
@@ -88,6 +73,21 @@ async function inspectSqliteHistoryRows(
   )
 
   return normalized === storedDefinition ? 'incompatible' : 'collision'
+}
+
+/** Proves the complete table declaration and rules out every attached index or trigger. */
+async function inspect(
+  executor: Pick<Executor, 'execute'>,
+): Promise<HistoryStorageState> {
+  const rows = await executor.execute(
+    {
+      sql: 'select type, name, tbl_name, sql from main.sqlite_schema where name = ? collate nocase or tbl_name = ? collate nocase',
+      params: [sqliteHistoryTableName, sqliteHistoryTableName],
+    },
+    { source: 'catalog' },
+  )
+
+  return inspectSqliteHistoryRows(executor, rows)
 }
 
 const sqliteHistoryStorage: HistoryStorage = createHistoryStorage({

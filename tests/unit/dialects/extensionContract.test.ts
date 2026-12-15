@@ -179,60 +179,6 @@ const expectedExtensionMigrationPlan = {
   ],
 } satisfies MigrationPlan
 
-/**
- * Creates the contract runtime fixture used by the contract scenario.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns The contract runtime fixture used by the contract scenario.
- */
-function createContractRuntime(
-  options?: ContractRuntimeOptions,
-): DialectLifecycleContractRuntime {
-  const calls = createExtensionContractCalls()
-  const unsupportedMigration = options?.migration === 'unsupported'
-  const { dialect, faultyLifecycle } = createLifecycleDialect(
-    calls,
-    unsupportedMigration,
-    options,
-  )
-
-  const { connector, directMethods, disposed } = createContractConnector()
-  const Records = createContractRecords()
-  return {
-    dialect,
-    connector,
-    schemas: [Records],
-    defaultNamespace: [{ role: 'database' as const, spelling: 'fixture_tenant' }],
-    /** Executes query for the current fixture scenario. */
-    executeQuery: (database: Db) =>
-      database.from(Records).where(Records.label, 'eq', 'authored-value').execute(),
-    operationCommands: calls.operationCommands,
-    /** Builds catalog evidence for schema reconciliation checks. */
-    catalog: () => calls.catalog,
-    /** Returns the connector received by the selected dialect lifecycle facet. */
-    selectedConnector: () => calls.connector,
-    disposed,
-    /** Returns bindings recorded for the representative query. */
-    queryParams: () =>
-      calls.statements.find(({ sql }) => sql.startsWith('fixture query:'))?.params,
-    /** Detects another dialect's physical policy in fixture SQL. */
-    foreignPolicyLeak: () =>
-      calls.statements.some(({ sql }) => /postgres|pg_|public/i.test(sql)),
-    directConnectorMethods: Object.values(directMethods),
-    expected: createExtensionLifecycleExpectation(),
-    /** Returns physical actions recorded after fixture migration. */
-    postMigrationState: () => {
-      if (faultyLifecycle) faultyLifecycle.postMigrationStateObserved.value = true
-
-      return calls.statements
-        .filter(({ sql }) => sql.startsWith('fixture migration '))
-        .map(({ sql }) => sql)
-    },
-    migration: createContractMigrationExpectation(unsupportedMigration, calls),
-  }
-}
-
 const semanticDialect = createExtensionContractDialect(createExtensionContractCalls())
 const SemanticRecords = createContractRecords()
 const SemanticQueryRecords = createContractQueryRecords()
@@ -873,6 +819,149 @@ it.each(['relations', 'absentRelations', 'completeNamespaces'] as const)(
   },
 )
 
+/** Creates the identity adapter mismatch fixture used by the contract scenario. */
+function createIdentityAdapterMismatch(
+  profile: MigrationContractCase['profile'],
+): MigrationContractCase['mismatchedProfiles']['identityAdapter'] {
+  return {
+    profile: {
+      ...profile,
+      identityAdapter: 'contract-other-identity',
+    },
+    issues: [
+      {
+        code: 'profile_mismatch',
+        message: 'Contract fixture identity adapter does not match the executing profile',
+        sourceStepIndexes: [],
+      },
+      {
+        code: 'profile_mismatch',
+        message: 'Executing identity adapter does not select the contract fixture',
+        sourceStepIndexes: [],
+      },
+    ],
+  }
+}
+
+/** Creates the namespace context mismatch fixture used by the contract scenario. */
+function createNamespaceContextMismatch(
+  profile: MigrationContractCase['profile'],
+): MigrationContractCase['mismatchedProfiles']['namespaceContext'] {
+  return {
+    profile: {
+      ...profile,
+      namespaceContext: {
+        writableDefault: [{ role: 'database', spelling: 'other_database' }],
+      },
+    },
+    issues: [
+      {
+        code: 'profile_mismatch',
+        message: 'Contract fixture writable namespace context does not match',
+        sourceStepIndexes: [],
+      },
+    ],
+  }
+}
+
+/** Creates the registration default mismatch fixture used by the contract scenario. */
+function createRegistrationDefaultMismatch(
+  profile: MigrationContractCase['profile'],
+): MigrationContractCase['mismatchedProfiles']['registrationDefault'] {
+  return {
+    profile: {
+      ...profile,
+      registrationDefault: [{ role: 'database', spelling: 'other_registration' }],
+    },
+    issues: [
+      {
+        code: 'profile_mismatch',
+        message: 'Contract fixture registration default does not match',
+        sourceStepIndexes: [],
+      },
+    ],
+  }
+}
+
+type ContractRuntimeOptions = Readonly<{
+  migration?: 'supported' | 'unsupported'
+  emptyPlanReportsApplied?: Readonly<{
+    executionReported: { value: boolean }
+    postMigrationStateObserved: { value: boolean }
+  }>
+}>
+
+/**
+ * Builds expected mapped rows and parameter evidence for the lifecycle query.
+ *
+ * @returns Expected lifecycle query results and bindings.
+ */
+function createExtensionLifecycleExpectation() {
+  return {
+    queryRows: [
+      {
+        id: 'fixture-result:fixture_tenant.records.id:row-1',
+        label: 'fixture-result:fixture_tenant.records.label:fixture-param:authored-value',
+      },
+    ],
+    queryParam: 'fixture-param:authored-value',
+  }
+}
+
+/**
+ * Creates the contract runtime fixture used by the contract scenario.
+ *
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ *
+ * @returns The contract runtime fixture used by the contract scenario.
+ */
+function createContractRuntime(
+  options?: ContractRuntimeOptions,
+): DialectLifecycleContractRuntime {
+  const calls = createExtensionContractCalls()
+  const unsupportedMigration = options?.migration === 'unsupported'
+  const { dialect, faultyLifecycle } = createLifecycleDialect(
+    calls,
+    unsupportedMigration,
+    options,
+  )
+
+  const { connector, directMethods, disposed } = createContractConnector()
+  const Records = createContractRecords()
+  return {
+    dialect,
+    connector,
+    schemas: [Records],
+    defaultNamespace: [{ role: 'database' as const, spelling: 'fixture_tenant' }],
+    /** Executes query for the current fixture scenario. */
+    executeQuery: (database: Db) =>
+      database.from(Records).where(Records.label, 'eq', 'authored-value').execute(),
+    operationCommands: calls.operationCommands,
+    /** Builds catalog evidence for schema reconciliation checks. */
+    catalog: () => calls.catalog,
+    /** Returns the connector received by the selected dialect lifecycle facet. */
+    selectedConnector: () => calls.connector,
+    disposed,
+    /** Returns bindings recorded for the representative query. */
+    queryParams: () =>
+      calls.statements.find(({ sql }) => sql.startsWith('fixture query:'))?.params,
+    /** Detects another dialect's physical policy in fixture SQL. */
+    foreignPolicyLeak: () =>
+      calls.statements.some(({ sql }) => /postgres|pg_|public/i.test(sql)),
+    directConnectorMethods: Object.values(directMethods),
+    expected: createExtensionLifecycleExpectation(),
+    /** Returns physical actions recorded after fixture migration. */
+    postMigrationState: () => {
+      if (faultyLifecycle) faultyLifecycle.postMigrationStateObserved.value = true
+
+      return calls.statements
+        .filter(({ sql }) => sql.startsWith('fixture migration '))
+        .map(({ sql }) => sql)
+    },
+    migration: createContractMigrationExpectation(unsupportedMigration, calls),
+  }
+}
+
 registerDialectContractMember('minimal non-PostgreSQL', extensionContractCapabilities, {
   complete: {
     identity: {
@@ -1145,6 +1234,24 @@ describe('dialect extension contract: rejects an unsupported lifecycle that muta
   })
 })
 
+/**
+ * Builds the registered records handle for the mismatched-compiler scenario.
+ *
+ * @param dialect - Fixture dialect whose physical type tag is required.
+ *
+ * @returns The records table with fixture ID storage metadata.
+ */
+function createMismatchedQueryRecords(dialect: Dialect) {
+  return defineTable(
+    'records',
+    {
+      id: pipe(string(), column({ physicalType: { [dialect.id]: 'fixture_id' } })),
+      label: string(),
+    },
+    { primaryKey: 'id' },
+  )
+}
+
 describe('dialect extension contract: rejects a compiler that disagrees with the reusable Query agreement case', () => {
   it('should reject a compiler that disagrees with the reusable Query agreement case', async () => {
     const runtime = createContractRuntime()
@@ -1218,113 +1325,6 @@ describe('dialect extension contract: keeps contract registration isolated and r
     )
   })
 })
-
-/** Creates the identity adapter mismatch fixture used by the contract scenario. */
-function createIdentityAdapterMismatch(
-  profile: MigrationContractCase['profile'],
-): MigrationContractCase['mismatchedProfiles']['identityAdapter'] {
-  return {
-    profile: {
-      ...profile,
-      identityAdapter: 'contract-other-identity',
-    },
-    issues: [
-      {
-        code: 'profile_mismatch',
-        message: 'Contract fixture identity adapter does not match the executing profile',
-        sourceStepIndexes: [],
-      },
-      {
-        code: 'profile_mismatch',
-        message: 'Executing identity adapter does not select the contract fixture',
-        sourceStepIndexes: [],
-      },
-    ],
-  }
-}
-
-/** Creates the namespace context mismatch fixture used by the contract scenario. */
-function createNamespaceContextMismatch(
-  profile: MigrationContractCase['profile'],
-): MigrationContractCase['mismatchedProfiles']['namespaceContext'] {
-  return {
-    profile: {
-      ...profile,
-      namespaceContext: {
-        writableDefault: [{ role: 'database', spelling: 'other_database' }],
-      },
-    },
-    issues: [
-      {
-        code: 'profile_mismatch',
-        message: 'Contract fixture writable namespace context does not match',
-        sourceStepIndexes: [],
-      },
-    ],
-  }
-}
-
-/** Creates the registration default mismatch fixture used by the contract scenario. */
-function createRegistrationDefaultMismatch(
-  profile: MigrationContractCase['profile'],
-): MigrationContractCase['mismatchedProfiles']['registrationDefault'] {
-  return {
-    profile: {
-      ...profile,
-      registrationDefault: [{ role: 'database', spelling: 'other_registration' }],
-    },
-    issues: [
-      {
-        code: 'profile_mismatch',
-        message: 'Contract fixture registration default does not match',
-        sourceStepIndexes: [],
-      },
-    ],
-  }
-}
-
-type ContractRuntimeOptions = Readonly<{
-  migration?: 'supported' | 'unsupported'
-  emptyPlanReportsApplied?: Readonly<{
-    executionReported: { value: boolean }
-    postMigrationStateObserved: { value: boolean }
-  }>
-}>
-
-/**
- * Builds expected mapped rows and parameter evidence for the lifecycle query.
- *
- * @returns Expected lifecycle query results and bindings.
- */
-function createExtensionLifecycleExpectation() {
-  return {
-    queryRows: [
-      {
-        id: 'fixture-result:fixture_tenant.records.id:row-1',
-        label: 'fixture-result:fixture_tenant.records.label:fixture-param:authored-value',
-      },
-    ],
-    queryParam: 'fixture-param:authored-value',
-  }
-}
-
-/**
- * Builds the registered records handle for the mismatched-compiler scenario.
- *
- * @param dialect - Fixture dialect whose physical type tag is required.
- *
- * @returns The records table with fixture ID storage metadata.
- */
-function createMismatchedQueryRecords(dialect: Dialect) {
-  return defineTable(
-    'records',
-    {
-      id: pipe(string(), column({ physicalType: { [dialect.id]: 'fixture_id' } })),
-      label: string(),
-    },
-    { primaryKey: 'id' },
-  )
-}
 
 it('should map extension application properties to physical columns without fallback lookup', async () => {
   const calls = createExtensionContractCalls()

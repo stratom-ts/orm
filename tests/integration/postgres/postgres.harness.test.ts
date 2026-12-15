@@ -61,35 +61,6 @@ async function expectBackendsAbsent(sessions: readonly ObservedSession[]): Promi
   }
 }
 
-describe('PostgreSQL integration harness', () => {
-  registerLifecycleIntegration()
-
-  it('should retain callback and cleanup failures while still removing both schemas', async () => {
-    const primary = new Error('primary callback failure')
-    const cleanup = new Error('additional cleanup failure')
-    let schemas: readonly string[] = []
-
-    const failure = await withPostgresDatabase(
-      [] as const,
-      async ({ schema, alternateSchema }) => {
-        schemas = [schema, alternateSchema]
-        throw primary
-      },
-      {
-        /** Runs the extra cleanup action exercised by the integration failure scenario. */
-        async additionalCleanup() {
-          throw cleanup
-        },
-      },
-    ).catch((cause: unknown) => cause)
-
-    expect(failure).toBeInstanceOf(AggregateError)
-    expect((failure as AggregateError).errors[0]).toBe(primary)
-    expect((failure as AggregateError).errors).toContain(cleanup)
-    await expectSchemasAbsent(schemas)
-  })
-})
-
 /** Registers the scenario that closes every client and removes both isolated schemas. */
 function registerLifecycleIntegration() {
   beforeAll(waitForPostgres)
@@ -135,3 +106,32 @@ function registerLifecycleIntegration() {
     await expectBackendsAbsent([...sessions.values()])
   })
 }
+
+describe('PostgreSQL integration harness', () => {
+  registerLifecycleIntegration()
+
+  it('should retain callback and cleanup failures while still removing both schemas', async () => {
+    const primary = new Error('primary callback failure')
+    const cleanup = new Error('additional cleanup failure')
+    let schemas: readonly string[] = []
+
+    const failure = await withPostgresDatabase(
+      [] as const,
+      async ({ schema, alternateSchema }) => {
+        schemas = [schema, alternateSchema]
+        throw primary
+      },
+      {
+        /** Runs the extra cleanup action exercised by the integration failure scenario. */
+        async additionalCleanup() {
+          throw cleanup
+        },
+      },
+    ).catch((cause: unknown) => cause)
+
+    expect(failure).toBeInstanceOf(AggregateError)
+    expect((failure as AggregateError).errors[0]).toBe(primary)
+    expect((failure as AggregateError).errors).toContain(cleanup)
+    await expectSchemasAbsent(schemas)
+  })
+})

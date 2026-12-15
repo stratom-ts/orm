@@ -899,6 +899,18 @@ const LegalPhysicalTypes = defineTable(
   { primaryKey: 'id' },
 )
 
+/** Checks whether both relations still contain the guarded migration column. */
+function expectRetiredColumns(native: DatabaseSync, present: boolean): void {
+  for (const relation of ['first', 'second']) {
+    const names = native
+      .prepare(`pragma table_info(${relation})`)
+      .all()
+      .map((row) => row.name)
+
+    expect(names.includes('retired')).toBe(present)
+  }
+}
+
 it('should keep dangerous column grants scoped to one SQLite relation', async () => {
   const First = defineTable(
     'first',
@@ -959,18 +971,6 @@ it('should keep dangerous column grants scoped to one SQLite relation', async ()
     { migrationOwnership: completeMain },
   )
 })
-
-/** Checks whether both relations still contain the guarded migration column. */
-function expectRetiredColumns(native: DatabaseSync, present: boolean): void {
-  for (const relation of ['first', 'second']) {
-    const names = native
-      .prepare(`pragma table_info(${relation})`)
-      .all()
-      .map((row) => row.name)
-
-    expect(names.includes('retired')).toBe(present)
-  }
-}
 
 it('should preserve legal multiword and parameterized SQLite types through execution', async () => {
   await withSqliteDatabase([LegalPhysicalTypes], async ({ db, native }) => {
@@ -1049,6 +1049,71 @@ it('should reject an implicit rowid alias conversion even when the semantic plan
   })
 })
 
+/** Checks both retained and added FK definitions plus the untouched cascading child. */
+function expectRetainedForeignKeys(
+  native: Awaited<ReturnType<typeof fixture>>['native'],
+) {
+  expect(native.prepare('pragma foreign_key_list(parent)').all()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        from: 'retained_owner_id',
+        table: 'owners',
+        to: 'id',
+        on_delete: 'RESTRICT',
+        on_update: 'CASCADE',
+      }),
+      expect.objectContaining({
+        from: 'owner_id',
+        table: 'owners',
+        to: 'id',
+        on_delete: 'NO ACTION',
+        on_update: 'NO ACTION',
+      }),
+    ]),
+  )
+
+  expect(native.prepare('pragma foreign_key_list(child)').all()).toEqual([
+    {
+      id: 0,
+      seq: 0,
+      table: 'parent',
+      from: 'parent_id',
+      to: 'id',
+      on_delete: 'CASCADE',
+      on_update: 'NO ACTION',
+      match: 'NONE',
+    },
+  ])
+}
+
+/** Independently checks retained native constraints that additive convergence omits. */
+function expectRetainedDefinitions(
+  native: Awaited<ReturnType<typeof fixture>>['native'],
+) {
+  const uniqueKeys = native
+    .prepare('pragma index_list(parent)')
+    .all()
+    .filter((index) => index.unique === 1)
+    .map((index) =>
+      native
+        .prepare('select name from pragma_index_info(?) order by seqno')
+        .all(index.name)
+        .map((column) => column.name),
+    )
+
+  expect(uniqueKeys).toEqual(
+    expect.arrayContaining([['retained'], ['id', 'label'], ['nick']]),
+  )
+
+  expect(native.prepare('pragma table_info(parent)').all()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: 'retained', notnull: 1, dflt_value: "'retained'" }),
+    ]),
+  )
+
+  expectRetainedForeignKeys(native)
+}
+
 it('should coalesce touching changes and retain additive data, constraints, indexes and sequence state', async () => {
   const test = await fixture()
   try {
@@ -1101,71 +1166,6 @@ it('should coalesce touching changes and retain additive data, constraints, inde
     await test.close()
   }
 })
-
-/** Independently checks retained native constraints that additive convergence omits. */
-function expectRetainedDefinitions(
-  native: Awaited<ReturnType<typeof fixture>>['native'],
-) {
-  const uniqueKeys = native
-    .prepare('pragma index_list(parent)')
-    .all()
-    .filter((index) => index.unique === 1)
-    .map((index) =>
-      native
-        .prepare('select name from pragma_index_info(?) order by seqno')
-        .all(index.name)
-        .map((column) => column.name),
-    )
-
-  expect(uniqueKeys).toEqual(
-    expect.arrayContaining([['retained'], ['id', 'label'], ['nick']]),
-  )
-
-  expect(native.prepare('pragma table_info(parent)').all()).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ name: 'retained', notnull: 1, dflt_value: "'retained'" }),
-    ]),
-  )
-
-  expectRetainedForeignKeys(native)
-}
-
-/** Checks both retained and added FK definitions plus the untouched cascading child. */
-function expectRetainedForeignKeys(
-  native: Awaited<ReturnType<typeof fixture>>['native'],
-) {
-  expect(native.prepare('pragma foreign_key_list(parent)').all()).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        from: 'retained_owner_id',
-        table: 'owners',
-        to: 'id',
-        on_delete: 'RESTRICT',
-        on_update: 'CASCADE',
-      }),
-      expect.objectContaining({
-        from: 'owner_id',
-        table: 'owners',
-        to: 'id',
-        on_delete: 'NO ACTION',
-        on_update: 'NO ACTION',
-      }),
-    ]),
-  )
-
-  expect(native.prepare('pragma foreign_key_list(child)').all()).toEqual([
-    {
-      id: 0,
-      seq: 0,
-      table: 'parent',
-      from: 'parent_id',
-      to: 'id',
-      on_delete: 'CASCADE',
-      on_update: 'NO ACTION',
-      match: 'NONE',
-    },
-  ])
-}
 
 it('should use direct legal ADD COLUMN without rebuilding existing rowids', async () => {
   const Add = defineTable(
@@ -1242,14 +1242,6 @@ function failingExecutor(
   }
 }
 
-it('should roll back catalog, data and FK policy after failure at every rebuild statement', async () => {
-  const seed = await fixture()
-  const program = (await planned(seed.executor)).program
-  await seed.close()
-  for (const [index] of program.actions[0].statements.entries())
-    await assertRebuildRollback(program, index)
-})
-
 /** Proves one physical rebuild failure restores all original native evidence. */
 async function assertRebuildRollback(program: MigrationProgram, index: number) {
   const test = await fixture()
@@ -1278,6 +1270,14 @@ async function assertRebuildRollback(program: MigrationProgram, index: number) {
     await test.close()
   }
 }
+
+it('should roll back catalog, data and FK policy after failure at every rebuild statement', async () => {
+  const seed = await fixture()
+  const program = (await planned(seed.executor)).program
+  await seed.close()
+  for (const [index] of program.actions[0].statements.entries())
+    await assertRebuildRollback(program, index)
+})
 
 it('should permit owned drops with complete incoming dependency evidence and converge', async () => {
   const Keep = defineTable(
@@ -1809,15 +1809,6 @@ it('should preflight FINAL FK dependencies when dropping a referencing column an
   }
 })
 
-it('should fail closed for opaque views, actual temporary objects and attached databases', async () => {
-  for (const unsupported of [
-    'create view opaque as select * from owners',
-    'create temp table temporary_object(id INTEGER)',
-    "attach database ':memory:' as attached",
-  ])
-    await assertUnsupportedCatalog(unsupported)
-})
-
 /** Confirms unsupported native dependency evidence prevents planning before any DDL. */
 async function assertUnsupportedCatalog(unsupported: string) {
   const test = await fixture()
@@ -1830,6 +1821,15 @@ async function assertUnsupportedCatalog(unsupported: string) {
     await test.close()
   }
 }
+
+it('should fail closed for opaque views, actual temporary objects and attached databases', async () => {
+  for (const unsupported of [
+    'create view opaque as select * from owners',
+    'create temp table temporary_object(id INTEGER)',
+    "attach database ':memory:' as attached",
+  ])
+    await assertUnsupportedCatalog(unsupported)
+})
 
 it('should roll back a rebuild when final FK validation finds an existing orphan', async () => {
   const Child = defineTable(

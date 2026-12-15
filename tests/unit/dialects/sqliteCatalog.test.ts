@@ -562,51 +562,6 @@ type FixtureOptions = {
 }
 
 /**
- * Builds native sqlite_schema rows with the requested table, index, and dependency
- * variations.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure
- *   scenarios.
- *
- * @returns Native sqlite_schema rows with the requested table, index, and dependency
- *   variations.
- */
-function fixtureSchemaRows(options: FixtureOptions) {
-  let schema = createSqliteConstraintRows(options)
-
-  if (options.triggerNameCollision)
-    schema.push({
-      type: 'trigger',
-      name: 'parent',
-      tbl_name: 'parent',
-      sql: 'CREATE TRIGGER parent AFTER INSERT ON parent BEGIN SELECT 1; END',
-    })
-
-  if (options.viewTrigger)
-    schema.push({
-      type: 'trigger',
-      name: 'view_trigger',
-      tbl_name: 'v',
-      sql: 'CREATE TRIGGER view_trigger INSTEAD OF INSERT ON v BEGIN SELECT 1; END',
-    })
-
-  if (options.withoutOpaqueDependencies)
-    schema = schema.filter((entry) => entry.type !== 'view' && entry.type !== 'trigger')
-
-  if (options.crossTableTrigger)
-    schema.push({
-      type: 'trigger',
-      name: 'cross_table_trigger',
-      tbl_name: 'parent',
-      sql: 'CREATE TRIGGER cross_table_trigger AFTER UPDATE ON parent BEGIN UPDATE child SET pa = new.id; END',
-    })
-
-  applySqliteSchemaClauses(options, schema)
-
-  return schema
-}
-
-/**
  * Builds SQLite constraint definitions and applies requested reference and default
  * variations.
  *
@@ -696,6 +651,51 @@ function applySqliteSchemaClauses(
       tbl_name: options.quotedName,
       sql: `CREATE INDEX "${options.quotedIndexName.replaceAll('"', '""')}" ON "${options.quotedName.replaceAll('"', '""')}" ("value")`,
     })
+}
+
+/**
+ * Builds native sqlite_schema rows with the requested table, index, and dependency
+ * variations.
+ *
+ * @param options - Fixture controls for outcomes, observed calls, and failure
+ *   scenarios.
+ *
+ * @returns Native sqlite_schema rows with the requested table, index, and dependency
+ *   variations.
+ */
+function fixtureSchemaRows(options: FixtureOptions) {
+  let schema = createSqliteConstraintRows(options)
+
+  if (options.triggerNameCollision)
+    schema.push({
+      type: 'trigger',
+      name: 'parent',
+      tbl_name: 'parent',
+      sql: 'CREATE TRIGGER parent AFTER INSERT ON parent BEGIN SELECT 1; END',
+    })
+
+  if (options.viewTrigger)
+    schema.push({
+      type: 'trigger',
+      name: 'view_trigger',
+      tbl_name: 'v',
+      sql: 'CREATE TRIGGER view_trigger INSTEAD OF INSERT ON v BEGIN SELECT 1; END',
+    })
+
+  if (options.withoutOpaqueDependencies)
+    schema = schema.filter((entry) => entry.type !== 'view' && entry.type !== 'trigger')
+
+  if (options.crossTableTrigger)
+    schema.push({
+      type: 'trigger',
+      name: 'cross_table_trigger',
+      tbl_name: 'parent',
+      sql: 'CREATE TRIGGER cross_table_trigger AFTER UPDATE ON parent BEGIN UPDATE child SET pa = new.id; END',
+    })
+
+  applySqliteSchemaClauses(options, schema)
+
+  return schema
 }
 
 /**
@@ -833,28 +833,6 @@ function fixtureIndexList(p: readonly unknown[], options: FixtureOptions): unkno
 }
 
 /**
- * Builds native index-member rows for the requested index and test variation.
- *
- * @param p - Parameters supplied to the native fixture SQL call.
- * @param options - Fixture controls for outcomes, observed calls, and failure
- *   scenarios.
- *
- * @returns Native index-member rows for the requested index and test variation.
- */
-function fixtureIndexInfo(p: readonly unknown[], options: FixtureOptions): unknown[] {
-  const name = p[0]
-
-  if (name === options.quotedIndexName) return structuredClone(quotedIndexInfoRows)
-
-  return structuredClone(
-    typeof name === 'string'
-      ? ((Object.hasOwn(indexInfoRows, name) ? indexInfoRows[name] : undefined) ??
-          defaultIndexInfoRows)
-      : defaultIndexInfoRows,
-  )
-}
-
-/**
  * Injects malformed column and foreign-key fields into otherwise valid native
  * observations.
  *
@@ -931,6 +909,65 @@ function malformedMemberRows(
 }
 
 /**
+ * Injects conflicting relation names, kinds, and definitions into native schema
+ * observations.
+ *
+ * @param options - Fixture controls for outcomes, observed calls, and failure
+ *   scenarios.
+ * @param query - Compiled SQL and ordered parameter bindings for the current physical
+ *   call.
+ * @param rows - Ordered native observations or result rows to process.
+ *
+ * @returns Native rows after injecting schema inventory conflicts.
+ */
+function malformedSchemaRows(
+  options: FixtureOptions,
+  query: { sql: string; params: readonly unknown[] },
+  rows: unknown[],
+) {
+  if (
+    options.malformed === 'schema-case-duplicate' &&
+    query.sql.includes('sqlite_schema')
+  )
+    rows = [
+      ...rows,
+      {
+        type: 'table',
+        name: 'PARENT',
+        tbl_name: 'PARENT',
+        sql: 'CREATE TABLE PARENT(id INTEGER)',
+      },
+    ]
+
+  if (options.malformed === 'schema-unknown-type' && query.sql.includes('sqlite_schema'))
+    rows = rows.map((row, index) =>
+      index === 0 ? { ...(row as Record<string, unknown>), type: 'mystery' } : row,
+    )
+
+  if (
+    options.malformed === 'schema-relation-name-mismatch' &&
+    query.sql.includes('sqlite_schema')
+  )
+    rows = rows.map((row) =>
+      (row as Record<string, unknown>).name === 'parent'
+        ? { ...(row as Record<string, unknown>), tbl_name: 'other' }
+        : row,
+    )
+
+  if (
+    options.malformed === 'schema-view-type-mismatch' &&
+    query.sql.includes('sqlite_schema')
+  )
+    rows = rows.map((row) =>
+      (row as Record<string, unknown>).name === 'v'
+        ? { ...(row as Record<string, unknown>), type: 'table' }
+        : row,
+    )
+
+  return rows
+}
+
+/**
  * Injects malformed database, relation, or member evidence for fail-closed catalog
  * tests.
  *
@@ -993,60 +1030,46 @@ function malformedFixtureRows(
 }
 
 /**
- * Injects conflicting relation names, kinds, and definitions into native schema
- * observations.
+ * Injects schema and index-list disagreements into native index inventory.
  *
  * @param options - Fixture controls for outcomes, observed calls, and failure
  *   scenarios.
  * @param query - Compiled SQL and ordered parameter bindings for the current physical
  *   call.
+ * @param p - Parameters supplied to the native fixture SQL call.
  * @param rows - Ordered native observations or result rows to process.
  *
- * @returns Native rows after injecting schema inventory conflicts.
+ * @returns Native rows after injecting index inventory disagreements.
  */
-function malformedSchemaRows(
+function malformedIndexInventory(
   options: FixtureOptions,
   query: { sql: string; params: readonly unknown[] },
+  p: readonly unknown[],
   rows: unknown[],
 ) {
   if (
-    options.malformed === 'schema-case-duplicate' &&
+    options.malformed === 'missing-index-schema' &&
+    query.sql.includes('index_list') &&
+    p[0] === 'parent'
+  )
+    rows = [
+      ...rows,
+      { seq: 7, name: 'missing_schema_idx', unique: 0, origin: 'c', partial: 0 },
+    ]
+
+  if (
+    options.malformed === 'schema-index-missing-list' &&
     query.sql.includes('sqlite_schema')
   )
     rows = [
       ...rows,
       {
-        type: 'table',
-        name: 'PARENT',
-        tbl_name: 'PARENT',
-        sql: 'CREATE TABLE PARENT(id INTEGER)',
+        type: 'index',
+        name: 'missing_list_idx',
+        tbl_name: 'parent',
+        sql: 'CREATE INDEX missing_list_idx ON parent(v)',
       },
     ]
-
-  if (options.malformed === 'schema-unknown-type' && query.sql.includes('sqlite_schema'))
-    rows = rows.map((row, index) =>
-      index === 0 ? { ...(row as Record<string, unknown>), type: 'mystery' } : row,
-    )
-
-  if (
-    options.malformed === 'schema-relation-name-mismatch' &&
-    query.sql.includes('sqlite_schema')
-  )
-    rows = rows.map((row) =>
-      (row as Record<string, unknown>).name === 'parent'
-        ? { ...(row as Record<string, unknown>), tbl_name: 'other' }
-        : row,
-    )
-
-  if (
-    options.malformed === 'schema-view-type-mismatch' &&
-    query.sql.includes('sqlite_schema')
-  )
-    rows = rows.map((row) =>
-      (row as Record<string, unknown>).name === 'v'
-        ? { ...(row as Record<string, unknown>), type: 'table' }
-        : row,
-    )
 
   return rows
 }
@@ -1107,51 +1130,6 @@ function malformedIndexDetails(
 }
 
 /**
- * Injects schema and index-list disagreements into native index inventory.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure
- *   scenarios.
- * @param query - Compiled SQL and ordered parameter bindings for the current physical
- *   call.
- * @param p - Parameters supplied to the native fixture SQL call.
- * @param rows - Ordered native observations or result rows to process.
- *
- * @returns Native rows after injecting index inventory disagreements.
- */
-function malformedIndexInventory(
-  options: FixtureOptions,
-  query: { sql: string; params: readonly unknown[] },
-  p: readonly unknown[],
-  rows: unknown[],
-) {
-  if (
-    options.malformed === 'missing-index-schema' &&
-    query.sql.includes('index_list') &&
-    p[0] === 'parent'
-  )
-    rows = [
-      ...rows,
-      { seq: 7, name: 'missing_schema_idx', unique: 0, origin: 'c', partial: 0 },
-    ]
-
-  if (
-    options.malformed === 'schema-index-missing-list' &&
-    query.sql.includes('sqlite_schema')
-  )
-    rows = [
-      ...rows,
-      {
-        type: 'index',
-        name: 'missing_list_idx',
-        tbl_name: 'parent',
-        sql: 'CREATE INDEX missing_list_idx ON parent(v)',
-      },
-    ]
-
-  return rows
-}
-
-/**
  * Injects invalid index flags, origins, or member fields into native observations.
  *
  * @param rows - Ordered native observations or result rows to process.
@@ -1196,32 +1174,6 @@ function malformedIndexRows(
     )
 
   return malformedIndexDetails(rows, query, options)
-}
-
-/**
- * Creates a catalog executor with controlled native rows, ordering, malformed evidence,
- * and race behavior.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure
- *   scenarios.
- *
- * @returns A catalog executor with controlled native rows, ordering, malformed evidence,
- *   and race behavior.
- */
-function fixtureExecutor(options: FixtureOptions = {}): CatalogExecutor {
-  const tables = fixtureTableRows(options)
-
-  const schema = fixtureSchemaRows(options)
-
-  const xinfo = fixtureColumnRows(options)
-
-  const calls = new Map<string, number>()
-  return {
-    // oxlint-disable-next-line complexity
-    /** Executes fixture SQL with the configured native observations. */
-    execute: (query) =>
-      executeSqliteFixture(query, options, tables, schema, xinfo, calls),
-  }
 }
 
 /**
@@ -1409,46 +1361,25 @@ const defaultIndexInfoRows = [
   },
 ]
 
-/** Checks stable errors for malformed native rows and duplicate SQLite identity keys. */
-async function assertMalformedSqliteIdentityRows() {
-  expectUnknownMetadata(
-    await sqliteCatalog.introspectCatalog(
-      fixtureExecutor({ malformed: 'database-wrong-type' }),
-      request,
-    ),
-    '"name" must be a non-empty string',
-  )
+/**
+ * Builds native index-member rows for the requested index and test variation.
+ *
+ * @param p - Parameters supplied to the native fixture SQL call.
+ * @param options - Fixture controls for outcomes, observed calls, and failure
+ *   scenarios.
+ *
+ * @returns Native index-member rows for the requested index and test variation.
+ */
+function fixtureIndexInfo(p: readonly unknown[], options: FixtureOptions): unknown[] {
+  const name = p[0]
 
-  expectUnknownMetadata(
-    await sqliteCatalog.introspectCatalog(
-      fixtureExecutor({ malformed: 'xinfo-missing-name' }),
-      request,
-    ),
-    '"name" must be a non-empty string',
-  )
+  if (name === options.quotedIndexName) return structuredClone(quotedIndexInfoRows)
 
-  expectUnknownMetadata(
-    await sqliteCatalog.introspectCatalog(
-      fixtureExecutor({ malformed: 'fk-wrong-target' }),
-      request,
-    ),
-    '"to" must be a string or null',
-  )
-
-  expectUnknownMetadata(
-    await sqliteCatalog.introspectCatalog(
-      fixtureExecutor({ malformed: 'schema-case-duplicate' }),
-      request,
-    ),
-    'Duplicate SQLite sqlite_schema relation name',
-  )
-
-  expectUnknownMetadata(
-    await sqliteCatalog.introspectCatalog(
-      fixtureExecutor({ malformed: 'table-case-duplicate' }),
-      request,
-    ),
-    'Duplicate SQLite table_list relation',
+  return structuredClone(
+    typeof name === 'string'
+      ? ((Object.hasOwn(indexInfoRows, name) ? indexInfoRows[name] : undefined) ??
+          defaultIndexInfoRows)
+      : defaultIndexInfoRows,
   )
 }
 
@@ -1580,110 +1511,6 @@ function assertParentKeysAndIndexes(s: CatalogSnapshot) {
 }
 
 /**
- * Creates catalog observations whose requested row order can be reversed.
- *
- * @param reverse - Whether fixture rows should reverse their order to test canonical
- *   normalization.
- *
- * @returns Catalog observations whose requested row order can be reversed.
- */
-function executeSqliteCatalogFixture(reverse: boolean): CatalogExecutor {
-  const fixture = fixtureExecutor({ reverse })
-
-  return {
-    /** Executes fixture SQL with the configured native observations. */
-    execute: async (query) => {
-      if (query.sql.includes('sqlite_schema')) {
-        const rows = await fixture.execute(query)
-        return rows.map((row) =>
-          (row as { name?: string }).name === 'child'
-            ? {
-                ...(row as Record<string, unknown>),
-                sql: 'CREATE TABLE child(id INTEGER PRIMARY KEY, pa INTEGER, pb INTEGER, FOREIGN KEY(pa) REFERENCES parent(id) ON DELETE CASCADE, FOREIGN KEY(pa) REFERENCES parent(v) ON UPDATE RESTRICT ON DELETE SET NULL)',
-              }
-            : row,
-        )
-      }
-
-      if (query.sql.includes('foreign_key_list') && query.params[0] === 'child') {
-        const rows = structuredClone(executeSqliteCatalogFixtureRows)
-
-        return reverse ? rows.reverse() : rows
-      }
-
-      return fixture.execute(query)
-    },
-  }
-}
-
-// oxlint-disable-next-line complexity
-/**
- * Dispatches native SQLite catalog queries and applies configured races or
- * malformed-row variations.
- *
- * @param query - Compiled SQL and ordered parameter bindings for the current physical
- *   call.
- * @param options - Fixture controls for outcomes, observed calls, and failure
- *   scenarios.
- * @param tables - Observed table definitions used to build fixture catalog evidence.
- * @param schema - Valibot schema used to read validation, storage, and metadata facts.
- * @param xinfo - Native table-column observations indexed by table name.
- * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
- *
- * @returns Native catalog rows with configured races and malformed observations.
- */
-async function executeSqliteFixture(
-  query: Parameters<CatalogExecutor['execute']>[0],
-  options: FixtureOptions,
-  tables: unknown[],
-  schema: unknown[],
-  xinfo: ReturnType<typeof fixtureColumnRows>,
-  calls: Map<string, number>,
-): Promise<unknown[]> {
-  const p = query.params
-  let rows: unknown[] = readSqliteFixtureRows(query, options, tables, schema, xinfo, p)
-
-  if (options.simpleForeignKey && query.sql.includes('foreign_key_list'))
-    rows =
-      p[0] === 'child'
-        ? [
-            {
-              id: 0,
-              seq: 0,
-              table: 'parent',
-              from: 'pa',
-              to: 'id',
-              on_update: 'CASCADE',
-              on_delete: 'SET NULL',
-              match: 'NONE',
-            },
-          ]
-        : []
-
-  const key = query.sql + JSON.stringify(query.params)
-  const count = (calls.get(key) ?? 0) + 1
-  calls.set(key, count)
-
-  rows = applyRichUniqueIndexRows(options, query, p, rows)
-
-  rows = malformedIndexRows(rows, query, options)
-
-  if (options.race && count > 1 && query.sql.includes(options.race))
-    rows = [
-      ...rows,
-      ...(rows[0]
-        ? [{ ...(rows[0] as Record<string, unknown>), name: 'race_added' }]
-        : []),
-    ]
-
-  rows = malformedFixtureRows(rows, query, options)
-
-  if (options.reverse) rows = rows.slice().reverse()
-
-  return rows
-}
-
-/**
  * Injects richer native unique-index semantics into the selected fixture query result.
  *
  * @param options - Fixture controls for outcomes, observed calls, and failure
@@ -1759,6 +1586,179 @@ function readSqliteFixtureRows(
                     ? structuredClone(executeSqliteFixtureData)
                     : []
                   : []
+}
+
+// oxlint-disable-next-line complexity
+/**
+ * Dispatches native SQLite catalog queries and applies configured races or
+ * malformed-row variations.
+ *
+ * @param query - Compiled SQL and ordered parameter bindings for the current physical
+ *   call.
+ * @param options - Fixture controls for outcomes, observed calls, and failure
+ *   scenarios.
+ * @param tables - Observed table definitions used to build fixture catalog evidence.
+ * @param schema - Valibot schema used to read validation, storage, and metadata facts.
+ * @param xinfo - Native table-column observations indexed by table name.
+ * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
+ *
+ * @returns Native catalog rows with configured races and malformed observations.
+ */
+async function executeSqliteFixture(
+  query: Parameters<CatalogExecutor['execute']>[0],
+  options: FixtureOptions,
+  tables: unknown[],
+  schema: unknown[],
+  xinfo: ReturnType<typeof fixtureColumnRows>,
+  calls: Map<string, number>,
+): Promise<unknown[]> {
+  const p = query.params
+  let rows: unknown[] = readSqliteFixtureRows(query, options, tables, schema, xinfo, p)
+
+  if (options.simpleForeignKey && query.sql.includes('foreign_key_list'))
+    rows =
+      p[0] === 'child'
+        ? [
+            {
+              id: 0,
+              seq: 0,
+              table: 'parent',
+              from: 'pa',
+              to: 'id',
+              on_update: 'CASCADE',
+              on_delete: 'SET NULL',
+              match: 'NONE',
+            },
+          ]
+        : []
+
+  const key = query.sql + JSON.stringify(query.params)
+  const count = (calls.get(key) ?? 0) + 1
+  calls.set(key, count)
+
+  rows = applyRichUniqueIndexRows(options, query, p, rows)
+
+  rows = malformedIndexRows(rows, query, options)
+
+  if (options.race && count > 1 && query.sql.includes(options.race))
+    rows = [
+      ...rows,
+      ...(rows[0]
+        ? [{ ...(rows[0] as Record<string, unknown>), name: 'race_added' }]
+        : []),
+    ]
+
+  rows = malformedFixtureRows(rows, query, options)
+
+  if (options.reverse) rows = rows.slice().reverse()
+
+  return rows
+}
+
+/**
+ * Creates a catalog executor with controlled native rows, ordering, malformed evidence,
+ * and race behavior.
+ *
+ * @param options - Fixture controls for outcomes, observed calls, and failure
+ *   scenarios.
+ *
+ * @returns A catalog executor with controlled native rows, ordering, malformed evidence,
+ *   and race behavior.
+ */
+function fixtureExecutor(options: FixtureOptions = {}): CatalogExecutor {
+  const tables = fixtureTableRows(options)
+
+  const schema = fixtureSchemaRows(options)
+
+  const xinfo = fixtureColumnRows(options)
+
+  const calls = new Map<string, number>()
+  return {
+    // oxlint-disable-next-line complexity
+    /** Executes fixture SQL with the configured native observations. */
+    execute: (query) =>
+      executeSqliteFixture(query, options, tables, schema, xinfo, calls),
+  }
+}
+
+/** Checks stable errors for malformed native rows and duplicate SQLite identity keys. */
+async function assertMalformedSqliteIdentityRows() {
+  expectUnknownMetadata(
+    await sqliteCatalog.introspectCatalog(
+      fixtureExecutor({ malformed: 'database-wrong-type' }),
+      request,
+    ),
+    '"name" must be a non-empty string',
+  )
+
+  expectUnknownMetadata(
+    await sqliteCatalog.introspectCatalog(
+      fixtureExecutor({ malformed: 'xinfo-missing-name' }),
+      request,
+    ),
+    '"name" must be a non-empty string',
+  )
+
+  expectUnknownMetadata(
+    await sqliteCatalog.introspectCatalog(
+      fixtureExecutor({ malformed: 'fk-wrong-target' }),
+      request,
+    ),
+    '"to" must be a string or null',
+  )
+
+  expectUnknownMetadata(
+    await sqliteCatalog.introspectCatalog(
+      fixtureExecutor({ malformed: 'schema-case-duplicate' }),
+      request,
+    ),
+    'Duplicate SQLite sqlite_schema relation name',
+  )
+
+  expectUnknownMetadata(
+    await sqliteCatalog.introspectCatalog(
+      fixtureExecutor({ malformed: 'table-case-duplicate' }),
+      request,
+    ),
+    'Duplicate SQLite table_list relation',
+  )
+}
+
+/**
+ * Creates catalog observations whose requested row order can be reversed.
+ *
+ * @param reverse - Whether fixture rows should reverse their order to test canonical
+ *   normalization.
+ *
+ * @returns Catalog observations whose requested row order can be reversed.
+ */
+function executeSqliteCatalogFixture(reverse: boolean): CatalogExecutor {
+  const fixture = fixtureExecutor({ reverse })
+
+  return {
+    /** Executes fixture SQL with the configured native observations. */
+    execute: async (query) => {
+      if (query.sql.includes('sqlite_schema')) {
+        const rows = await fixture.execute(query)
+        return rows.map((row) =>
+          (row as { name?: string }).name === 'child'
+            ? {
+                ...(row as Record<string, unknown>),
+                sql: 'CREATE TABLE child(id INTEGER PRIMARY KEY, pa INTEGER, pb INTEGER, FOREIGN KEY(pa) REFERENCES parent(id) ON DELETE CASCADE, FOREIGN KEY(pa) REFERENCES parent(v) ON UPDATE RESTRICT ON DELETE SET NULL)',
+              }
+            : row,
+        )
+      }
+
+      if (query.sql.includes('foreign_key_list') && query.params[0] === 'child') {
+        const rows = structuredClone(executeSqliteCatalogFixtureRows)
+
+        return reverse ? rows.reverse() : rows
+      }
+
+      return fixture.execute(query)
+    },
+  }
 }
 
 /**

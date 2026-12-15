@@ -29,42 +29,6 @@ type TableGroup = {
   steps: { step: MigrationStep; index: number }[]
 }
 
-/** Applies one semantic column operation to the retained table definition. */
-function applyColumn(definition: SqliteTableDefinition, step: MigrationStep): void {
-  if (step.target.kind !== 'column') return
-
-  const name = step.target.column.spelling
-  const column = definition.columns.find((candidate) => sameName(candidate.name, name))
-
-  if (!column)
-    throw capabilityError(
-      `SQLite column ${quoteSqliteIdentifier(name)} has no observed definition`,
-    )
-
-  if (step.kind === 'alter_column_type') changeType(column, step.dataType)
-  if (step.kind === 'set_not_null') column.notNull = true
-
-  if (step.kind === 'drop_not_null') {
-    if (column.rowidAlias)
-      throw capabilityError('SQLite rowid aliases cannot become nullable')
-
-    column.notNull = false
-  }
-
-  if (step.kind === 'add_unique_constraint') definition.unique.push([name])
-
-  if (step.kind === 'add_foreign_key')
-    definition.foreignKeys.push({
-      columns: [name],
-      relation: step.references.relation,
-      referencedColumns: [step.references.column.spelling],
-      onDelete: step.references.onDelete ?? 'no action',
-      onUpdate: step.references.onUpdate ?? 'no action',
-    })
-
-  if (step.kind === 'drop_column') removeColumn(definition, name)
-}
-
 /** Permits only SQLite affinity changes that preserve all possible stored values. */
 function changeType(column: SqliteColumnDefinition, desired: string): void {
   const from = normalizeSqliteDataType(column.dataType)
@@ -106,6 +70,80 @@ function removeColumn(definition: SqliteTableDefinition, name: string): void {
   definition.foreignKeys = definition.foreignKeys.filter((key) => !touches(key.columns))
 }
 
+/** Applies one semantic column operation to the retained table definition. */
+function applyColumn(definition: SqliteTableDefinition, step: MigrationStep): void {
+  if (step.target.kind !== 'column') return
+
+  const name = step.target.column.spelling
+  const column = definition.columns.find((candidate) => sameName(candidate.name, name))
+
+  if (!column)
+    throw capabilityError(
+      `SQLite column ${quoteSqliteIdentifier(name)} has no observed definition`,
+    )
+
+  if (step.kind === 'alter_column_type') changeType(column, step.dataType)
+  if (step.kind === 'set_not_null') column.notNull = true
+
+  if (step.kind === 'drop_not_null') {
+    if (column.rowidAlias)
+      throw capabilityError('SQLite rowid aliases cannot become nullable')
+
+    column.notNull = false
+  }
+
+  if (step.kind === 'add_unique_constraint') definition.unique.push([name])
+
+  if (step.kind === 'add_foreign_key')
+    definition.foreignKeys.push({
+      columns: [name],
+      relation: step.references.relation,
+      referencedColumns: [step.references.column.spelling],
+      onDelete: step.references.onDelete ?? 'no action',
+      onUpdate: step.references.onUpdate ?? 'no action',
+    })
+
+  if (step.kind === 'drop_column') removeColumn(definition, name)
+}
+
+/** Reads a newly added desired column and rejects required-column backfills. */
+function desiredColumnForAddition(column: LoweredDesiredColumn): SqliteColumnDefinition {
+  const result = desiredColumn(column, [])
+  const normalized =
+    result.defaultSql === undefined
+      ? undefined
+      : normalizeSqliteDefaultExpression(result.defaultSql)
+
+  if (
+    result.notNull &&
+    (normalized === undefined ||
+      normalized.toLowerCase() === 'null' ||
+      !literalDefault(normalized))
+  )
+    throw capabilityError('SQLite required-column backfill is unsupported')
+
+  return result
+}
+
+/** Adds one registered column and its unique constraint to a final retained definition. */
+function addColumn(
+  definition: SqliteTableDefinition,
+  step: Extract<MigrationStep, { kind: 'add_column' }>,
+  desired: LoweredDesiredTable | undefined,
+): void {
+  const column = desired?.columns.find(
+    (candidate) =>
+      candidate.identifier.comparisonKey === step.target.column.comparisonKey,
+  )
+
+  if (!column)
+    throw capabilityError('SQLite ADD COLUMN lacks a registered desired column')
+
+  definition.columns.push(desiredColumnForAddition(column))
+
+  if (column.unique) definition.unique.push([column.identifier.spelling])
+}
+
 /** Merges touching additions and explicit drops into one complete retained definition. */
 function finalDefinition(
   planned: PlannedMigration,
@@ -133,44 +171,6 @@ function finalDefinition(
   }
 
   return definition
-}
-
-/** Adds one registered column and its unique constraint to a final retained definition. */
-function addColumn(
-  definition: SqliteTableDefinition,
-  step: Extract<MigrationStep, { kind: 'add_column' }>,
-  desired: LoweredDesiredTable | undefined,
-): void {
-  const column = desired?.columns.find(
-    (candidate) =>
-      candidate.identifier.comparisonKey === step.target.column.comparisonKey,
-  )
-
-  if (!column)
-    throw capabilityError('SQLite ADD COLUMN lacks a registered desired column')
-
-  definition.columns.push(desiredColumnForAddition(column))
-
-  if (column.unique) definition.unique.push([column.identifier.spelling])
-}
-
-/** Reads a newly added desired column and rejects required-column backfills. */
-function desiredColumnForAddition(column: LoweredDesiredColumn): SqliteColumnDefinition {
-  const result = desiredColumn(column, [])
-  const normalized =
-    result.defaultSql === undefined
-      ? undefined
-      : normalizeSqliteDefaultExpression(result.defaultSql)
-
-  if (
-    result.notNull &&
-    (normalized === undefined ||
-      normalized.toLowerCase() === 'null' ||
-      !literalDefault(normalized))
-  )
-    throw capabilityError('SQLite required-column backfill is unsupported')
-
-  return result
 }
 
 /** Chooses an unshadowed rowid spelling shared by old and replacement definitions. */

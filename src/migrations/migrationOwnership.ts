@@ -257,48 +257,6 @@ function resolveRelationDeclarations(
 }
 
 /**
- * Resolves migration authority once against canonical relation identities.
- *
- * @example
- *   const ownership = resolveMigrationOwnership(schemas, declarations, identities)
- *
- * @param schemas - Registered table handles.
- * @param declarations - Explicit migration ownership declarations.
- * @param identities - Canonical relation identity module.
- */
-function resolveMigrationOwnership(
-  schemas: readonly TableHandle[],
-  declarations: readonly MigrationOwnershipDeclaration[],
-  identities: CanonicalRelationIdentityModule,
-): ResolvedMigrationOwnership {
-  const registered = identities.createRegistry<TableHandle>()
-  const shapes = identities.createRegistry<MigrationRelationShape>()
-  const explicitlyShaped = identities.createRegistry<true>()
-  const absent = identities.createRegistry<true>()
-
-  for (const handle of schemas) {
-    const identity = identities.resolve(relationInput(handle))
-    registered.set(identity, handle)
-    shapes.set(identity, 'complete')
-  }
-
-  const resolvedRelations = resolveRelationDeclarations(declarations, identities)
-
-  applyRelationDeclarations(
-    resolvedRelations,
-    registered,
-    identities,
-    explicitlyShaped,
-    absent,
-    shapes,
-  )
-
-  const completeNamespaces = resolveCompleteNamespaces(declarations, identities)
-
-  return createOwnershipView(shapes, absent, completeNamespaces, resolvedRelations)
-}
-
-/**
  * Exposes resolved relation shapes, absence declarations, and complete namespace
  * ownership.
  *
@@ -455,6 +413,48 @@ function resolveCompleteNamespaces(
   }
 
   return completeNamespaces
+}
+
+/**
+ * Resolves migration authority once against canonical relation identities.
+ *
+ * @example
+ *   const ownership = resolveMigrationOwnership(schemas, declarations, identities)
+ *
+ * @param schemas - Registered table handles.
+ * @param declarations - Explicit migration ownership declarations.
+ * @param identities - Canonical relation identity module.
+ */
+function resolveMigrationOwnership(
+  schemas: readonly TableHandle[],
+  declarations: readonly MigrationOwnershipDeclaration[],
+  identities: CanonicalRelationIdentityModule,
+): ResolvedMigrationOwnership {
+  const registered = identities.createRegistry<TableHandle>()
+  const shapes = identities.createRegistry<MigrationRelationShape>()
+  const explicitlyShaped = identities.createRegistry<true>()
+  const absent = identities.createRegistry<true>()
+
+  for (const handle of schemas) {
+    const identity = identities.resolve(relationInput(handle))
+    registered.set(identity, handle)
+    shapes.set(identity, 'complete')
+  }
+
+  const resolvedRelations = resolveRelationDeclarations(declarations, identities)
+
+  applyRelationDeclarations(
+    resolvedRelations,
+    registered,
+    identities,
+    explicitlyShaped,
+    absent,
+    shapes,
+  )
+
+  const completeNamespaces = resolveCompleteNamespaces(declarations, identities)
+
+  return createOwnershipView(shapes, absent, completeNamespaces, resolvedRelations)
 }
 
 type ResolvedRelationDeclarations = {

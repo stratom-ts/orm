@@ -9,44 +9,14 @@ function isCteRelation(value: unknown): value is CteRelationAst {
   )
 }
 
-/** Emits definitions and the consuming SELECT into the same ordered binding stream. */
-function compileWithSelect(
-  node: SelectAst,
-  compile: (query: SelectAst) => string,
-  quote: (name: string) => string,
-): string {
-  const safe = avoidPhysicalShadowing(node)
+/** Traverses SQL structure only; bound application values are opaque. */
+function contains(value: unknown, matches: (value: unknown) => boolean): boolean {
+  if (matches(value)) return true
+  if (!value || typeof value !== 'object') return false
 
-  if (safe !== node) return compile(safe)
-
-  const definitions = node.with!
-  const names = new Set<string>()
-  const clauses = definitions.map((definition) => {
-    const { name, columns, initial, recursive } = definition
-
-    if (!name.length || name.includes('\0') || names.has(name))
-      throw new QueryError({
-        message: 'CTE definition names must be nonempty and unique',
-      })
-
-    names.add(name)
-
-    if (!columns.length || new Set(columns).size !== columns.length)
-      throw new QueryError({ message: 'CTE output columns must be nonempty and unique' })
-
-    if (recursive) validateRecursiveTerms(definition)
-
-    const left = compile(initial)
-    const body = recursive
-      ? `${left} ${recursive.union === 'distinct' ? 'union' : 'union all'} ${compile(recursive.query)}`
-      : left
-
-    return `${quote(name)} (${columns.map(quote).join(', ')}) as (${body})`
-  })
-
-  const recursive = definitions.some((definition) => definition.recursive)
-  const { with: _, ...body } = node
-  return `with${recursive ? ' recursive' : ''} ${clauses.join(', ')} ${compile(body)}`
+  return Object.entries(value).some(
+    ([key, child]) => key !== 'value' && key !== 'values' && contains(child, matches),
+  )
 }
 
 /** Keeps statement-local names from hiding an unqualified physical source. */
@@ -107,6 +77,15 @@ function avoidPhysicalShadowing(node: SelectAst): SelectAst {
     ...result,
     with: result.with!.map((d) => ({ ...d, name: names.get(d.name) ?? d.name })),
   }
+}
+
+function isSelect(value: unknown): value is SelectAst {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'kind' in value &&
+    value.kind === 'select'
+  )
 }
 
 /** Rejects recursive shapes outside the shared PostgreSQL/SQLite SELECT subset. */
@@ -170,23 +149,44 @@ function validateRecursiveTerms(definition: SelectCteAst): void {
     throw new QueryError({ message: 'Recursive CTE self cannot occur in a subquery' })
 }
 
-function isSelect(value: unknown): value is SelectAst {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'kind' in value &&
-    value.kind === 'select'
-  )
-}
+/** Emits definitions and the consuming SELECT into the same ordered binding stream. */
+function compileWithSelect(
+  node: SelectAst,
+  compile: (query: SelectAst) => string,
+  quote: (name: string) => string,
+): string {
+  const safe = avoidPhysicalShadowing(node)
 
-/** Traverses SQL structure only; bound application values are opaque. */
-function contains(value: unknown, matches: (value: unknown) => boolean): boolean {
-  if (matches(value)) return true
-  if (!value || typeof value !== 'object') return false
+  if (safe !== node) return compile(safe)
 
-  return Object.entries(value).some(
-    ([key, child]) => key !== 'value' && key !== 'values' && contains(child, matches),
-  )
+  const definitions = node.with!
+  const names = new Set<string>()
+  const clauses = definitions.map((definition) => {
+    const { name, columns, initial, recursive } = definition
+
+    if (!name.length || name.includes('\0') || names.has(name))
+      throw new QueryError({
+        message: 'CTE definition names must be nonempty and unique',
+      })
+
+    names.add(name)
+
+    if (!columns.length || new Set(columns).size !== columns.length)
+      throw new QueryError({ message: 'CTE output columns must be nonempty and unique' })
+
+    if (recursive) validateRecursiveTerms(definition)
+
+    const left = compile(initial)
+    const body = recursive
+      ? `${left} ${recursive.union === 'distinct' ? 'union' : 'union all'} ${compile(recursive.query)}`
+      : left
+
+    return `${quote(name)} (${columns.map(quote).join(', ')}) as (${body})`
+  })
+
+  const recursive = definitions.some((definition) => definition.recursive)
+  const { with: _, ...body } = node
+  return `with${recursive ? ' recursive' : ''} ${clauses.join(', ')} ${compile(body)}`
 }
 
 export { compileWithSelect, isCteRelation }

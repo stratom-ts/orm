@@ -45,64 +45,6 @@ const lifecycleMigration: DialectLifecycleContractRuntime['migration'] = {
   expectedPostMigrationState: ['id', 'label', 'note'],
 }
 
-/**
- * Records public lifecycle calls around the real connector and selected production
- * facets.
- */
-function createNativeSqliteLifecycleRuntime(): DialectLifecycleContractRuntime {
-  const connector = nodeSqliteConnector({ name: ':memory:' })
-  const state = {
-    initialized: false,
-    disposed: false,
-    selected: undefined as typeof connector | undefined,
-    params: undefined as readonly unknown[] | undefined,
-  }
-
-  const commands: OperationCommand[] = []
-  const compile = sqliteDialect.operations.compile.bind(sqliteDialect.operations)
-  vi.spyOn(sqliteDialect.operations, 'compile').mockImplementation((command) => {
-    commands.push(command)
-    return compile(command)
-  })
-
-  recordProvider(connector, state)
-  const directPrepare = vi.fn<() => unknown>()
-  const prepare = connector.prepare.bind(connector)
-  vi.spyOn(connector, 'prepare').mockImplementation((sql) => {
-    directPrepare()
-    return prepare(sql)
-  })
-
-  return {
-    dialect: sqliteDialect,
-    registerDialect: false,
-    connector,
-    schemas: [Lifecycle],
-    executeQuery: (database) =>
-      database
-        .from(Lifecycle)
-        .select([Lifecycle.id, Lifecycle.label])
-        .where(Lifecycle.label, 'eq', 'connector-selected')
-        .execute(),
-    operationCommands: commands,
-    selectedConnector: () => state.selected,
-    disposed: () => state.disposed,
-    queryParams: () => state.params,
-    foreignPolicyLeak: () => false,
-    directConnectorMethods: [directPrepare],
-    expected: {
-      queryRows: [{ id: 1, label: 'connector-selected' }],
-      queryParam: 'connector-selected',
-    },
-    postMigrationState: async () =>
-      (await connector.getInstance())
-        .prepare('pragma table_info(lifecycle_records)')
-        .all()
-        .map((row) => row.name),
-    migration: lifecycleMigration,
-  }
-}
-
 type LifecycleState = {
   initialized: boolean
   disposed: boolean
@@ -161,6 +103,64 @@ function recordProvider(
       }
     },
   )
+}
+
+/**
+ * Records public lifecycle calls around the real connector and selected production
+ * facets.
+ */
+function createNativeSqliteLifecycleRuntime(): DialectLifecycleContractRuntime {
+  const connector = nodeSqliteConnector({ name: ':memory:' })
+  const state = {
+    initialized: false,
+    disposed: false,
+    selected: undefined as typeof connector | undefined,
+    params: undefined as readonly unknown[] | undefined,
+  }
+
+  const commands: OperationCommand[] = []
+  const compile = sqliteDialect.operations.compile.bind(sqliteDialect.operations)
+  vi.spyOn(sqliteDialect.operations, 'compile').mockImplementation((command) => {
+    commands.push(command)
+    return compile(command)
+  })
+
+  recordProvider(connector, state)
+  const directPrepare = vi.fn<() => unknown>()
+  const prepare = connector.prepare.bind(connector)
+  vi.spyOn(connector, 'prepare').mockImplementation((sql) => {
+    directPrepare()
+    return prepare(sql)
+  })
+
+  return {
+    dialect: sqliteDialect,
+    registerDialect: false,
+    connector,
+    schemas: [Lifecycle],
+    executeQuery: (database) =>
+      database
+        .from(Lifecycle)
+        .select([Lifecycle.id, Lifecycle.label])
+        .where(Lifecycle.label, 'eq', 'connector-selected')
+        .execute(),
+    operationCommands: commands,
+    selectedConnector: () => state.selected,
+    disposed: () => state.disposed,
+    queryParams: () => state.params,
+    foreignPolicyLeak: () => false,
+    directConnectorMethods: [directPrepare],
+    expected: {
+      queryRows: [{ id: 1, label: 'connector-selected' }],
+      queryParam: 'connector-selected',
+    },
+    postMigrationState: async () =>
+      (await connector.getInstance())
+        .prepare('pragma table_info(lifecycle_records)')
+        .all()
+        .map((row) => row.name),
+    migration: lifecycleMigration,
+  }
 }
 
 /** Adapts native SQLite calls to the reusable semantic session lifecycle. */

@@ -561,12 +561,6 @@ function guardedProgram(): MigrationProgram {
   }
 }
 
-function registerGuardedDropCases() {
-  registerInvalidGuardObservations()
-  registerValidGuardObservation()
-  registerGuardFailures()
-}
-
 function registerInvalidGuardObservations() {
   it.each([
     [[], 'verification_failed'],
@@ -638,6 +632,12 @@ function registerGuardFailures() {
     expect((error as MigrationError).cause).toBe(cause)
     expect(test.calls).not.toContain(statement.sql)
   })
+}
+
+function registerGuardedDropCases() {
+  registerInvalidGuardObservations()
+  registerValidGuardObservation()
+  registerGuardFailures()
 }
 
 describe('SQLite migration runtime', () => {

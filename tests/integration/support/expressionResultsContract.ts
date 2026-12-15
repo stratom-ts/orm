@@ -61,23 +61,6 @@ function aggregateQuery(db: Db) {
     ])
 }
 
-/** Exercises each result contract against native driver values and composed SQL. */
-async function assertExpressionResults(db: Db): Promise<void> {
-  await db.migrate().execute()
-  await assertEmpty(db)
-  await seedRows(db)
-  await assertAggregates(db)
-  await assertLimits(db)
-  await assertAllnull(db)
-  await assertScalar(db)
-  await assertGroups(db)
-  await assertJoins(db)
-  await assertNames(db)
-  await assertStrings(db)
-  await assertCompound(db)
-  await assertClock(db)
-}
-
 async function assertEmpty(db: Db): Promise<void> {
   expect(await aggregateQuery(db).execute()).toEqual([
     { all: 0, titles: 0, min: null, max: null, whole: null, amount: null, big: null },
@@ -377,6 +360,23 @@ async function assertClock(db: Db): Promise<void> {
 
   expect(clock.now).toBeInstanceOf(Date)
   expect(Math.abs(clock.now.getTime() - Date.now())).toBeLessThan(60_000)
+}
+
+/** Exercises each result contract against native driver values and composed SQL. */
+async function assertExpressionResults(db: Db): Promise<void> {
+  await db.migrate().execute()
+  await assertEmpty(db)
+  await seedRows(db)
+  await assertAggregates(db)
+  await assertLimits(db)
+  await assertAllnull(db)
+  await assertScalar(db)
+  await assertGroups(db)
+  await assertJoins(db)
+  await assertNames(db)
+  await assertStrings(db)
+  await assertCompound(db)
+  await assertClock(db)
 }
 
 export { expressionTables, NumericValues, assertExpressionResults }

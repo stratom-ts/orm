@@ -315,6 +315,36 @@ describe('select expressions and aggregates', () => {
   })
 })
 
+/**
+ * Compiles public expression query for the current fixture scenario.
+ *
+ * @param db - Database client exercised by this test scenario.
+ *
+ * @returns Compiled SQL and bound values in emitted order.
+ */
+function compilePublicExpressionQuery(db: Db) {
+  return db
+    .from(Users)
+    .select((b) => [
+      b.as(lower(Users.email), 'normalizedEmail'),
+      b.as(length('email'), 'emailLength'),
+      b.as(now(), 'queriedAt'),
+      b.as(dateTrunc('day', Users.createdAt), 'day'),
+    ])
+    .where((b) =>
+      b.and(
+        neq('email', 'deleted@example.com'),
+        gte(Users.score, 10),
+        lt(Users.score, 100),
+        lte(Users.id, 99),
+      ),
+    )
+    .groupBy([Users.email, Users.score, Users.createdAt])
+    .having((b) => b.gte(Users.score, 1))
+    .orderBy(Users.email)
+    .compile()
+}
+
 describe('select expressions and aggregates: should compile public expression helpers and chained clauses', () => {
   it('should compile public expression helpers and chained clauses', async () => {
     const connector = createMockConnector()
@@ -348,6 +378,28 @@ describe('select expressions and aggregates: should compile public expression he
     }
   })
 })
+
+/**
+ * Builds a fresh bare users table handle for the schema scenario.
+ *
+ * @returns A fresh bare users table handle for the schema scenario.
+ */
+function createBareUsersTable() {
+  return defineTable(
+    'users',
+    {
+      id: pipe(
+        number(),
+        column({
+          physicalType: { postgresql: 'integer' },
+          generation: { kind: 'identity', mode: 'byDefault' },
+        }),
+      ),
+      createdAt: pipe(date(), column({ physicalType: { postgresql: 'timestamptz' } })),
+    },
+    { primaryKey: 'id' },
+  )
+}
 
 describe('select namespace resolution', () => {
   it('should keep omitted PostgreSQL relations unqualified for session namespace resolution', async () => {
@@ -693,6 +745,61 @@ describe('select reference mapping and database guards: rejects omitted-to-publi
   })
 })
 
+/**
+ * Builds a fresh tenant events table handle for the schema scenario.
+ *
+ * @param TenantOwners - Table handle used to exercise tenant owners schema behavior.
+ *
+ * @returns A fresh tenant events table handle for the schema scenario.
+ */
+function createTenantEventsTable(
+  TenantOwners: TableHandle<
+    SchemaWithPipe<
+      readonly [
+        ObjectSchema<
+          {
+            id: SchemaWithPipe<
+              readonly [
+                NumberSchema<undefined>,
+                MetadataAction<
+                  number,
+                  { physicalType: { postgresql: string } } & { kind: 'column' }
+                >,
+              ]
+            >
+          },
+          undefined
+        >,
+        TitleAction<{ id: number }, 'owners'>,
+        MetadataAction<{ id: number }, TableMetadata<'owners'>>,
+      ]
+    >,
+    Readonly<{
+      namespace: readonly [
+        { readonly role: 'database'; readonly spelling: 'appdb' },
+        { readonly role: 'schema'; readonly spelling: 'tenant' },
+      ]
+      relation: 'owners'
+    }>
+  >,
+) {
+  return defineTable(
+    'events',
+    {
+      id: pipe(number(), column({ physicalType: { postgresql: 'integer' } })),
+      ownerId: reference(TenantOwners, 'id'),
+      createdAt: pipe(date(), column({ physicalType: { postgresql: 'timestamptz' } })),
+    },
+    {
+      primaryKey: 'id',
+      namespace: [
+        { role: 'database', spelling: 'appdb' },
+        { role: 'schema', spelling: 'tenant' },
+      ],
+    },
+  )
+}
+
 describe('select reference mapping and database guards: maps and executes database-plus-schema relations on the matching database', () => {
   it('should map and execute database-plus-schema relations on the matching database', async () => {
     const TenantOwners = defineTable(
@@ -821,110 +928,3 @@ describe('select execute terminals', () => {
     await db.close()
   })
 })
-
-/**
- * Compiles public expression query for the current fixture scenario.
- *
- * @param db - Database client exercised by this test scenario.
- *
- * @returns Compiled SQL and bound values in emitted order.
- */
-function compilePublicExpressionQuery(db: Db) {
-  return db
-    .from(Users)
-    .select((b) => [
-      b.as(lower(Users.email), 'normalizedEmail'),
-      b.as(length('email'), 'emailLength'),
-      b.as(now(), 'queriedAt'),
-      b.as(dateTrunc('day', Users.createdAt), 'day'),
-    ])
-    .where((b) =>
-      b.and(
-        neq('email', 'deleted@example.com'),
-        gte(Users.score, 10),
-        lt(Users.score, 100),
-        lte(Users.id, 99),
-      ),
-    )
-    .groupBy([Users.email, Users.score, Users.createdAt])
-    .having((b) => b.gte(Users.score, 1))
-    .orderBy(Users.email)
-    .compile()
-}
-
-/**
- * Builds a fresh tenant events table handle for the schema scenario.
- *
- * @param TenantOwners - Table handle used to exercise tenant owners schema behavior.
- *
- * @returns A fresh tenant events table handle for the schema scenario.
- */
-function createTenantEventsTable(
-  TenantOwners: TableHandle<
-    SchemaWithPipe<
-      readonly [
-        ObjectSchema<
-          {
-            id: SchemaWithPipe<
-              readonly [
-                NumberSchema<undefined>,
-                MetadataAction<
-                  number,
-                  { physicalType: { postgresql: string } } & { kind: 'column' }
-                >,
-              ]
-            >
-          },
-          undefined
-        >,
-        TitleAction<{ id: number }, 'owners'>,
-        MetadataAction<{ id: number }, TableMetadata<'owners'>>,
-      ]
-    >,
-    Readonly<{
-      namespace: readonly [
-        { readonly role: 'database'; readonly spelling: 'appdb' },
-        { readonly role: 'schema'; readonly spelling: 'tenant' },
-      ]
-      relation: 'owners'
-    }>
-  >,
-) {
-  return defineTable(
-    'events',
-    {
-      id: pipe(number(), column({ physicalType: { postgresql: 'integer' } })),
-      ownerId: reference(TenantOwners, 'id'),
-      createdAt: pipe(date(), column({ physicalType: { postgresql: 'timestamptz' } })),
-    },
-    {
-      primaryKey: 'id',
-      namespace: [
-        { role: 'database', spelling: 'appdb' },
-        { role: 'schema', spelling: 'tenant' },
-      ],
-    },
-  )
-}
-
-/**
- * Builds a fresh bare users table handle for the schema scenario.
- *
- * @returns A fresh bare users table handle for the schema scenario.
- */
-function createBareUsersTable() {
-  return defineTable(
-    'users',
-    {
-      id: pipe(
-        number(),
-        column({
-          physicalType: { postgresql: 'integer' },
-          generation: { kind: 'identity', mode: 'byDefault' },
-        }),
-      ),
-      createdAt: pipe(date(), column({ physicalType: { postgresql: 'timestamptz' } })),
-    },
-    { primaryKey: 'id' },
-  )
-}

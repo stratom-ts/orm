@@ -57,6 +57,93 @@ function normalizeQueryStart(sql: string): string {
 }
 
 /**
+ * Reorders PostgreSQL placeholders and binds their values to a db0 statement fixture.
+ *
+ * @param text - Native SQL text observed by the session fixture.
+ * @param params - Mutable bound-value list extended in emitted SQL order.
+ * @param prepare - Callback that supplies a db0 statement for native SQL execution.
+ *
+ * @returns The db0 statement bound in PostgreSQL placeholder occurrence order.
+ */
+function prepareMockNativeStatement(
+  text: string,
+  params: unknown[],
+  prepare: (sql: string) => Statement,
+) {
+  const scan = scanPostgresSql(text)
+  let cursor = 0
+  let db0Sql = ''
+
+  for (const parameter of scan.parameters) {
+    db0Sql += `${text.slice(cursor, parameter.start)}?`
+    cursor = parameter.end
+  }
+
+  db0Sql += text.slice(cursor)
+  const orderedParams =
+    scan.parameters.length === 0
+      ? params
+      : scan.parameters.map((parameter) => params[parameter.index])
+
+  const statement = prepare(db0Sql)
+  const bound =
+    orderedParams.length === 0 ? statement : statement.bind(...(orderedParams as never[]))
+
+  return bound
+}
+
+/**
+ * Translates native query calls into fixture statements while preserving parameters and
+ * cleanup commands.
+ *
+ * @param query - Compiled SQL and ordered parameter bindings for the current physical
+ *   call.
+ * @param values - Ordered values supplied for SQL parameter binding.
+ * @param processID - Native backend identifier used as physical-session evidence.
+ * @param database - Native database identity or spelling used to scope fixture resources.
+ * @param currentSchema - Callback reporting the native client's current writable schema.
+ * @param prepare - Callback that supplies a db0 statement for native SQL execution.
+ *
+ * @returns Native identity rows or the configured statement's result rows.
+ */
+async function executeMockNativeQuery(
+  query: NativeQuery,
+  values: unknown[] = [],
+  processID: number,
+  database: string,
+  currentSchema: string,
+  prepare: (sql: string) => Statement,
+) {
+  const text = typeof query === 'string' ? query : query.text
+  const params = typeof query === 'string' ? values : query.values
+  const signal = typeof query === 'string' ? undefined : query.signal
+
+  if (signal?.aborted) throw new Error('Query cancelled')
+
+  if (text === POSTGRES_OPERATION_IDENTITY_SQL) {
+    return {
+      rows: [{ physicalSession: String(processID), database, schema: currentSchema }],
+    }
+  }
+
+  if (
+    text === POSTGRES_OPERATION_ROLLBACK_SQL ||
+    text === POSTGRES_OPERATION_UNLOCK_SQL
+  ) {
+    return { rows: [] }
+  }
+
+  const bound = prepareMockNativeStatement(text, params, prepare)
+
+  if (/^(?:select|with|show)\b|\breturning\b/i.test(normalizeQueryStart(text))) {
+    return { rows: await bound.all() }
+  }
+
+  await bound.run()
+  return { rows: [] }
+}
+
+/**
  * Creates a native-client fixture with stable backend identity and db0 statement
  * execution.
  *
@@ -122,6 +209,41 @@ function createMockStatement(rows: unknown[] = []): Statement {
 }
 
 /**
+ * Records prepared SQL and bindings while delegating native statement results.
+ *
+ * @param sql - Native fixture SQL.
+ * @param prepared - SQL observations in call order.
+ * @param binds - Parameter observations in binding order.
+ * @param options - Optional statement and row overrides.
+ *
+ * @returns A statement wrapper preserving the configured native results.
+ */
+function prepareRecordedStatement(
+  sql: string,
+  prepared: string[],
+  binds: unknown[][],
+  options: Parameters<typeof createMockPostgresConnector>[0],
+): Statement {
+  prepared.push(sql)
+  const base =
+    options?.onPrepare?.(sql) ?? createMockStatement(options?.rowsBySql?.(sql) ?? [])
+
+  return {
+    /** Binds fixture parameter values and returns the statement for execution. */
+    bind(...params: unknown[]) {
+      binds.push(params)
+      return base.bind(...(params as never[]))
+    },
+    /** Returns the fixture statement rows or its configured rejection. */
+    all: () => base.all(),
+    /** Runs a fixture statement with configured outcomes. */
+    run: () => base.run(),
+    /** Returns the first fixture row, or undefined when no rows exist. */
+    get: () => base.get(),
+  }
+}
+
+/**
  * Creates a native PostgreSQL connector fixture with recorded SQL, bindings, and disposal
  * state.
  *
@@ -176,128 +298,6 @@ function createMockPostgresConnector(options?: {
   }
 
   return connector
-}
-
-/**
- * Translates native query calls into fixture statements while preserving parameters and
- * cleanup commands.
- *
- * @param query - Compiled SQL and ordered parameter bindings for the current physical
- *   call.
- * @param values - Ordered values supplied for SQL parameter binding.
- * @param processID - Native backend identifier used as physical-session evidence.
- * @param database - Native database identity or spelling used to scope fixture resources.
- * @param currentSchema - Callback reporting the native client's current writable schema.
- * @param prepare - Callback that supplies a db0 statement for native SQL execution.
- *
- * @returns Native identity rows or the configured statement's result rows.
- */
-async function executeMockNativeQuery(
-  query: NativeQuery,
-  values: unknown[] = [],
-  processID: number,
-  database: string,
-  currentSchema: string,
-  prepare: (sql: string) => Statement,
-) {
-  const text = typeof query === 'string' ? query : query.text
-  const params = typeof query === 'string' ? values : query.values
-  const signal = typeof query === 'string' ? undefined : query.signal
-
-  if (signal?.aborted) throw new Error('Query cancelled')
-
-  if (text === POSTGRES_OPERATION_IDENTITY_SQL) {
-    return {
-      rows: [{ physicalSession: String(processID), database, schema: currentSchema }],
-    }
-  }
-
-  if (
-    text === POSTGRES_OPERATION_ROLLBACK_SQL ||
-    text === POSTGRES_OPERATION_UNLOCK_SQL
-  ) {
-    return { rows: [] }
-  }
-
-  const bound = prepareMockNativeStatement(text, params, prepare)
-
-  if (/^(?:select|with|show)\b|\breturning\b/i.test(normalizeQueryStart(text))) {
-    return { rows: await bound.all() }
-  }
-
-  await bound.run()
-  return { rows: [] }
-}
-
-/**
- * Reorders PostgreSQL placeholders and binds their values to a db0 statement fixture.
- *
- * @param text - Native SQL text observed by the session fixture.
- * @param params - Mutable bound-value list extended in emitted SQL order.
- * @param prepare - Callback that supplies a db0 statement for native SQL execution.
- *
- * @returns The db0 statement bound in PostgreSQL placeholder occurrence order.
- */
-function prepareMockNativeStatement(
-  text: string,
-  params: unknown[],
-  prepare: (sql: string) => Statement,
-) {
-  const scan = scanPostgresSql(text)
-  let cursor = 0
-  let db0Sql = ''
-
-  for (const parameter of scan.parameters) {
-    db0Sql += `${text.slice(cursor, parameter.start)}?`
-    cursor = parameter.end
-  }
-
-  db0Sql += text.slice(cursor)
-  const orderedParams =
-    scan.parameters.length === 0
-      ? params
-      : scan.parameters.map((parameter) => params[parameter.index])
-
-  const statement = prepare(db0Sql)
-  const bound =
-    orderedParams.length === 0 ? statement : statement.bind(...(orderedParams as never[]))
-
-  return bound
-}
-
-/**
- * Records prepared SQL and bindings while delegating native statement results.
- *
- * @param sql - Native fixture SQL.
- * @param prepared - SQL observations in call order.
- * @param binds - Parameter observations in binding order.
- * @param options - Optional statement and row overrides.
- *
- * @returns A statement wrapper preserving the configured native results.
- */
-function prepareRecordedStatement(
-  sql: string,
-  prepared: string[],
-  binds: unknown[][],
-  options: Parameters<typeof createMockPostgresConnector>[0],
-): Statement {
-  prepared.push(sql)
-  const base =
-    options?.onPrepare?.(sql) ?? createMockStatement(options?.rowsBySql?.(sql) ?? [])
-
-  return {
-    /** Binds fixture parameter values and returns the statement for execution. */
-    bind(...params: unknown[]) {
-      binds.push(params)
-      return base.bind(...(params as never[]))
-    },
-    /** Returns the fixture statement rows or its configured rejection. */
-    all: () => base.all(),
-    /** Runs a fixture statement with configured outcomes. */
-    run: () => base.run(),
-    /** Returns the first fixture row, or undefined when no rows exist. */
-    get: () => base.get(),
-  }
 }
 
 export { createNativePostgresClient, createMockStatement, createMockPostgresConnector }

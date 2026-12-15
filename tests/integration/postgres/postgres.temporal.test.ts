@@ -146,43 +146,6 @@ const Child = defineTable(
   { primaryKey: 'time' },
 )
 
-it('should preserve authored temporal reference precision with native foreign keys and convergent migrations', async () => {
-  await withPostgresDatabase(
-    [Child, Parent],
-    async ({ db, admin, connector, schema }) => {
-      const native = await connector.getInstance()
-      await native.query("set time zone 'Australia/Hobart'")
-      await db.migrate().execute()
-      await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
-      const input = { time: '03:04', local: '2026-01-02T03:04' }
-      const output = { time: '03:04:00', local: '2026-01-02T03:04:00' }
-
-      expect(
-        await db
-          .insert(Parent)
-          .values(input)
-          .returning([Parent.time, Parent.local])
-          .executeTakeFirstOrThrow(),
-      ).toEqual(input)
-
-      expect(
-        await db
-          .insert(Child)
-          .values(input)
-          .returning([Child.time, Child.local])
-          .executeTakeFirstOrThrow(),
-      ).toEqual(output)
-
-      expect(await db.from(Parent).execute()).toEqual([input])
-      expect(await db.from(Child).execute()).toEqual([output])
-      await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
-
-      await assertTemporalReferenceStorage(admin, schema)
-      await assertTemporalReferenceTargets(admin, schema)
-    },
-  )
-})
-
 /** Checks native temporal types and stored values independently of result mapping. */
 async function assertTemporalReferenceStorage(admin: Client, schema: string) {
   const types = await admin.query<{
@@ -244,3 +207,40 @@ async function assertTemporalReferenceTargets(admin: Client, schema: string) {
     },
   ])
 }
+
+it('should preserve authored temporal reference precision with native foreign keys and convergent migrations', async () => {
+  await withPostgresDatabase(
+    [Child, Parent],
+    async ({ db, admin, connector, schema }) => {
+      const native = await connector.getInstance()
+      await native.query("set time zone 'Australia/Hobart'")
+      await db.migrate().execute()
+      await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
+      const input = { time: '03:04', local: '2026-01-02T03:04' }
+      const output = { time: '03:04:00', local: '2026-01-02T03:04:00' }
+
+      expect(
+        await db
+          .insert(Parent)
+          .values(input)
+          .returning([Parent.time, Parent.local])
+          .executeTakeFirstOrThrow(),
+      ).toEqual(input)
+
+      expect(
+        await db
+          .insert(Child)
+          .values(input)
+          .returning([Child.time, Child.local])
+          .executeTakeFirstOrThrow(),
+      ).toEqual(output)
+
+      expect(await db.from(Parent).execute()).toEqual([input])
+      expect(await db.from(Child).execute()).toEqual([output])
+      await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
+
+      await assertTemporalReferenceStorage(admin, schema)
+      await assertTemporalReferenceTargets(admin, schema)
+    },
+  )
+})

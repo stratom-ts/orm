@@ -104,37 +104,6 @@ function nativeReferenceHandles(schema: AnySchema) {
   return { Parent, Child, Grandchild }
 }
 
-/**
- * Builds table handles covering supported PostgreSQL storage, keys, and indexes.
- *
- * @returns Table handles covering supported PostgreSQL storage, keys, and indexes.
- */
-function supportedSchemaHandles() {
-  const Accounts = createAccountsTable()
-  const Memberships = defineTable(
-    'memberships',
-    {
-      accountId: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-      memberId: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-    },
-    { primaryKey: ['accountId', 'memberId'] },
-  )
-
-  const References = defineTable(
-    'references',
-    {
-      id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-      accountCode: reference(Accounts, 'code', {
-        onDelete: 'cascade',
-        onUpdate: 'restrict',
-      }),
-    },
-    { primaryKey: 'id' },
-  )
-
-  return { Accounts, Memberships, References }
-}
-
 /** Creates a UUID-validated target with the selected PostgreSQL storage. */
 function uuidReferenceParent(targetType: string) {
   return defineTable(
@@ -603,52 +572,6 @@ function createPhysicalForwardTable() {
 }
 
 /**
- * Builds a fresh accounts table handle for the schema scenario.
- *
- * @returns A fresh accounts table handle for the schema scenario.
- */
-function createAccountsTable() {
-  return defineTable(
-    'accounts',
-    {
-      id: pipe(
-        number(),
-        column({
-          physicalType: { postgresql: 'integer' },
-          generation: { kind: 'identity', mode: 'byDefault' },
-        }),
-      ),
-      code: pipe(string(), column({ unique: true })),
-      nullableLabel: nullable(string()),
-      literalStatus: pipe(
-        string(),
-        column({ databaseDefault: { kind: 'literal', value: 'ready' } }),
-      ),
-      ...createTemporalAccountColumns(),
-      dialectClock: pipe(
-        string(),
-        column({
-          physicalType: { postgresql: 'timestamptz' },
-          databaseDefault: {
-            kind: 'dialectExpression',
-            dialect: 'postgresql',
-            expression: 'clock_timestamp()',
-          },
-        }),
-      ),
-      sequence: pipe(
-        number(),
-        column({
-          physicalType: { postgresql: 'bigint' },
-          generation: { kind: 'identity', mode: 'always' },
-        }),
-      ),
-    },
-    { primaryKey: 'id' },
-  )
-}
-
-/**
  * Checks rejected dialect tags and unsupported PostgreSQL generation metadata.
  *
  * @param Mismatched - Table handle used to exercise mismatched schema behavior.
@@ -752,6 +675,83 @@ function createTemporalAccountColumns() {
       }),
     ),
   }
+}
+
+/**
+ * Builds a fresh accounts table handle for the schema scenario.
+ *
+ * @returns A fresh accounts table handle for the schema scenario.
+ */
+function createAccountsTable() {
+  return defineTable(
+    'accounts',
+    {
+      id: pipe(
+        number(),
+        column({
+          physicalType: { postgresql: 'integer' },
+          generation: { kind: 'identity', mode: 'byDefault' },
+        }),
+      ),
+      code: pipe(string(), column({ unique: true })),
+      nullableLabel: nullable(string()),
+      literalStatus: pipe(
+        string(),
+        column({ databaseDefault: { kind: 'literal', value: 'ready' } }),
+      ),
+      ...createTemporalAccountColumns(),
+      dialectClock: pipe(
+        string(),
+        column({
+          physicalType: { postgresql: 'timestamptz' },
+          databaseDefault: {
+            kind: 'dialectExpression',
+            dialect: 'postgresql',
+            expression: 'clock_timestamp()',
+          },
+        }),
+      ),
+      sequence: pipe(
+        number(),
+        column({
+          physicalType: { postgresql: 'bigint' },
+          generation: { kind: 'identity', mode: 'always' },
+        }),
+      ),
+    },
+    { primaryKey: 'id' },
+  )
+}
+
+/**
+ * Builds table handles covering supported PostgreSQL storage, keys, and indexes.
+ *
+ * @returns Table handles covering supported PostgreSQL storage, keys, and indexes.
+ */
+function supportedSchemaHandles() {
+  const Accounts = createAccountsTable()
+  const Memberships = defineTable(
+    'memberships',
+    {
+      accountId: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+      memberId: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+    },
+    { primaryKey: ['accountId', 'memberId'] },
+  )
+
+  const References = defineTable(
+    'references',
+    {
+      id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+      accountCode: reference(Accounts, 'code', {
+        onDelete: 'cascade',
+        onUpdate: 'restrict',
+      }),
+    },
+    { primaryKey: 'id' },
+  )
+
+  return { Accounts, Memberships, References }
 }
 
 const registerDesiredSchemaCases13 = () => {

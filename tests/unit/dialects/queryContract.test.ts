@@ -36,6 +36,38 @@ describe('dialect compiler AST invariants', () => {
   })
 })
 
+/**
+ * Builds a fresh ambiguous events table handle for the schema scenario.
+ *
+ * @returns A fresh ambiguous events table handle for the schema scenario.
+ */
+function createAmbiguousEventsTable() {
+  return defineTable(
+    'events',
+    { id: pipe(number(), column({ physicalType: { sqlite: 'integer' } })) },
+    {
+      primaryKey: 'id',
+      namespace: [{ role: 'database', spelling: 'analytics' }],
+    },
+  )
+}
+
+/**
+ * Builds a fresh events table handle for the schema scenario.
+ *
+ * @returns A fresh events table handle for the schema scenario.
+ */
+function createEventsTable() {
+  return defineTable(
+    'events',
+    { id: pipe(number(), column({ physicalType: { sqlite: 'integer' } })) },
+    {
+      primaryKey: 'id',
+      namespace: [{ role: 'database', spelling: 'analytics' }],
+    },
+  )
+}
+
 describe('dialect query contract', () => {
   it('should deliver authored relation intent to the selected query member', () => {
     const Events = createEventsTable()
@@ -178,6 +210,113 @@ describe('dialect query contract: resolves reference types by complete structure
   })
 })
 
+/**
+ * Checks the tagged query error for an ambiguous authored relation reference.
+ *
+ * @param Events - Table handle used to exercise events schema behavior.
+ * @param dialect - Selected dialect's schema, query, and lifecycle operations.
+ * @param DuplicateEvents - Table handle used to exercise duplicate events schema
+ *   behavior.
+ */
+function assertAmbiguousRelationError(
+  Events: ReturnType<typeof createEventsTable>,
+  dialect: Dialect,
+  DuplicateEvents: ReturnType<typeof createEventsTable>,
+) {
+  expect(() =>
+    createTableBuilder({
+      handle: Events,
+      dialect,
+      executor: {
+        /** Executes fixture SQL with the configured native observations. */
+        execute: async () => [],
+
+        /** Runs a fixture statement with configured outcomes. */
+        run: async () => undefined,
+      },
+    })
+      .innerJoin(DuplicateEvents, eq(Events.id, DuplicateEvents.id))
+      .select(() => [
+        {
+          kind: 'column',
+          relation: {
+            namespace: [{ role: 'database', spelling: 'analytics' }],
+            relation: 'events',
+          },
+          column: 'id',
+          alias: 'id',
+        } as const,
+      ])
+      .compile(),
+  ).toThrow(QueryError)
+}
+
+/**
+ * Supplies inert execution methods for query-compilation rejection checks.
+ *
+ * @returns An executor whose queries return no rows and whose statements do nothing.
+ */
+function createEmptyQueryExecutor(): Executor {
+  return {
+    /** Executes fixture SQL with the configured native observations. */
+    execute: async () => [],
+
+    /** Runs a fixture statement with configured outcomes. */
+    run: async () => undefined,
+  }
+}
+
+/**
+ * Checks the tagged query error for an unregistered authored relation reference.
+ *
+ * @param Events - Table handle used to exercise events schema behavior.
+ * @param dialect - Selected dialect's schema, query, and lifecycle operations.
+ */
+function assertMissingRelationError(
+  Events: ReturnType<typeof createEventsTable>,
+  dialect: Dialect,
+) {
+  expect(() =>
+    createTableBuilder({
+      handle: Events,
+      dialect,
+      executor: createEmptyQueryExecutor(),
+    })
+      .select(() => [
+        {
+          kind: 'column',
+          relation: {
+            namespace: [{ role: 'database', spelling: 'missing' }],
+            relation: 'events',
+          },
+          column: 'id',
+          alias: 'id',
+        } as const,
+      ])
+      .compile(),
+  ).toThrow(QueryError)
+
+  expect(() =>
+    createTableBuilder({
+      handle: Events,
+      dialect,
+      executor: createEmptyQueryExecutor(),
+    })
+      .select(() => [
+        {
+          kind: 'column',
+          relation: {
+            namespace: [{ role: 'database', spelling: 'missing' }],
+            relation: 'events',
+          },
+          column: 'id',
+          alias: 'id',
+        } as const,
+      ])
+      .compile(),
+  ).toThrow(/not available in this query/i)
+}
+
 describe('Dialect query relation lookup errors', () => {
   it('should throw tagged errors when semantic relation lookup finds zero matches', () => {
     const Events = defineTable(
@@ -253,142 +392,3 @@ describe('Dialect query relation lookup errors: throws tagged errors when semant
     ).toThrow(/ambiguous in this query/i)
   })
 })
-
-/**
- * Builds a fresh ambiguous events table handle for the schema scenario.
- *
- * @returns A fresh ambiguous events table handle for the schema scenario.
- */
-function createAmbiguousEventsTable() {
-  return defineTable(
-    'events',
-    { id: pipe(number(), column({ physicalType: { sqlite: 'integer' } })) },
-    {
-      primaryKey: 'id',
-      namespace: [{ role: 'database', spelling: 'analytics' }],
-    },
-  )
-}
-
-/**
- * Builds a fresh events table handle for the schema scenario.
- *
- * @returns A fresh events table handle for the schema scenario.
- */
-function createEventsTable() {
-  return defineTable(
-    'events',
-    { id: pipe(number(), column({ physicalType: { sqlite: 'integer' } })) },
-    {
-      primaryKey: 'id',
-      namespace: [{ role: 'database', spelling: 'analytics' }],
-    },
-  )
-}
-
-/**
- * Checks the tagged query error for an ambiguous authored relation reference.
- *
- * @param Events - Table handle used to exercise events schema behavior.
- * @param dialect - Selected dialect's schema, query, and lifecycle operations.
- * @param DuplicateEvents - Table handle used to exercise duplicate events schema
- *   behavior.
- */
-function assertAmbiguousRelationError(
-  Events: ReturnType<typeof createEventsTable>,
-  dialect: Dialect,
-  DuplicateEvents: ReturnType<typeof createEventsTable>,
-) {
-  expect(() =>
-    createTableBuilder({
-      handle: Events,
-      dialect,
-      executor: {
-        /** Executes fixture SQL with the configured native observations. */
-        execute: async () => [],
-
-        /** Runs a fixture statement with configured outcomes. */
-        run: async () => undefined,
-      },
-    })
-      .innerJoin(DuplicateEvents, eq(Events.id, DuplicateEvents.id))
-      .select(() => [
-        {
-          kind: 'column',
-          relation: {
-            namespace: [{ role: 'database', spelling: 'analytics' }],
-            relation: 'events',
-          },
-          column: 'id',
-          alias: 'id',
-        } as const,
-      ])
-      .compile(),
-  ).toThrow(QueryError)
-}
-
-/**
- * Checks the tagged query error for an unregistered authored relation reference.
- *
- * @param Events - Table handle used to exercise events schema behavior.
- * @param dialect - Selected dialect's schema, query, and lifecycle operations.
- */
-function assertMissingRelationError(
-  Events: ReturnType<typeof createEventsTable>,
-  dialect: Dialect,
-) {
-  expect(() =>
-    createTableBuilder({
-      handle: Events,
-      dialect,
-      executor: createEmptyQueryExecutor(),
-    })
-      .select(() => [
-        {
-          kind: 'column',
-          relation: {
-            namespace: [{ role: 'database', spelling: 'missing' }],
-            relation: 'events',
-          },
-          column: 'id',
-          alias: 'id',
-        } as const,
-      ])
-      .compile(),
-  ).toThrow(QueryError)
-
-  expect(() =>
-    createTableBuilder({
-      handle: Events,
-      dialect,
-      executor: createEmptyQueryExecutor(),
-    })
-      .select(() => [
-        {
-          kind: 'column',
-          relation: {
-            namespace: [{ role: 'database', spelling: 'missing' }],
-            relation: 'events',
-          },
-          column: 'id',
-          alias: 'id',
-        } as const,
-      ])
-      .compile(),
-  ).toThrow(/not available in this query/i)
-}
-
-/**
- * Supplies inert execution methods for query-compilation rejection checks.
- *
- * @returns An executor whose queries return no rows and whose statements do nothing.
- */
-function createEmptyQueryExecutor(): Executor {
-  return {
-    /** Executes fixture SQL with the configured native observations. */
-    execute: async () => [],
-
-    /** Runs a fixture statement with configured outcomes. */
-    run: async () => undefined,
-  }
-}

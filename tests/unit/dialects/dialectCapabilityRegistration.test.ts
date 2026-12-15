@@ -265,6 +265,41 @@ describe('Dialect contract capability registration: rejects an omitted declared 
   })
 })
 
+/**
+ * Checks unsupported capability registration in the current test scenario.
+ *
+ * @param capabilities - Explicit supported, unsupported, or unavailable evidence for each
+ *   contract capability.
+ * @param unsupportedInput - Input used to verify explicit unsupported-capability
+ *   behavior.
+ * @param facet - Dialect facet whose capability or invocation is inspected.
+ * @param supportedComposite - Composite fixture capabilities expected to remain
+ *   supported.
+ */
+function assertUnsupportedCapabilityRegistration(
+  capabilities: DialectContractMemberCapabilities,
+  unsupportedInput: { state: 'unsupported'; reason: string },
+  facet: 'query' | 'operationSession',
+  supportedComposite: unknown,
+) {
+  expect(() =>
+    registerDialectContractMember('mismatched member', capabilities, {
+      complete: {
+        identity: unsupportedInput,
+        naming: unsupportedInput,
+        desiredSchema: unsupportedInput,
+        query: unsupportedInput,
+        catalog: unsupportedInput,
+        operationSession: unsupportedInput,
+        coordination: unsupportedInput,
+        migration: unsupportedInput,
+        lifecycle: unsupportedInput,
+        [facet]: supportedComposite,
+      },
+    }),
+  ).toThrow(new RegExp(`shard complete disagrees about ${facet}`, 'i'))
+}
+
 describe('Dialect contract capability registration: rejects a supported %s composite when the manifest declares it unsupported', () => {
   it.each(['query', 'operationSession'] as const)(
     'should reject a supported %s composite when the manifest declares it unsupported',
@@ -379,38 +414,3 @@ describe('Dialect contract capability registration: does not register a scenario
     expect(registered).toEqual([])
   })
 })
-
-/**
- * Checks unsupported capability registration in the current test scenario.
- *
- * @param capabilities - Explicit supported, unsupported, or unavailable evidence for each
- *   contract capability.
- * @param unsupportedInput - Input used to verify explicit unsupported-capability
- *   behavior.
- * @param facet - Dialect facet whose capability or invocation is inspected.
- * @param supportedComposite - Composite fixture capabilities expected to remain
- *   supported.
- */
-function assertUnsupportedCapabilityRegistration(
-  capabilities: DialectContractMemberCapabilities,
-  unsupportedInput: { state: 'unsupported'; reason: string },
-  facet: 'query' | 'operationSession',
-  supportedComposite: unknown,
-) {
-  expect(() =>
-    registerDialectContractMember('mismatched member', capabilities, {
-      complete: {
-        identity: unsupportedInput,
-        naming: unsupportedInput,
-        desiredSchema: unsupportedInput,
-        query: unsupportedInput,
-        catalog: unsupportedInput,
-        operationSession: unsupportedInput,
-        coordination: unsupportedInput,
-        migration: unsupportedInput,
-        lifecycle: unsupportedInput,
-        [facet]: supportedComposite,
-      },
-    }),
-  ).toThrow(new RegExp(`shard complete disagrees about ${facet}`, 'i'))
-}

@@ -320,6 +320,27 @@ async function baselineFixture() {
   return { native, connector: { ...connector, getInstance: () => legacy } }
 }
 
+/**
+ * Closes unreleased baseline work while preserving the first assertion or cleanup
+ * failure.
+ */
+async function closeBaseline(
+  provider: OperationSessionProvider,
+  active: OperationSession | undefined,
+  primary: unknown,
+): Promise<void> {
+  if (active)
+    await active.release('discard').catch((cause: unknown) => {
+      primary ??= cause
+    })
+
+  await provider.close().catch((cause: unknown) => {
+    primary ??= cause
+  })
+
+  if (primary !== undefined) throw primary
+}
+
 it('should prove reuse and roll back external native transactions when modern flags are absent', async () => {
   const { connector, native } = await baselineFixture()
 
@@ -352,27 +373,6 @@ it('should prove reuse and roll back external native transactions when modern fl
     await closeBaseline(provider, active, primary)
   }
 })
-
-/**
- * Closes unreleased baseline work while preserving the first assertion or cleanup
- * failure.
- */
-async function closeBaseline(
-  provider: OperationSessionProvider,
-  active: OperationSession | undefined,
-  primary: unknown,
-): Promise<void> {
-  if (active)
-    await active.release('discard').catch((cause: unknown) => {
-      primary ??= cause
-    })
-
-  await provider.close().catch((cause: unknown) => {
-    primary ??= cause
-  })
-
-  if (primary !== undefined) throw primary
-}
 
 it('should reject a caller transaction when modern flags are absent and discard the instance', async () => {
   const { connector, native } = await baselineFixture()

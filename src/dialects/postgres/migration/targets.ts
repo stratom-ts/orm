@@ -144,65 +144,6 @@ function addColumnStepToAst(
   }
 }
 
-/**
- * Converts one semantic step into its PostgreSQL statement AST.
- *
- * @example
- *   const ast = stepToAst(step, planned)
- *
- * @param step - Semantic migration step to convert.
- * @param planned - Planned migration supplying desired table ASTs.
- */
-function stepToAst(
-  step: MigrationStep,
-  planned: PlannedMigration,
-): PostgresDdlAst | undefined {
-  switch (step.kind) {
-    case 'ensure_namespace': {
-      const ast: PostgresDdlAst = {
-        kind: 'create_schema',
-        schema: schemaFromNamespace(step.target.namespace),
-      }
-
-      return ast
-    }
-    case 'create_table':
-      return createTableStepToAst(step, planned)
-    case 'rename_column':
-      return renameStepToAst(step)
-    case 'add_column':
-      return addColumnStepToAst(step)
-    case 'alter_column_type':
-      return columnAlterationStepToAst(step)
-    case 'add_unique_constraint':
-      return constraintStepToAst(step)
-    case 'add_foreign_key':
-      return constraintStepToAst(step)
-    case 'set_not_null':
-      return columnAlterationStepToAst(step)
-    case 'drop_not_null':
-      return columnAlterationStepToAst(step)
-    case 'create_index':
-      return {
-        kind: 'create_index',
-        ...relationFields(step.target.relation),
-        name: step.target.index.spelling,
-        columns: step.columns.map((column) => column.spelling),
-        unique: step.unique,
-      }
-    case 'drop_column':
-      return columnAlterationStepToAst(step)
-    case 'drop_table':
-      return { kind: 'drop_table', ...relationFields(step.target.relation) }
-    case 'drop_index':
-      return {
-        kind: 'drop_index',
-        ...relationFields(step.target.relation),
-        index: step.target.index.spelling,
-      }
-  }
-}
-
 function renameStepToAst(
   step: Extract<MigrationStep, { kind: 'rename_column' }>,
 ): PostgresDdlAst {
@@ -425,6 +366,65 @@ function columnAlterationStepToAst(
         kind: 'drop_column',
         ...relationFields(step.target.relation),
         column: step.target.column.spelling,
+      }
+  }
+}
+
+/**
+ * Converts one semantic step into its PostgreSQL statement AST.
+ *
+ * @example
+ *   const ast = stepToAst(step, planned)
+ *
+ * @param step - Semantic migration step to convert.
+ * @param planned - Planned migration supplying desired table ASTs.
+ */
+function stepToAst(
+  step: MigrationStep,
+  planned: PlannedMigration,
+): PostgresDdlAst | undefined {
+  switch (step.kind) {
+    case 'ensure_namespace': {
+      const ast: PostgresDdlAst = {
+        kind: 'create_schema',
+        schema: schemaFromNamespace(step.target.namespace),
+      }
+
+      return ast
+    }
+    case 'create_table':
+      return createTableStepToAst(step, planned)
+    case 'rename_column':
+      return renameStepToAst(step)
+    case 'add_column':
+      return addColumnStepToAst(step)
+    case 'alter_column_type':
+      return columnAlterationStepToAst(step)
+    case 'add_unique_constraint':
+      return constraintStepToAst(step)
+    case 'add_foreign_key':
+      return constraintStepToAst(step)
+    case 'set_not_null':
+      return columnAlterationStepToAst(step)
+    case 'drop_not_null':
+      return columnAlterationStepToAst(step)
+    case 'create_index':
+      return {
+        kind: 'create_index',
+        ...relationFields(step.target.relation),
+        name: step.target.index.spelling,
+        columns: step.columns.map((column) => column.spelling),
+        unique: step.unique,
+      }
+    case 'drop_column':
+      return columnAlterationStepToAst(step)
+    case 'drop_table':
+      return { kind: 'drop_table', ...relationFields(step.target.relation) }
+    case 'drop_index':
+      return {
+        kind: 'drop_index',
+        ...relationFields(step.target.relation),
+        index: step.target.index.spelling,
       }
   }
 }

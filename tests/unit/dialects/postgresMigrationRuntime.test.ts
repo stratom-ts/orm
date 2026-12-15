@@ -39,12 +39,6 @@ const guarded = program({
   preconditions: [{ kind: 'column_has_only_nulls', target, sourceStepIndexes: [3] }],
 })
 
-function registerGuardedColumnDropCases() {
-  registerGuardObservationCases()
-  registerGuardLockTimeoutCases()
-  registerGuardFailureCases()
-}
-
 function registerGuardObservationCases() {
   it.each([
     [{ has_data: true }, 'contains_non_null_values'],
@@ -157,6 +151,12 @@ function registerGuardFailureCases() {
 
     expect(runtime.calls).toContain('rollback')
   })
+}
+
+function registerGuardedColumnDropCases() {
+  registerGuardObservationCases()
+  registerGuardLockTimeoutCases()
+  registerGuardFailureCases()
 }
 
 const registerMigrationRuntimeCases2 = () => {
@@ -984,83 +984,6 @@ function registerMigrationRuntimeGroup20() {
   })
 }
 
-describe('PostgreSQL migration runtime', () => {
-  registerGuardedColumnDropCases()
-  registerMigrationRuntimeGroup1()
-  registerMigrationRuntimeGroup2()
-  registerMigrationRuntimeGroup3()
-  registerMigrationRuntimeGroup4()
-  registerMigrationRuntimeGroup5()
-  registerMigrationRuntimeGroup6()
-  registerMigrationRuntimeGroup7()
-  registerMigrationRuntimeGroup8()
-  registerMigrationRuntimeGroup9()
-  registerMigrationRuntimeGroup10()
-  registerMigrationRuntimeGroup11()
-  registerMigrationRuntimeGroup12()
-  registerMigrationRuntimeGroup13()
-  registerMigrationRuntimeGroup14()
-  registerMigrationRuntimeGroup15()
-  registerMigrationRuntimeGroup16()
-  registerMigrationRuntimeGroup17()
-  registerMigrationRuntimeGroup18()
-  registerMigrationRuntimeGroup19()
-  registerMigrationRuntimeGroup20()
-  registerConcurrentSettingCases()
-  registerConcurrentOutcomeCases()
-  registerConcurrentDefectCases()
-  registerMixedOutcomeCases()
-  registerMixedLockCases()
-})
-
-it('should reject an authoritative rename target outside the provisional lock set before DDL', async () => {
-  const runtime = harness()
-  const first = {
-    kind: 'column_rename' as const,
-    target,
-    from: 'old_payload',
-    sourceStepIndexes: [0],
-  }
-
-  const second = {
-    ...first,
-    target: {
-      ...target,
-      relation: { ...relation, relation: { spelling: 'other', comparisonKey: 'other' } },
-    },
-    sourceStepIndexes: [1],
-  }
-
-  const renameActions = [
-    {
-      sourceStepIndexes: [0],
-      transaction: 'required' as const,
-      statements: [
-        { sql: 'alter table events rename column old_payload to payload', params: [] },
-      ] as const,
-    },
-  ]
-
-  runtime.prepare.mockResolvedValueOnce(
-    program({ preconditions: [first], actions: renameActions }),
-  )
-
-  runtime.prepare.mockResolvedValueOnce(
-    program({ preconditions: [first, second], actions: renameActions }),
-  )
-
-  const error = await runtime.execute().catch((cause: unknown) => cause)
-  expect(error).toMatchObject({
-    stage: 'precondition',
-    outcome: 'unchanged',
-    retryable: true,
-  })
-
-  expect(runtime.calls.some((sql) => /^alter table/i.test(sql))).toBe(false)
-  expect(runtime.calls).toContain('lock table "public"."events" in access exclusive mode')
-  expect(runtime.calls).toContain('rollback')
-})
-
 const concurrentTarget = indexTarget('public', 'events', 'events_payload_idx')
 const concurrentAction = {
   transaction: 'forbidden' as const,
@@ -1361,3 +1284,80 @@ function registerMixedLockCases() {
     },
   )
 }
+
+describe('PostgreSQL migration runtime', () => {
+  registerGuardedColumnDropCases()
+  registerMigrationRuntimeGroup1()
+  registerMigrationRuntimeGroup2()
+  registerMigrationRuntimeGroup3()
+  registerMigrationRuntimeGroup4()
+  registerMigrationRuntimeGroup5()
+  registerMigrationRuntimeGroup6()
+  registerMigrationRuntimeGroup7()
+  registerMigrationRuntimeGroup8()
+  registerMigrationRuntimeGroup9()
+  registerMigrationRuntimeGroup10()
+  registerMigrationRuntimeGroup11()
+  registerMigrationRuntimeGroup12()
+  registerMigrationRuntimeGroup13()
+  registerMigrationRuntimeGroup14()
+  registerMigrationRuntimeGroup15()
+  registerMigrationRuntimeGroup16()
+  registerMigrationRuntimeGroup17()
+  registerMigrationRuntimeGroup18()
+  registerMigrationRuntimeGroup19()
+  registerMigrationRuntimeGroup20()
+  registerConcurrentSettingCases()
+  registerConcurrentOutcomeCases()
+  registerConcurrentDefectCases()
+  registerMixedOutcomeCases()
+  registerMixedLockCases()
+})
+
+it('should reject an authoritative rename target outside the provisional lock set before DDL', async () => {
+  const runtime = harness()
+  const first = {
+    kind: 'column_rename' as const,
+    target,
+    from: 'old_payload',
+    sourceStepIndexes: [0],
+  }
+
+  const second = {
+    ...first,
+    target: {
+      ...target,
+      relation: { ...relation, relation: { spelling: 'other', comparisonKey: 'other' } },
+    },
+    sourceStepIndexes: [1],
+  }
+
+  const renameActions = [
+    {
+      sourceStepIndexes: [0],
+      transaction: 'required' as const,
+      statements: [
+        { sql: 'alter table events rename column old_payload to payload', params: [] },
+      ] as const,
+    },
+  ]
+
+  runtime.prepare.mockResolvedValueOnce(
+    program({ preconditions: [first], actions: renameActions }),
+  )
+
+  runtime.prepare.mockResolvedValueOnce(
+    program({ preconditions: [first, second], actions: renameActions }),
+  )
+
+  const error = await runtime.execute().catch((cause: unknown) => cause)
+  expect(error).toMatchObject({
+    stage: 'precondition',
+    outcome: 'unchanged',
+    retryable: true,
+  })
+
+  expect(runtime.calls.some((sql) => /^alter table/i.test(sql))).toBe(false)
+  expect(runtime.calls).toContain('lock table "public"."events" in access exclusive mode')
+  expect(runtime.calls).toContain('rollback')
+})

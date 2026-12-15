@@ -183,106 +183,6 @@ function inferPostgresChoiceType(facts: StorageFacts): SqlDataType {
   return unsupportedChoiceType('choice')
 }
 
-/** Selects PostgreSQL storage from provider-neutral evidence. */
-function inferPostgresColumnTypeFromFacts(facts: StorageFacts): SqlDataType {
-  const inferred = inferEffectivePostgresType(facts)
-
-  if (inferred) return inferred
-
-  const detail =
-    facts.outputState === 'unresolved'
-      ? 'an unresolved transformation'
-      : 'the schema output'
-
-  throw new SchemaError({
-    message: `cannot infer a SQL column type for ${detail}; specify it explicitly with column({ physicalType: { postgresql: ... } })`,
-  })
-}
-
-function inferEffectivePostgresType(facts: StorageFacts): SqlDataType | undefined {
-  if (facts.composite) return inferPostgresCompositeType(facts)
-
-  if (facts.finiteEvidence === 'singleton')
-    return inferPostgresLiteralType(facts.singletonValue)
-
-  if (facts.finiteEvidence === 'choice') return inferPostgresChoiceType(facts)
-
-  switch (facts.outputKind) {
-    case 'string':
-      return (
-        inferPostgresFormatType(facts) ?? inferPostgresStringType(facts.stringConstraints)
-      )
-    case 'number': {
-      return inferPostgresNumberOutputType(facts.numberConstraints)
-    }
-    case 'bigint': {
-      const { minValue, maxValue } = facts.bigintConstraints
-      return minValue !== undefined &&
-        maxValue !== undefined &&
-        minValue >= INT64_MIN &&
-        maxValue <= INT64_MAX
-        ? 'bigint'
-        : 'numeric'
-    }
-    case 'boolean':
-      return 'boolean'
-    case 'date':
-      return 'timestamptz'
-    case 'json':
-      return 'jsonb'
-    case undefined:
-      return undefined
-  }
-}
-
-/** Widens compatible branch storage without changing the output family. */
-function inferPostgresCompositeType(facts: StorageFacts): SqlDataType {
-  const composite = facts.composite!
-  const branches = composite.branches.filter((branch) => !branch.nullOnly)
-  const kind = facts.outputKind
-
-  if (kind === 'json' && facts.jsonOutputCompatible !== true)
-    throw new SchemaError({
-      message:
-        'PostgreSQL JSON composite output is not preserved by JSON serialization; provide column({ physicalType: { postgresql: ... } }) and paired parameter and result mappings',
-    })
-
-  if (
-    !branches.length ||
-    !kind ||
-    (composite.kind === 'intersection' && branches.length !== composite.branches.length)
-  )
-    return unsupportedCompositeType(composite.kind)
-
-  const constrainedBranches =
-    kind === 'number'
-      ? branches.map((branch) => withNumberFacts(branch, facts.numberConstraints))
-      : kind === 'bigint'
-        ? branches.map((branch) => withBigintFacts(branch, facts.bigintConstraints))
-        : branches
-
-  const types = constrainedBranches.map((branch) => inferEffectivePostgresType(branch))
-
-  if (types.some((type) => !type)) return unsupportedCompositeType(composite.kind)
-
-  const storage = types as SqlDataType[]
-  const inferred =
-    kind === 'string'
-      ? inferPostgresCompositeStringType(facts, branches, storage)
-      : kind === 'number'
-        ? inferPostgresCompositeNumberType(constrainedBranches, storage)
-        : kind === 'bigint' &&
-            storage.every((type) => type === 'bigint' || type === 'numeric')
-          ? storage.includes('numeric')
-            ? 'numeric'
-            : 'bigint'
-          : storage.every((type) => type === storage[0])
-            ? storage[0]
-            : undefined
-
-  return inferred ?? unsupportedCompositeType(composite.kind)
-}
-
 function isPostgresTextStorage(type: SqlDataType): boolean {
   return type === 'text' || /^varchar\(\d+\)$/.test(type)
 }
@@ -440,6 +340,110 @@ function withBigintFacts(
   return { ...facts, bigintConstraints }
 }
 
+/** Widens compatible branch storage without changing the output family. */
+function inferPostgresCompositeType(
+  facts: StorageFacts,
+  inferBranch: (branch: StorageFacts) => SqlDataType | undefined,
+): SqlDataType {
+  const composite = facts.composite!
+  const branches = composite.branches.filter((branch) => !branch.nullOnly)
+  const kind = facts.outputKind
+
+  if (kind === 'json' && facts.jsonOutputCompatible !== true)
+    throw new SchemaError({
+      message:
+        'PostgreSQL JSON composite output is not preserved by JSON serialization; provide column({ physicalType: { postgresql: ... } }) and paired parameter and result mappings',
+    })
+
+  if (
+    !branches.length ||
+    !kind ||
+    (composite.kind === 'intersection' && branches.length !== composite.branches.length)
+  )
+    return unsupportedCompositeType(composite.kind)
+
+  const constrainedBranches =
+    kind === 'number'
+      ? branches.map((branch) => withNumberFacts(branch, facts.numberConstraints))
+      : kind === 'bigint'
+        ? branches.map((branch) => withBigintFacts(branch, facts.bigintConstraints))
+        : branches
+
+  const types = constrainedBranches.map(inferBranch)
+
+  if (types.some((type) => !type)) return unsupportedCompositeType(composite.kind)
+
+  const storage = types as SqlDataType[]
+  const inferred =
+    kind === 'string'
+      ? inferPostgresCompositeStringType(facts, branches, storage)
+      : kind === 'number'
+        ? inferPostgresCompositeNumberType(constrainedBranches, storage)
+        : kind === 'bigint' &&
+            storage.every((type) => type === 'bigint' || type === 'numeric')
+          ? storage.includes('numeric')
+            ? 'numeric'
+            : 'bigint'
+          : storage.every((type) => type === storage[0])
+            ? storage[0]
+            : undefined
+
+  return inferred ?? unsupportedCompositeType(composite.kind)
+}
+
+function inferEffectivePostgresType(facts: StorageFacts): SqlDataType | undefined {
+  if (facts.composite)
+    return inferPostgresCompositeType(facts, inferEffectivePostgresType)
+
+  if (facts.finiteEvidence === 'singleton')
+    return inferPostgresLiteralType(facts.singletonValue)
+
+  if (facts.finiteEvidence === 'choice') return inferPostgresChoiceType(facts)
+
+  switch (facts.outputKind) {
+    case 'string':
+      return (
+        inferPostgresFormatType(facts) ?? inferPostgresStringType(facts.stringConstraints)
+      )
+    case 'number': {
+      return inferPostgresNumberOutputType(facts.numberConstraints)
+    }
+    case 'bigint': {
+      const { minValue, maxValue } = facts.bigintConstraints
+      return minValue !== undefined &&
+        maxValue !== undefined &&
+        minValue >= INT64_MIN &&
+        maxValue <= INT64_MAX
+        ? 'bigint'
+        : 'numeric'
+    }
+    case 'boolean':
+      return 'boolean'
+    case 'date':
+      return 'timestamptz'
+    case 'json':
+      return 'jsonb'
+    case undefined:
+      return undefined
+  }
+}
+
+/** Selects PostgreSQL storage from provider-neutral evidence. */
+function inferPostgresColumnTypeFromFacts(facts: StorageFacts): SqlDataType {
+  const inferred = inferEffectivePostgresType(facts)
+
+  if (inferred) return inferred
+
+  const detail =
+    facts.outputState === 'unresolved'
+      ? 'an unresolved transformation'
+      : 'the schema output'
+
+  throw new SchemaError({
+    message: `cannot infer a SQL column type for ${detail}; specify it explicitly with column({ physicalType: { postgresql: ... } })`,
+  })
+}
+
 const BIGINT_OUTPUT_STORAGE = new Set([
   'numeric',
   'decimal',
@@ -506,6 +510,30 @@ function canStoreOutputKind(base: string, kind: StorageFacts['outputKind']): boo
   }
 }
 
+/** Checks whether one proven ISO format matches its native PostgreSQL storage. */
+function matchesTemporalFormatStorage(
+  base: string,
+  formats: StorageFacts['stringFormats'],
+): boolean {
+  return formats.length === 1 && STRING_FORMAT_STORAGE[formats[0]] === base
+}
+
+/** Rejects proven ISO formats stored in a different native temporal type. */
+function assertTemporalFormatStorage(base: string, facts: StorageFacts): void {
+  if (facts.outputKind !== 'string') return
+  if (!TEMPORAL_STORAGE.has(base)) return
+
+  const formats = facts.stringFormats.filter((format) =>
+    TEMPORAL_STORAGE.has(STRING_FORMAT_STORAGE[format]),
+  )
+
+  if (formats.length && !matchesTemporalFormatStorage(base, formats)) {
+    throw new SchemaError({
+      message: `PostgreSQL ISO output formats ${formats.join(', ')} cannot use ${JSON.stringify(base)} storage without changing their value shape or offset. Provide paired column mapParam/mapResult or client mapParamValue/mapResultValue hooks.`,
+    })
+  }
+}
+
 /**
  * Rejects scalar storage whose driver values cannot carry the analyzed output kind.
  *
@@ -533,30 +561,6 @@ function assertPostgresScalarStorage(dataType: string, facts: StorageFacts): voi
   throw new SchemaError({
     message: `PostgreSQL ${kind ?? 'unknown'} schema with ${JSON.stringify(dataType)} requires explicit parameter and result mappings. Provide paired column mapParam/mapResult or client mapParamValue/mapResultValue hooks.`,
   })
-}
-
-/** Rejects proven ISO formats stored in a different native temporal type. */
-function assertTemporalFormatStorage(base: string, facts: StorageFacts): void {
-  if (facts.outputKind !== 'string') return
-  if (!TEMPORAL_STORAGE.has(base)) return
-
-  const formats = facts.stringFormats.filter((format) =>
-    TEMPORAL_STORAGE.has(STRING_FORMAT_STORAGE[format]),
-  )
-
-  if (formats.length && !matchesTemporalFormatStorage(base, formats)) {
-    throw new SchemaError({
-      message: `PostgreSQL ISO output formats ${formats.join(', ')} cannot use ${JSON.stringify(base)} storage without changing their value shape or offset. Provide paired column mapParam/mapResult or client mapParamValue/mapResultValue hooks.`,
-    })
-  }
-}
-
-/** Checks whether one proven ISO format matches its native PostgreSQL storage. */
-function matchesTemporalFormatStorage(
-  base: string,
-  formats: StorageFacts['stringFormats'],
-): boolean {
-  return formats.length === 1 && STRING_FORMAT_STORAGE[formats[0]] === base
 }
 
 /** Selects authored reference formats only when native storage can preserve them. */
@@ -611,28 +615,14 @@ function selectPostgresColumnStorage(
   return selected
 }
 
-/** Validates selected storage against resolved and locally authored logical output. */
-function validatePostgresValueMappingFromFacts(
-  dataType: string,
-  target: StorageFacts,
-  authored?: StorageFacts,
-): void {
-  validatePostgresCompositeMapping(dataType, target)
+function isPostgresCompositeNumberStorage(inferred: string, selected: string): boolean {
+  const widths = INTEGER_STORAGE
+  const minimum = widths.indexOf(inferred)
 
-  if (authored) {
-    validatePostgresCompositeMapping(dataType, authored)
+  if (minimum < 0) return selected === inferred
+  if (selected === 'double precision') return inferred !== 'bigint'
 
-    if (authored.outputKind !== target.outputKind) {
-      throw new SchemaError({
-        message:
-          'PostgreSQL reference transformations must preserve the resolved target output kind. Provide paired column mapParam/mapResult or client mapParamValue/mapResultValue hooks.',
-      })
-    }
-
-    referenceTemporalAnalysis(extractPostgresBaseType(dataType), authored)
-  }
-
-  assertPostgresScalarStorage(dataType, target)
+  return widths.indexOf(selected) >= minimum
 }
 
 function validatePostgresCompositeMapping(dataType: string, facts: StorageFacts): void {
@@ -661,14 +651,28 @@ function validatePostgresCompositeMapping(dataType: string, facts: StorageFacts)
     })
 }
 
-function isPostgresCompositeNumberStorage(inferred: string, selected: string): boolean {
-  const widths = INTEGER_STORAGE
-  const minimum = widths.indexOf(inferred)
+/** Validates selected storage against resolved and locally authored logical output. */
+function validatePostgresValueMappingFromFacts(
+  dataType: string,
+  target: StorageFacts,
+  authored?: StorageFacts,
+): void {
+  validatePostgresCompositeMapping(dataType, target)
 
-  if (minimum < 0) return selected === inferred
-  if (selected === 'double precision') return inferred !== 'bigint'
+  if (authored) {
+    validatePostgresCompositeMapping(dataType, authored)
 
-  return widths.indexOf(selected) >= minimum
+    if (authored.outputKind !== target.outputKind) {
+      throw new SchemaError({
+        message:
+          'PostgreSQL reference transformations must preserve the resolved target output kind. Provide paired column mapParam/mapResult or client mapParamValue/mapResultValue hooks.',
+      })
+    }
+
+    referenceTemporalAnalysis(extractPostgresBaseType(dataType), authored)
+  }
+
+  assertPostgresScalarStorage(dataType, target)
 }
 
 /** Proves native numeric storage without invoking custom mappings. */

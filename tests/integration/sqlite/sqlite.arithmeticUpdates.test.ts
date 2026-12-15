@@ -65,6 +65,13 @@ it('should not treat INTEGER affinity as proof that a numeric source is integral
   })
 })
 
+/** Starts an independent native client sharing the fixture database file. */
+function startAllocator(path: string, hold: boolean): Worker {
+  return new Worker(new URL('./arithmeticWorker.mjs', import.meta.url), {
+    workerData: { path, library: import.meta.resolve('@stratom/orm'), hold },
+  })
+}
+
 it('should allocate unique numbers through overlapping independent worker clients', async () => {
   await withSqliteDatabase(
     tables,
@@ -112,10 +119,3 @@ it('should allocate unique numbers through overlapping independent worker client
     { file: true },
   )
 })
-
-/** Starts an independent native client sharing the fixture database file. */
-function startAllocator(path: string, hold: boolean): Worker {
-  return new Worker(new URL('./arithmeticWorker.mjs', import.meta.url), {
-    workerData: { path, library: import.meta.resolve('@stratom/orm'), hold },
-  })
-}

@@ -167,6 +167,52 @@ const WrapperBehavior = defineTable(
   { primaryKey: 'id' },
 )
 
+/**
+ * Removes required fields from otherwise valid values and checks that insert validation
+ * rejects each omission.
+ *
+ * @param complete - Complete valid insert values from which required-column cases are
+ *   derived.
+ * @param db - Database client exercised by this test scenario.
+ */
+function assertRequiredInsertValues(complete: WrapperInsertValues, db: Db) {
+  const { undefinedValue: _undefinedValue, ...withoutUndefinedValue } = complete
+
+  expect(() =>
+    db
+      .insert(WrapperBehavior)
+      .values(withoutUndefinedValue as never)
+      .compile(),
+  ).toThrow(/undefinedValue/)
+
+  const { nonOptionalValue: _nonOptionalValue, ...withoutNonOptionalValue } = complete
+
+  expect(() =>
+    db
+      .insert(WrapperBehavior)
+      .values(withoutNonOptionalValue as never)
+      .compile(),
+  ).toThrow(/nonOptionalValue/)
+
+  const { nonNullableValue: _nonNullableValue, ...withoutNonNullableValue } = complete
+
+  expect(() =>
+    db
+      .insert(WrapperBehavior)
+      .values(withoutNonNullableValue as never)
+      .compile(),
+  ).toThrow(/nonNullableValue/)
+
+  const { nonNullishValue: _nonNullishValue, ...withoutNonNullishValue } = complete
+
+  expect(() =>
+    db
+      .insert(WrapperBehavior)
+      .values(withoutNonNullishValue as never)
+      .compile(),
+  ).toThrow(/nonNullishValue/)
+}
+
 describe('CRUD compile', () => {
   it('should apply wrapper omission and nullability semantics during insert validation', async () => {
     const connector = createMockConnector()
@@ -755,52 +801,6 @@ describe('CRUD execute terminals: should return rows when calling executeTakeFir
     await db.close()
   })
 })
-
-/**
- * Removes required fields from otherwise valid values and checks that insert validation
- * rejects each omission.
- *
- * @param complete - Complete valid insert values from which required-column cases are
- *   derived.
- * @param db - Database client exercised by this test scenario.
- */
-function assertRequiredInsertValues(complete: WrapperInsertValues, db: Db) {
-  const { undefinedValue: _undefinedValue, ...withoutUndefinedValue } = complete
-
-  expect(() =>
-    db
-      .insert(WrapperBehavior)
-      .values(withoutUndefinedValue as never)
-      .compile(),
-  ).toThrow(/undefinedValue/)
-
-  const { nonOptionalValue: _nonOptionalValue, ...withoutNonOptionalValue } = complete
-
-  expect(() =>
-    db
-      .insert(WrapperBehavior)
-      .values(withoutNonOptionalValue as never)
-      .compile(),
-  ).toThrow(/nonOptionalValue/)
-
-  const { nonNullableValue: _nonNullableValue, ...withoutNonNullableValue } = complete
-
-  expect(() =>
-    db
-      .insert(WrapperBehavior)
-      .values(withoutNonNullableValue as never)
-      .compile(),
-  ).toThrow(/nonNullableValue/)
-
-  const { nonNullishValue: _nonNullishValue, ...withoutNonNullishValue } = complete
-
-  expect(() =>
-    db
-      .insert(WrapperBehavior)
-      .values(withoutNonNullishValue as never)
-      .compile(),
-  ).toThrow(/nonNullishValue/)
-}
 
 type WrapperInsertValues = {
   id: string

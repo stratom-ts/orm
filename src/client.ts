@@ -1,14 +1,16 @@
 import type { MigrationExecuteOptions } from '@/ddl'
+import type { Dialect, DialectQueryResolution } from '@/dialects'
 import { resolveDialect } from '@/dialects'
 import { validateApplicationId } from '@/migrations/coordinationScope'
 import { withOperationCleanupFailure } from '@/operations/cleanup'
 import { OperationCoordinator } from '@/operations/coordinator'
-import type { Executor } from '@/query'
+import type { Executor, ValueMapper } from '@/query'
 import { createValueMapper } from '@/query'
 import type { CompiledQuery as ExecutableQuery } from '@/query/compiled'
 import { assertCompiledQuery, restoreResultNames } from '@/query/compiled'
 import type { QueryTracing, TracingOptions } from '@/query/observation'
 import { createQueryTracing } from '@/query/observation'
+import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { resolveColumnNames } from '@/schemas/physicalColumn'
 import type { TableHandle } from '@/types'
 import { QueryError, attempt } from '@/utils/error'
@@ -28,88 +30,19 @@ import type { TransactionScope } from './client/transactionScope'
 import type { CreateDatabaseConfig, Db } from './client/types'
 import { createSqlTag } from './sql'
 
-/**
- * Creates a Stratom client from a db0 connector and table handles.
- *
- * @example
- *   import postgresql from 'db0/connectors/postgresql'
- *
- *   const db = createDatabase({
- *     connector: postgresql({ url: process.env.DATABASE_URL! }),
- *     schemas: [User],
- *   })
- *   await db.transaction(async (trx) => {
- *     await trx.insert(User).values({ name: 'Alice' }).execute()
- *   })
- *   await db.close()
- *
- * @param config - Connector and registered schemas.
- *
- * @returns Client with `schemas`, `execute`, `from`, `insert`, `update`, `delete`, `migrate`,
- *   `transaction`, `ping`, and `close`
- *
- * @throws {SchemaError} Configuration, registered handles, or namespace intent is
- *   invalid.
- * @throws {QueryError} The connector or session provider lacks required capabilities.
- */
-function createDatabase<
-  const TSchemas extends readonly TableHandle[] = readonly TableHandle[],
->(config: CreateDatabaseConfig<TSchemas>): Db<TSchemas> {
-  const context = createDatabaseContext(config)
-
-  /**
-   * Creates a root or transaction-scoped database client.
-   *
-   * @param executor - Executor backing the client.
-   * @param transactionScope - Optional transaction scope for the client.
-   */
-  const createClient = (
-    executor: Executor,
-    transactionScope?: TransactionScope,
-  ): Db<TSchemas> => {
-    const client = createScopedClient(context, executor, transactionScope, createClient)
-    tracingFactories.set(client, (tracing) =>
-      createTracedClient(context, executor, transactionScope, tracing),
-    )
-
-    return client
-  }
-
-  return createClient(context.rootExecutor)
-}
-
-/**
- * Creates a client and returns it after one expand-only migration succeeds.
- * Even additive changes can fail, for example when existing rows violate a new
- * constraint. On failure, startup closes the client before rejecting.
- *
- * @param config - The same connector, schemas and client options as `createDatabase`.
- * @param options - Cancellation signal and lock timeout. The timeout applies only
- *   to lock acquisition.
- *
- * @returns A ready client that the caller owns and closes.
- */
-async function createMigratedDatabase<
-  const TSchemas extends readonly TableHandle[] = readonly TableHandle[],
->(
-  config: CreateDatabaseConfig<TSchemas>,
-  options?: Pick<MigrationExecuteOptions, 'signal' | 'lockTimeoutMs'>,
-): Promise<Db<TSchemas>> {
-  const db = createDatabase(config)
-  const migration = await attempt(() =>
-    db.migrate().policy('expand-only').execute({
-      signal: options?.signal,
-      lockTimeoutMs: options?.lockTimeoutMs,
-    }),
-  )
-
-  if (migration.ok) return db
-
-  const closed = await attempt(() => db.close())
-
-  if (!closed.ok) throw withOperationCleanupFailure(migration.error, closed.error)
-
-  throw migration.error
+type DatabaseClientContext<TSchemas extends readonly TableHandle[]> = {
+  tracing: QueryTracing | undefined
+  config: CreateDatabaseConfig<TSchemas>
+  dialect: Dialect
+  schemas: TSchemas
+  columnNames: ResolvedColumnNames
+  query: DialectQueryResolution
+  mapper: ValueMapper
+  coordinator: OperationCoordinator
+  ensureOpen: () => void
+  close: () => Promise<void>
+  isRegistered: (handle: TableHandle) => boolean
+  rootExecutor: Executor
 }
 
 /**
@@ -121,7 +54,7 @@ async function createMigratedDatabase<
  */
 function createDatabaseContext<TSchemas extends readonly TableHandle[]>(
   config: CreateDatabaseConfig<TSchemas>,
-) {
+): DatabaseClientContext<TSchemas> {
   assertHandles(config.schemas)
 
   if (config.applicationId !== undefined) validateApplicationId(config.applicationId)
@@ -153,7 +86,7 @@ function createDatabaseContext<TSchemas extends readonly TableHandle[]>(
   )
 
   return {
-    tracing: undefined as QueryTracing | undefined,
+    tracing: undefined,
     config,
     dialect,
     schemas,
@@ -167,10 +100,6 @@ function createDatabaseContext<TSchemas extends readonly TableHandle[]>(
     rootExecutor,
   }
 }
-
-type DatabaseClientContext<TSchemas extends readonly TableHandle[]> = ReturnType<
-  typeof createDatabaseContext<TSchemas>
->
 
 /**
  * Builds a database client bound to its executor and transaction scope.
@@ -280,6 +209,90 @@ function createTracedClient<TSchemas extends readonly TableHandle[]>(
   }
 
   return createClient(executor, transactionScope)
+}
+
+/**
+ * Creates a Stratom client from a db0 connector and table handles.
+ *
+ * @example
+ *   import postgresql from 'db0/connectors/postgresql'
+ *
+ *   const db = createDatabase({
+ *     connector: postgresql({ url: process.env.DATABASE_URL! }),
+ *     schemas: [User],
+ *   })
+ *   await db.transaction(async (trx) => {
+ *     await trx.insert(User).values({ name: 'Alice' }).execute()
+ *   })
+ *   await db.close()
+ *
+ * @param config - Connector and registered schemas.
+ *
+ * @returns Client with `schemas`, `execute`, `from`, `insert`, `update`, `delete`, `migrate`,
+ *   `transaction`, `ping`, and `close`
+ *
+ * @throws {SchemaError} Configuration, registered handles, or namespace intent is
+ *   invalid.
+ * @throws {QueryError} The connector or session provider lacks required capabilities.
+ */
+function createDatabase<
+  const TSchemas extends readonly TableHandle[] = readonly TableHandle[],
+>(config: CreateDatabaseConfig<TSchemas>): Db<TSchemas> {
+  const context = createDatabaseContext(config)
+
+  /**
+   * Creates a root or transaction-scoped database client.
+   *
+   * @param executor - Executor backing the client.
+   * @param transactionScope - Optional transaction scope for the client.
+   */
+  const createClient = (
+    executor: Executor,
+    transactionScope?: TransactionScope,
+  ): Db<TSchemas> => {
+    const client = createScopedClient(context, executor, transactionScope, createClient)
+    tracingFactories.set(client, (tracing) =>
+      createTracedClient(context, executor, transactionScope, tracing),
+    )
+
+    return client
+  }
+
+  return createClient(context.rootExecutor)
+}
+
+/**
+ * Creates a client and returns it after one expand-only migration succeeds.
+ * Even additive changes can fail, for example when existing rows violate a new
+ * constraint. On failure, startup closes the client before rejecting.
+ *
+ * @param config - The same connector, schemas and client options as `createDatabase`.
+ * @param options - Cancellation signal and lock timeout. The timeout applies only
+ *   to lock acquisition.
+ *
+ * @returns A ready client that the caller owns and closes.
+ */
+async function createMigratedDatabase<
+  const TSchemas extends readonly TableHandle[] = readonly TableHandle[],
+>(
+  config: CreateDatabaseConfig<TSchemas>,
+  options?: Pick<MigrationExecuteOptions, 'signal' | 'lockTimeoutMs'>,
+): Promise<Db<TSchemas>> {
+  const db = createDatabase(config)
+  const migration = await attempt(() =>
+    db.migrate().policy('expand-only').execute({
+      signal: options?.signal,
+      lockTimeoutMs: options?.lockTimeoutMs,
+    }),
+  )
+
+  if (migration.ok) return db
+
+  const closed = await attempt(() => db.close())
+
+  if (!closed.ok) throw withOperationCleanupFailure(migration.error, closed.error)
+
+  throw migration.error
 }
 
 export type { ValueMapConfig } from '@/query'

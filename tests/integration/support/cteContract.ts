@@ -27,60 +27,6 @@ const Details = defineTable(
 
 const tables = [Nodes, Details] as const
 
-async function assertCtes(db: Db): Promise<void> {
-  await db.migrate().execute()
-  const extra = { flag: true, created: new Date('2026-01-01T00:00:00Z'), json: { n: 1 } }
-  await db
-    .insert(Nodes)
-    .values([
-      { id: 1, parent: null, label: 'root', ...extra },
-      { id: 2, parent: 1, label: 'child', ...extra },
-      { id: 3, parent: 2, label: 'leaf', ...extra },
-    ])
-    .execute()
-
-  const first = db.cte('first', db.from(Nodes).where(eq(Nodes.id, 1)))
-  expect(
-    await db
-      .with(first)
-      .from(first)
-      .where(exists(db.from(Nodes).where(eq(Nodes.id, outer(first.id)))))
-      .execute(),
-  ).toEqual([{ id: 1, parent: null, label: 'root', ...extra }])
-
-  const second = db.cte('second', db.from(first))
-  const named = alias(second, 'renamed')
-  expect(await db.with(second).from(named).execute()).toEqual([
-    { id: 1, parent: null, label: 'root', ...extra },
-  ])
-
-  expect(
-    await db
-      .with(second)
-      .from(Nodes)
-      .where(exists(db.from(second)))
-      .select([Nodes.id])
-      .orderBy(Nodes.id)
-      .execute(),
-  ).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }])
-
-  await assertRecursiveCtes(db)
-  await assertUnionModes(db)
-  await assertOutputNames(db)
-  await assertJoinedCompoundCtes(db, { id: 1, parent: null, label: 'root', ...extra })
-  await assertCteOccurrences(db)
-  await assertCteNameCollisions(db)
-
-  await db.transaction(async (trx) => {
-    const local = trx.cte(
-      'local',
-      trx.from(Nodes).select([Nodes.id]).where(eq(Nodes.id, 2)),
-    )
-
-    expect(await trx.with(local).from(local).execute()).toEqual([{ id: 2 }])
-  })
-}
-
 async function assertJoinedCompoundCtes(
   db: Db,
   root: Record<string, unknown>,
@@ -292,6 +238,60 @@ async function assertOutputNames(db: Db): Promise<void> {
     { id: 1 },
     { id: 2 },
   ])
+}
+
+async function assertCtes(db: Db): Promise<void> {
+  await db.migrate().execute()
+  const extra = { flag: true, created: new Date('2026-01-01T00:00:00Z'), json: { n: 1 } }
+  await db
+    .insert(Nodes)
+    .values([
+      { id: 1, parent: null, label: 'root', ...extra },
+      { id: 2, parent: 1, label: 'child', ...extra },
+      { id: 3, parent: 2, label: 'leaf', ...extra },
+    ])
+    .execute()
+
+  const first = db.cte('first', db.from(Nodes).where(eq(Nodes.id, 1)))
+  expect(
+    await db
+      .with(first)
+      .from(first)
+      .where(exists(db.from(Nodes).where(eq(Nodes.id, outer(first.id)))))
+      .execute(),
+  ).toEqual([{ id: 1, parent: null, label: 'root', ...extra }])
+
+  const second = db.cte('second', db.from(first))
+  const named = alias(second, 'renamed')
+  expect(await db.with(second).from(named).execute()).toEqual([
+    { id: 1, parent: null, label: 'root', ...extra },
+  ])
+
+  expect(
+    await db
+      .with(second)
+      .from(Nodes)
+      .where(exists(db.from(second)))
+      .select([Nodes.id])
+      .orderBy(Nodes.id)
+      .execute(),
+  ).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }])
+
+  await assertRecursiveCtes(db)
+  await assertUnionModes(db)
+  await assertOutputNames(db)
+  await assertJoinedCompoundCtes(db, { id: 1, parent: null, label: 'root', ...extra })
+  await assertCteOccurrences(db)
+  await assertCteNameCollisions(db)
+
+  await db.transaction(async (trx) => {
+    const local = trx.cte(
+      'local',
+      trx.from(Nodes).select([Nodes.id]).where(eq(Nodes.id, 2)),
+    )
+
+    expect(await trx.with(local).from(local).execute()).toEqual([{ id: 2 }])
+  })
 }
 
 export { tables, assertCtes }

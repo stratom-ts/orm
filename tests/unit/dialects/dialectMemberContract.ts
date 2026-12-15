@@ -109,50 +109,6 @@ function expectExplicitCapabilityEvidence(catalog: CatalogSnapshot): void {
   }
 }
 
-/** Runs the single public connector-selected lifecycle smoke. */
-async function runDialectLifecycleContract(
-  runtime: DialectLifecycleContractRuntime,
-): Promise<void> {
-  const unregister =
-    runtime.registerDialect === false
-      ? undefined
-      : registerDialectForTest(runtime.dialect)
-
-  let closeDatabase: (() => Promise<void>) | undefined
-
-  try {
-    const database = createDatabase({
-      connector: runtime.connector,
-      schemas: runtime.schemas,
-      ...(runtime.defaultNamespace === undefined
-        ? {}
-        : { defaultNamespace: runtime.defaultNamespace }),
-    })
-
-    closeDatabase = () => database.close()
-    await database.ping()
-    const rows = await runtime.executeQuery(database)
-    expect(rows).toEqual(runtime.expected.queryRows)
-    expect(runtime.queryParams()).toEqual([runtime.expected.queryParam])
-
-    await database.transaction(async (transaction) => transaction.ping())
-    const plan = await database.migrate().plan()
-    expect(plan).toEqual(runtime.migration.expectedPlan)
-
-    await assertLifecycleMigration(runtime, database)
-
-    await database.close()
-
-    assertLifecycleCleanup(runtime)
-  } finally {
-    try {
-      await closeDatabase?.()
-    } finally {
-      unregister?.()
-    }
-  }
-}
-
 /**
  * Checks connector ownership, capability evidence, and cleanup after the public lifecycle
  * scenario.
@@ -216,6 +172,50 @@ async function assertLifecycleMigration(
   expect(await runtime.postMigrationState()).toEqual(
     runtime.migration.expectedPostMigrationState,
   )
+}
+
+/** Runs the single public connector-selected lifecycle smoke. */
+async function runDialectLifecycleContract(
+  runtime: DialectLifecycleContractRuntime,
+): Promise<void> {
+  const unregister =
+    runtime.registerDialect === false
+      ? undefined
+      : registerDialectForTest(runtime.dialect)
+
+  let closeDatabase: (() => Promise<void>) | undefined
+
+  try {
+    const database = createDatabase({
+      connector: runtime.connector,
+      schemas: runtime.schemas,
+      ...(runtime.defaultNamespace === undefined
+        ? {}
+        : { defaultNamespace: runtime.defaultNamespace }),
+    })
+
+    closeDatabase = () => database.close()
+    await database.ping()
+    const rows = await runtime.executeQuery(database)
+    expect(rows).toEqual(runtime.expected.queryRows)
+    expect(runtime.queryParams()).toEqual([runtime.expected.queryParam])
+
+    await database.transaction(async (transaction) => transaction.ping())
+    const plan = await database.migrate().plan()
+    expect(plan).toEqual(runtime.migration.expectedPlan)
+
+    await assertLifecycleMigration(runtime, database)
+
+    await database.close()
+
+    assertLifecycleCleanup(runtime)
+  } finally {
+    try {
+      await closeDatabase?.()
+    } finally {
+      unregister?.()
+    }
+  }
 }
 
 /** Registers the single public connector-selected lifecycle smoke. */

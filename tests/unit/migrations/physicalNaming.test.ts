@@ -123,6 +123,33 @@ describe('generated physical naming prefix boundaries', () => {
   })
 })
 
+/**
+ * Generates the users-to-accounts foreign-key name with the supplied referential actions.
+ *
+ * @param users - Canonical users relation owning the generated foreign key.
+ * @param accounts - Canonical accounts relation referenced by the generated foreign key.
+ * @param onDelete - Requested foreign-key deletion action.
+ * @param onUpdate - Requested foreign-key update action.
+ *
+ * @returns The users-to-accounts foreign-key name derived from the requested actions.
+ */
+function generatedUserAccountForeignKey(
+  users: ReturnType<typeof owner>,
+  accounts: ReturnType<typeof owner>,
+  onDelete: Parameters<typeof generatedForeignKeyName>[4],
+  onUpdate: Parameters<typeof generatedForeignKeyName>[5],
+) {
+  return generatedForeignKeyName(
+    users,
+    'accountId',
+    accounts,
+    'id',
+    onDelete,
+    onUpdate,
+    POSTGRES_PHYSICAL_NAMING,
+  )
+}
+
 describe('generated physical naming: generates fixed names for every constraint seed and referential action', () => {
   it('should generate fixed names for every constraint seed and referential action', () => {
     const users = owner('public', 'users')
@@ -555,30 +582,3 @@ describe('physical name validation and legacy adoption: adopts legacy constraint
     )
   })
 })
-
-/**
- * Generates the users-to-accounts foreign-key name with the supplied referential actions.
- *
- * @param users - Canonical users relation owning the generated foreign key.
- * @param accounts - Canonical accounts relation referenced by the generated foreign key.
- * @param onDelete - Requested foreign-key deletion action.
- * @param onUpdate - Requested foreign-key update action.
- *
- * @returns The users-to-accounts foreign-key name derived from the requested actions.
- */
-function generatedUserAccountForeignKey(
-  users: ReturnType<typeof owner>,
-  accounts: ReturnType<typeof owner>,
-  onDelete: Parameters<typeof generatedForeignKeyName>[4],
-  onUpdate: Parameters<typeof generatedForeignKeyName>[5],
-) {
-  return generatedForeignKeyName(
-    users,
-    'accountId',
-    accounts,
-    'id',
-    onDelete,
-    onUpdate,
-    POSTGRES_PHYSICAL_NAMING,
-  )
-}

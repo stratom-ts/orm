@@ -30,6 +30,104 @@ function attemptSync<T>(operation: () => T): Attempt<T> {
   }
 }
 
+class ErrorSerializer {
+  private readonly seen = new Set<object>()
+
+  /** Recursively serializes array diagnostics without exposing array prototypes. */
+  private array(value: readonly unknown[]): unknown[] {
+    const output: unknown[] = []
+    for (const item of value) output.push(this.serialize(item))
+    return output
+  }
+
+  /** Applies an explicit custom JSON serializer when it is safe to call. */
+  private customJson(value: object): { serialized: boolean; value?: unknown } {
+    try {
+      const toJSON = (value as { toJSON?: (this: object) => unknown }).toJSON
+
+      if (typeof toJSON !== 'function') return { serialized: false }
+
+      const serialized = toJSON.call(value)
+
+      if (serialized === value) return { serialized: false }
+
+      return { serialized: true, value: this.serialize(serialized) }
+    } catch {
+      return { serialized: false }
+    }
+  }
+
+  /** Reads and serializes one property without letting a getter abort traversal. */
+  private field(value: object, key: string, output: Record<string, unknown>): void {
+    try {
+      Object.defineProperty(output, key, {
+        value: this.serialize((value as Record<string, unknown>)[key]),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      })
+    } catch {
+      // Diagnostic getters must not make error serialization fail.
+    }
+  }
+
+  /** Adds native Error diagnostics that are non-enumerable by default. */
+  private nativeError(value: Error, output: Record<string, unknown>): void {
+    try {
+      output.name = value.name
+    } catch {
+      // Preserve the other diagnostics if a custom name getter throws.
+    }
+
+    this.field(value, 'message', output)
+    this.field(value, 'stack', output)
+
+    if ('cause' in value) this.field(value, 'cause', output)
+  }
+
+  /** Serializes fields separately so unusual diagnostic getters cannot mask the cause. */
+  private object(value: object, isError: boolean): Record<string, unknown> {
+    const output: Record<string, unknown> = {}
+    const keys = Object.getOwnPropertyNames(value)
+
+    for (const key of keys) {
+      if (!isError || (key !== 'stack' && key !== 'cause')) this.field(value, key, output)
+    }
+
+    if (isError) this.nativeError(value as Error, output)
+
+    return output
+  }
+
+  /** Serializes custom objects while honoring their JSON representation when available. */
+  private unknownObject(value: object): unknown {
+    if (value instanceof Error) return this.object(value, true)
+
+    const customJson = this.customJson(value)
+    return customJson.serialized ? customJson.value : this.object(value, false)
+  }
+
+  /** Serializes nested errors without losing their non-enumerable native diagnostics. */
+  serialize(value: unknown): unknown {
+    if (typeof value === 'bigint') return `${value}n`
+    if (typeof value === 'function') return `[Function ${value.name || 'anonymous'}]`
+    if (typeof value === 'symbol') return value.toString()
+    if (value === null || typeof value !== 'object') return value
+
+    if (this.seen.has(value)) return '[Circular]'
+
+    this.seen.add(value)
+
+    try {
+      if (Array.isArray(value)) return this.array(value)
+
+      return this.unknownObject(value)
+    } finally {
+      this.seen.delete(value)
+    }
+  }
+}
+
 /**
  * Creates a tagged `Error` subclass with a fixed `_tag` discriminant.
  *
@@ -56,7 +154,7 @@ function TaggedError<Tag extends string>(
     readonly _tag = tag
 
     toJSON(): Record<string, unknown> {
-      return serializeError(this, new Set()) as Record<string, unknown>
+      return new ErrorSerializer().serialize(this) as Record<string, unknown>
     }
 
     /**
@@ -90,117 +188,6 @@ function TaggedError<Tag extends string>(
   }
   BaseError.prototype.name = tag
   return BaseError as never
-}
-
-/** Serializes nested errors without losing their non-enumerable native diagnostics. */
-function serializeError(value: unknown, seen: Set<object>): unknown {
-  if (typeof value === 'bigint') return `${value}n`
-  if (typeof value === 'function') return `[Function ${value.name || 'anonymous'}]`
-  if (typeof value === 'symbol') return value.toString()
-  if (value === null || typeof value !== 'object') return value
-
-  if (seen.has(value)) return '[Circular]'
-
-  seen.add(value)
-
-  try {
-    if (Array.isArray(value)) return serializeArray(value, seen)
-
-    return serializeUnknownObject(value, seen)
-  } finally {
-    seen.delete(value)
-  }
-}
-
-/** Serializes custom objects while honoring their JSON representation when available. */
-function serializeUnknownObject(value: object, seen: Set<object>): unknown {
-  if (value instanceof Error) return serializeObject(value, seen, true)
-
-  const customJson = serializeCustomJson(value, seen)
-  return customJson.serialized ? customJson.value : serializeObject(value, seen, false)
-}
-
-/** Recursively serializes array diagnostics without exposing array prototypes. */
-function serializeArray(value: readonly unknown[], seen: Set<object>): unknown[] {
-  const output: unknown[] = []
-  for (const item of value) output.push(serializeError(item, seen))
-  return output
-}
-
-/** Applies an explicit custom JSON serializer when it is safe to call. */
-function serializeCustomJson(
-  value: object,
-  seen: Set<object>,
-): { serialized: boolean; value?: unknown } {
-  try {
-    const toJSON = (value as { toJSON?: (this: object) => unknown }).toJSON
-
-    if (typeof toJSON !== 'function') return { serialized: false }
-
-    const serialized = toJSON.call(value)
-
-    if (serialized === value) return { serialized: false }
-
-    return { serialized: true, value: serializeError(serialized, seen) }
-  } catch {
-    return { serialized: false }
-  }
-}
-
-/** Serializes fields separately so unusual diagnostic getters cannot mask the cause. */
-function serializeObject(
-  value: object,
-  seen: Set<object>,
-  isError: boolean,
-): Record<string, unknown> {
-  const output: Record<string, unknown> = {}
-  const keys = Object.getOwnPropertyNames(value)
-
-  for (const key of keys) {
-    if (!isError || (key !== 'stack' && key !== 'cause'))
-      serializeField(value, key, output, seen)
-  }
-
-  if (isError) serializeNativeError(value as Error, output, seen)
-
-  return output
-}
-
-/** Reads and serializes one property without letting a getter abort traversal. */
-function serializeField(
-  value: object,
-  key: string,
-  output: Record<string, unknown>,
-  seen: Set<object>,
-): void {
-  try {
-    Object.defineProperty(output, key, {
-      value: serializeError((value as Record<string, unknown>)[key], seen),
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    })
-  } catch {
-    // Diagnostic getters must not make error serialization fail.
-  }
-}
-
-/** Adds native Error diagnostics that are non-enumerable by default. */
-function serializeNativeError(
-  value: Error,
-  output: Record<string, unknown>,
-  seen: Set<object>,
-): void {
-  try {
-    output.name = value.name
-  } catch {
-    // Preserve the other diagnostics if a custom name getter throws.
-  }
-
-  serializeField(value, 'message', output, seen)
-  serializeField(value, 'stack', output, seen)
-
-  if ('cause' in value) serializeField(value, 'cause', output, seen)
 }
 
 /**
@@ -334,6 +321,19 @@ class DriverError extends TaggedError('DriverError')<
   } & DriverErrorClassification
 > {}
 
+/** Reads optional native driver code without allowing a getter to replace the cause. */
+function readDriverCode(cause: unknown): string | undefined {
+  if ((typeof cause !== 'object' || cause === null) && typeof cause !== 'function')
+    return undefined
+
+  try {
+    const property = (cause as Record<string, unknown>).code
+    return typeof property === 'string' ? property : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Preserves any native rejection from one physical SQL call. */
 function driverError(
   cause: unknown,
@@ -351,49 +351,6 @@ function driverError(
     sql,
     cause,
     ...classify(cause),
-  })
-}
-
-/** Reads optional native driver code without allowing a getter to replace the cause. */
-function readDriverCode(cause: unknown): string | undefined {
-  if ((typeof cause !== 'object' || cause === null) && typeof cause !== 'function')
-    return undefined
-
-  try {
-    const property = (cause as Record<string, unknown>).code
-    return typeof property === 'string' ? property : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/** Applies the selected member's policy only to a recognized driver failure. */
-function classifyDriverError(failure: unknown, classify: DriverErrorClassifier): unknown {
-  if (!isErrorTag(failure, 'DriverError')) return failure
-
-  const classification = classify(failure.cause)
-
-  if (
-    failure.kind === classification.kind &&
-    failure.retryable === classification.retryable &&
-    failure.constraint === classification.constraint &&
-    failure.table === classification.table &&
-    (failure.columns === classification.columns ||
-      (failure.columns?.length === classification.columns?.length &&
-        failure.columns?.every(
-          (column, index) => column === classification.columns?.[index],
-        )))
-  )
-    return failure
-
-  return new DriverError({
-    message: failure.message,
-    dialect: failure.dialect,
-    ...(failure.code === undefined ? {} : { code: failure.code }),
-    sql: failure.sql,
-    cause: failure.cause,
-    ...(failure.cleanupFailures ? { cleanupFailures: failure.cleanupFailures } : {}),
-    ...classification,
   })
 }
 
@@ -497,6 +454,36 @@ function isErrorTag<T extends StratomError['_tag']>(
   } catch {
     return false
   }
+}
+
+/** Applies the selected member's policy only to a recognized driver failure. */
+function classifyDriverError(failure: unknown, classify: DriverErrorClassifier): unknown {
+  if (!isErrorTag(failure, 'DriverError')) return failure
+
+  const classification = classify(failure.cause)
+
+  if (
+    failure.kind === classification.kind &&
+    failure.retryable === classification.retryable &&
+    failure.constraint === classification.constraint &&
+    failure.table === classification.table &&
+    (failure.columns === classification.columns ||
+      (failure.columns?.length === classification.columns?.length &&
+        failure.columns?.every(
+          (column, index) => column === classification.columns?.[index],
+        )))
+  )
+    return failure
+
+  return new DriverError({
+    message: failure.message,
+    dialect: failure.dialect,
+    ...(failure.code === undefined ? {} : { code: failure.code }),
+    sql: failure.sql,
+    cause: failure.cause,
+    ...(failure.cleanupFailures ? { cleanupFailures: failure.cleanupFailures } : {}),
+    ...classification,
+  })
 }
 
 export type {

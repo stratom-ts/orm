@@ -144,6 +144,40 @@ function assertSimple(value: {
     throw capabilityError('Invalid SQLite constraint or index')
 }
 
+/** Reads native column storage, defaults and rowid generation without lossy projection. */
+function observedColumn(
+  column: CatalogTable['columns']['items'][number],
+): SqliteColumnDefinition {
+  const generation =
+    column.generation.state === 'absent'
+      ? undefined
+      : fact(column.generation, 'generation')
+
+  if (generation && generation.kind !== 'rowidAlias')
+    throw capabilityError('Unsupported SQLite generation')
+
+  const defaultSql =
+    column.default.state === 'absent' ? undefined : fact(column.default, 'default').native
+
+  const nativeType = fact(column.dataType, 'column type').native
+  return {
+    name: column.name,
+    dataType: nativeType
+      ? capabilityCheck(() => assertSafeSqliteDataType(nativeType))
+      : '',
+    notNull: !fact(column.nullable, 'column nullability'),
+    rowidAlias: generation?.kind === 'rowidAlias',
+    autoIncrement: generation?.kind === 'rowidAlias' && generation.autoIncrement,
+    ...(defaultSql === undefined
+      ? {}
+      : {
+          defaultSql: capabilityCheck(() =>
+            assertSafeSqliteDefaultExpression(defaultSql),
+          ),
+        }),
+  }
+}
+
 /** Preserves every observed physical member, including additive live columns. */
 function observedDefinition(table: CatalogTable): SqliteTableDefinition {
   const primaryKey =
@@ -186,40 +220,6 @@ function observedDefinition(table: CatalogTable): SqliteTableDefinition {
     unique,
     foreignKeys,
     indexes,
-  }
-}
-
-/** Reads native column storage, defaults and rowid generation without lossy projection. */
-function observedColumn(
-  column: CatalogTable['columns']['items'][number],
-): SqliteColumnDefinition {
-  const generation =
-    column.generation.state === 'absent'
-      ? undefined
-      : fact(column.generation, 'generation')
-
-  if (generation && generation.kind !== 'rowidAlias')
-    throw capabilityError('Unsupported SQLite generation')
-
-  const defaultSql =
-    column.default.state === 'absent' ? undefined : fact(column.default, 'default').native
-
-  const nativeType = fact(column.dataType, 'column type').native
-  return {
-    name: column.name,
-    dataType: nativeType
-      ? capabilityCheck(() => assertSafeSqliteDataType(nativeType))
-      : '',
-    notNull: !fact(column.nullable, 'column nullability'),
-    rowidAlias: generation?.kind === 'rowidAlias',
-    autoIncrement: generation?.kind === 'rowidAlias' && generation.autoIncrement,
-    ...(defaultSql === undefined
-      ? {}
-      : {
-          defaultSql: capabilityCheck(() =>
-            assertSafeSqliteDefaultExpression(defaultSql),
-          ),
-        }),
   }
 }
 

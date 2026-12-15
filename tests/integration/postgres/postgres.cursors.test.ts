@@ -210,6 +210,20 @@ it('should clean abandoned child iterators, and keeps an ancestor cursor usable 
 
 const Slow = defineTable('cursor_slow', { id: number() }, { primaryKey: 'id' })
 
+async function waitForSleepingFetch(admin: Client): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const result = await admin.query(
+      "select 1 from pg_stat_activity where query like 'FETCH FORWARD %' and wait_event = 'PgSleep'",
+    )
+
+    if (result.rows.length) return
+
+    await setTimeout(10)
+  }
+
+  throw new Error('Native cursor FETCH did not reach pg_sleep')
+}
+
 it('should cancel a native PostgreSQL fetch and reject further transaction work', async () => {
   const entered = deferred()
   const abort = new AbortController()
@@ -252,20 +266,6 @@ it('should cancel a native PostgreSQL fetch and reject further transaction work'
   )
 })
 
-async function waitForSleepingFetch(admin: Client): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const result = await admin.query(
-      "select 1 from pg_stat_activity where query like 'FETCH FORWARD %' and wait_event = 'PgSleep'",
-    )
-
-    if (result.rows.length) return
-
-    await setTimeout(10)
-  }
-
-  throw new Error('Native cursor FETCH did not reach pg_sleep')
-}
-
 const Missing = defineTable('cursor_missing', { id: number() }, { primaryKey: 'id' })
 it('should preserve outer join nullability in cursor projections', async () => {
   await withPostgresDatabase([Items, Missing], async ({ db }) => {
@@ -292,6 +292,43 @@ const Broken = defineTable(
   { id: number(), broken: number() },
   { primaryKey: 'id' },
 )
+
+async function failChildCursor(
+  tx: Db,
+  terminal: 'withCursor' | 'batches',
+  source: 'fetch' | 'query',
+): Promise<void> {
+  if (terminal === 'withCursor') {
+    if (source === 'fetch')
+      return tx.from(Broken).withCursor(async (cursor) => {
+        await cursor.fetch(1)
+      })
+
+    return tx.from(Items).withCursor(async (cursor) => {
+      await cursor.fetch(1)
+      await tx.sql`select 1 / 0`
+    })
+  }
+
+  if (source === 'fetch') {
+    await tx.from(Broken).batches({ batchSize: 1 }).next()
+    return
+  }
+
+  for await (const batch of tx.from(Items).batches({ batchSize: 1 })) {
+    await tx.sql`select 1 / ${batch.length - 1}`
+  }
+}
+
+async function createBrokenCursorView(admin: Client, schema: string): Promise<void> {
+  await admin.query(
+    `create table "${schema}"."cursor_items" (id integer primary key, physical_label text not null, created timestamptz not null)`,
+  )
+
+  await admin.query(
+    `create view "${schema}"."cursor_broken" as select id, 1 / (id - id) as broken from "${schema}"."cursor_items"`,
+  )
+}
 
 it.each([
   ['withCursor', 'fetch'],
@@ -356,43 +393,6 @@ it.each([
     )
   },
 )
-
-async function failChildCursor(
-  tx: Db,
-  terminal: 'withCursor' | 'batches',
-  source: 'fetch' | 'query',
-): Promise<void> {
-  if (terminal === 'withCursor') {
-    if (source === 'fetch')
-      return tx.from(Broken).withCursor(async (cursor) => {
-        await cursor.fetch(1)
-      })
-
-    return tx.from(Items).withCursor(async (cursor) => {
-      await cursor.fetch(1)
-      await tx.sql`select 1 / 0`
-    })
-  }
-
-  if (source === 'fetch') {
-    await tx.from(Broken).batches({ batchSize: 1 }).next()
-    return
-  }
-
-  for await (const batch of tx.from(Items).batches({ batchSize: 1 })) {
-    await tx.sql`select 1 / ${batch.length - 1}`
-  }
-}
-
-async function createBrokenCursorView(admin: Client, schema: string): Promise<void> {
-  await admin.query(
-    `create table "${schema}"."cursor_items" (id integer primary key, physical_label text not null, created timestamptz not null)`,
-  )
-
-  await admin.query(
-    `create view "${schema}"."cursor_broken" as select id, 1 / (id - id) as broken from "${schema}"."cursor_items"`,
-  )
-}
 
 it.each([false, true])(
   'should recover a child declaration failure with queued close %s',

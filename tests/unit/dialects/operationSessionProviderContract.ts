@@ -342,58 +342,6 @@ function registerInvalidSessionScenario(createProvider: ProviderContractFactory)
 }
 
 /**
- * Registers the scenario that captures immutable context identity before reuse and
- * discards when the next live read fails.
- *
- * @param createProvider - Factory for a provider with the requested test controls.
- */
-function registerIdentityFailureScenarios(createProvider: ProviderContractFactory): void {
-  registerCombinedIdentityCleanupScenario(createProvider)
-  registerPrimitiveFailureScenario(createProvider)
-
-  it('should capture immutable context identity before reuse and discard when the next live read fails', async () => {
-    const defect = new Error('identity verification failed')
-    const controls = createProvider({
-      identityReadFailure: {
-        session: 1,
-        read: 2,
-        value: defect,
-      },
-    })
-
-    const coordinator = new OperationCoordinator(controls.provider)
-    let captured:
-      | { readonly database: string; readonly physicalSession: string }
-      | undefined
-    let capturedWasFrozen = false
-
-    try {
-      const error = await coordinator
-        .run(async ({ identity }) => {
-          captured = identity
-          capturedWasFrozen = Object.isFrozen(identity)
-        })
-        .catch((cause: unknown) => cause)
-
-      expect(captured).toEqual({
-        database: 'coordinator_test',
-        physicalSession: 'physical-1',
-      })
-
-      expect(capturedWasFrozen).toBe(true)
-
-      expect(error).toBe(defect)
-      expect(controls.events).toContain('release-finished:1:discard')
-      expect(controls.events).not.toContain('release-finished:1:reuse')
-    } finally {
-      await coordinator.close()
-    }
-  })
-
-  registerInitialIdentityFailureScenario(createProvider)
-}
-
-/**
  * Registers the scenario that discards when initial identity capture cannot be proven and
  * never invokes the callback.
  *
@@ -506,6 +454,58 @@ function registerCombinedIdentityCleanupScenario(
 }
 
 /**
+ * Registers the scenario that captures immutable context identity before reuse and
+ * discards when the next live read fails.
+ *
+ * @param createProvider - Factory for a provider with the requested test controls.
+ */
+function registerIdentityFailureScenarios(createProvider: ProviderContractFactory): void {
+  registerCombinedIdentityCleanupScenario(createProvider)
+  registerPrimitiveFailureScenario(createProvider)
+
+  it('should capture immutable context identity before reuse and discard when the next live read fails', async () => {
+    const defect = new Error('identity verification failed')
+    const controls = createProvider({
+      identityReadFailure: {
+        session: 1,
+        read: 2,
+        value: defect,
+      },
+    })
+
+    const coordinator = new OperationCoordinator(controls.provider)
+    let captured:
+      | { readonly database: string; readonly physicalSession: string }
+      | undefined
+    let capturedWasFrozen = false
+
+    try {
+      const error = await coordinator
+        .run(async ({ identity }) => {
+          captured = identity
+          capturedWasFrozen = Object.isFrozen(identity)
+        })
+        .catch((cause: unknown) => cause)
+
+      expect(captured).toEqual({
+        database: 'coordinator_test',
+        physicalSession: 'physical-1',
+      })
+
+      expect(capturedWasFrozen).toBe(true)
+
+      expect(error).toBe(defect)
+      expect(controls.events).toContain('release-finished:1:discard')
+      expect(controls.events).not.toContain('release-finished:1:reuse')
+    } finally {
+      await coordinator.close()
+    }
+  })
+
+  registerInitialIdentityFailureScenario(createProvider)
+}
+
+/**
  * Registers the scenario that retains release cleanup without replacing the primary
  * failure.
  *
@@ -560,67 +560,6 @@ function registerReleaseScenarios(createProvider: ProviderContractFactory): void
       await coordinator.close()
     }
   })
-}
-
-/**
- * Registers the scenario that preserves final identity cleanup evidence across plan and
- * execute wrapping.
- *
- * @param createProvider - Factory for a provider with the requested test controls.
- * @param migration - Planned migration whose steps or preview are inspected.
- */
-function registerMigrationScenarios(
-  createProvider: ProviderContractFactory,
-  migration: ProviderMigrationContract,
-): void {
-  registerMigrationOutcomeScenarios(createProvider, migration)
-
-  it('should preserve final identity cleanup evidence across plan and execute wrapping', async () => {
-    const release = new Error('release cleanup failure')
-    let verificationFailure = new Error('identity verification failed')
-
-    /** Creates the cleanup failure db fixture used by the contract scenario. */
-    const createCleanupFailureDb = () =>
-      createDatabase({
-        connector: migration.connector(),
-        operationSessionProvider: createProvider({
-          identityReadFailure: {
-            session: 1,
-            read: 2,
-            value: verificationFailure,
-          },
-          releaseFailure: { session: 1, value: release },
-        }).provider,
-        schemas: migration.appliedSchemas(),
-      })
-
-    await assertPlanningIdentityCleanup(
-      createCleanupFailureDb,
-      verificationFailure,
-      release,
-    )
-
-    verificationFailure = new Error('identity verification failed')
-    const executeDb = createCleanupFailureDb()
-
-    try {
-      await expect(executeDb.migrate().execute()).rejects.toMatchObject({
-        _tag: 'MigrationError',
-        defect: true,
-        stage: 'sessionCleanup',
-        outcome: 'applied',
-        cause: verificationFailure,
-        cleanupFailures: [
-          { stage: 'sessionCleanup', cause: verificationFailure },
-          { stage: 'sessionCleanup', cause: release },
-        ],
-      })
-    } finally {
-      await executeDb.close()
-    }
-  })
-
-  registerPlanningCleanupFailure(migration, createProvider)
 }
 
 /**
@@ -738,6 +677,67 @@ function registerMigrationOutcomeScenarios(
       await unchanged.close()
     }
   })
+}
+
+/**
+ * Registers the scenario that preserves final identity cleanup evidence across plan and
+ * execute wrapping.
+ *
+ * @param createProvider - Factory for a provider with the requested test controls.
+ * @param migration - Planned migration whose steps or preview are inspected.
+ */
+function registerMigrationScenarios(
+  createProvider: ProviderContractFactory,
+  migration: ProviderMigrationContract,
+): void {
+  registerMigrationOutcomeScenarios(createProvider, migration)
+
+  it('should preserve final identity cleanup evidence across plan and execute wrapping', async () => {
+    const release = new Error('release cleanup failure')
+    let verificationFailure = new Error('identity verification failed')
+
+    /** Creates the cleanup failure db fixture used by the contract scenario. */
+    const createCleanupFailureDb = () =>
+      createDatabase({
+        connector: migration.connector(),
+        operationSessionProvider: createProvider({
+          identityReadFailure: {
+            session: 1,
+            read: 2,
+            value: verificationFailure,
+          },
+          releaseFailure: { session: 1, value: release },
+        }).provider,
+        schemas: migration.appliedSchemas(),
+      })
+
+    await assertPlanningIdentityCleanup(
+      createCleanupFailureDb,
+      verificationFailure,
+      release,
+    )
+
+    verificationFailure = new Error('identity verification failed')
+    const executeDb = createCleanupFailureDb()
+
+    try {
+      await expect(executeDb.migrate().execute()).rejects.toMatchObject({
+        _tag: 'MigrationError',
+        defect: true,
+        stage: 'sessionCleanup',
+        outcome: 'applied',
+        cause: verificationFailure,
+        cleanupFailures: [
+          { stage: 'sessionCleanup', cause: verificationFailure },
+          { stage: 'sessionCleanup', cause: release },
+        ],
+      })
+    } finally {
+      await executeDb.close()
+    }
+  })
+
+  registerPlanningCleanupFailure(migration, createProvider)
 }
 
 /**

@@ -553,6 +553,49 @@ describe('defineTable structural keys and references: should reject duplicate an
   })
 })
 
+/**
+ * Checks rejected defaults and referential actions that conflict with column storage
+ * semantics.
+ */
+function assertInvalidColumnDefaultsAndReferenceActions() {
+  expect(() =>
+    defineTable(
+      'null_default',
+      {
+        id: pipe(
+          string(),
+          column({
+            databaseDefault: { kind: 'literal', value: null },
+          }),
+        ),
+      },
+      { primaryKey: 'id' },
+    ),
+  ).toThrow(/NOT NULL.*null database default/i)
+
+  expect(() =>
+    defineTable(
+      'bad_set_null',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        userId: reference(User, 'id', { onDelete: 'set null' }),
+      },
+      { primaryKey: 'id' },
+    ),
+  ).toThrow(/SET NULL.*NOT NULL/i)
+
+  expect(() =>
+    defineTable(
+      'bad_set_default',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        userId: reference(User, 'id', { onDelete: 'set default' }),
+      },
+      { primaryKey: 'id' },
+    ),
+  ).toThrow(/SET DEFAULT.*without a database default/i)
+}
+
 describe('defineTable structural keys and references: should reject null database defaults and incoherent FK actions structurally', () => {
   it('should reject null database defaults and incoherent FK actions structurally', () => {
     assertInvalidColumnDefaultsAndReferenceActions()
@@ -693,46 +736,3 @@ describe('table handle typing', () => {
     expectTypeOf<typeof User>().toExtend<TableHandle>()
   })
 })
-
-/**
- * Checks rejected defaults and referential actions that conflict with column storage
- * semantics.
- */
-function assertInvalidColumnDefaultsAndReferenceActions() {
-  expect(() =>
-    defineTable(
-      'null_default',
-      {
-        id: pipe(
-          string(),
-          column({
-            databaseDefault: { kind: 'literal', value: null },
-          }),
-        ),
-      },
-      { primaryKey: 'id' },
-    ),
-  ).toThrow(/NOT NULL.*null database default/i)
-
-  expect(() =>
-    defineTable(
-      'bad_set_null',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        userId: reference(User, 'id', { onDelete: 'set null' }),
-      },
-      { primaryKey: 'id' },
-    ),
-  ).toThrow(/SET NULL.*NOT NULL/i)
-
-  expect(() =>
-    defineTable(
-      'bad_set_default',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        userId: reference(User, 'id', { onDelete: 'set default' }),
-      },
-      { primaryKey: 'id' },
-    ),
-  ).toThrow(/SET DEFAULT.*without a database default/i)
-}

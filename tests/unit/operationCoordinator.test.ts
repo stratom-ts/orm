@@ -238,6 +238,49 @@ it.each(['capture', 'verification'] as const)(
   },
 )
 
+/**
+ * Exposes mutable native namespace evidence to verify coordinator snapshots.
+ *
+ * @param namespaceContext - Live writable namespace mutated by the scenario.
+ * @param dispositions - Release dispositions observed after identity verification.
+ *
+ * @returns A provider retaining the supplied live namespace object.
+ */
+function createMutableNamespaceProvider(
+  namespaceContext: NonNullable<
+    Awaited<ReturnType<OperationSessionProvider['open']>>['identity']['namespaceContext']
+  >,
+  dispositions: string[],
+): OperationSessionProvider {
+  return {
+    nativeTransactions: true,
+    /** Opens an exclusive fixture session with lifecycle controls. */
+    async open() {
+      return {
+        identity: {
+          database: 'coordinator_test',
+          physicalSession: 'physical-namespace',
+          namespaceContext,
+        },
+        /** Runs fixture SQL and records physical-session ownership. */
+        async query() {
+          return []
+        },
+        /** Runs a fixture statement with configured outcomes. */
+        async run() {},
+        /** Cancels the active physical-session operation. */
+        async cancel() {},
+        /** Releases the fixture lease with configured cleanup behavior. */
+        async release(disposition) {
+          dispositions.push(disposition)
+        },
+      }
+    },
+    /** Closes the fixture provider after its leases settle. */
+    async close() {},
+  }
+}
+
 it('should snapshot nested namespace identity and discard when the live context changes', async () => {
   const namespaceContext = {
     writableDefault: [
@@ -490,49 +533,6 @@ describe('OperationCoordinator queue and shutdown: rejects providers without man
     ).toThrow(/native transaction semantics/i)
   })
 })
-
-/**
- * Exposes mutable native namespace evidence to verify coordinator snapshots.
- *
- * @param namespaceContext - Live writable namespace mutated by the scenario.
- * @param dispositions - Release dispositions observed after identity verification.
- *
- * @returns A provider retaining the supplied live namespace object.
- */
-function createMutableNamespaceProvider(
-  namespaceContext: NonNullable<
-    Awaited<ReturnType<OperationSessionProvider['open']>>['identity']['namespaceContext']
-  >,
-  dispositions: string[],
-): OperationSessionProvider {
-  return {
-    nativeTransactions: true,
-    /** Opens an exclusive fixture session with lifecycle controls. */
-    async open() {
-      return {
-        identity: {
-          database: 'coordinator_test',
-          physicalSession: 'physical-namespace',
-          namespaceContext,
-        },
-        /** Runs fixture SQL and records physical-session ownership. */
-        async query() {
-          return []
-        },
-        /** Runs a fixture statement with configured outcomes. */
-        async run() {},
-        /** Cancels the active physical-session operation. */
-        async cancel() {},
-        /** Releases the fixture lease with configured cleanup behavior. */
-        async release(disposition) {
-          dispositions.push(disposition)
-        },
-      }
-    },
-    /** Closes the fixture provider after its leases settle. */
-    async close() {},
-  }
-}
 
 it('should classify a foreign-copy driver failure and expose its cleanup diagnostics', async () => {
   vi.resetModules()

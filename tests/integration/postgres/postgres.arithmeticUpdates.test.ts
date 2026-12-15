@@ -20,6 +20,22 @@ it('should compose numeric assignments and roll back the complete allocation tra
   })
 })
 
+/** Observes real PostgreSQL lock contention with a bounded wait. */
+async function hasWaitingCounterUpdate(admin: Client, schema: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const result = await admin.query(
+      "select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like $1",
+      [`update %"${schema}"."counter_projects"%`],
+    )
+
+    if (result.rowCount) return true
+
+    await setTimeout(10)
+  }
+
+  return false
+}
+
 it('should allocate unique numbers while an independent client waits on the same project lock', async () => {
   await withPostgresDatabase(tables, async ({ db, createDatabase, admin, schema }) => {
     await seed(db)
@@ -79,19 +95,3 @@ it('should allocate unique numbers while an independent client waits on the same
     expect(await db.from(History).execute()).toHaveLength(2)
   })
 })
-
-/** Observes real PostgreSQL lock contention with a bounded wait. */
-async function hasWaitingCounterUpdate(admin: Client, schema: string): Promise<boolean> {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const result = await admin.query(
-      "select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like $1",
-      [`update %"${schema}"."counter_projects"%`],
-    )
-
-    if (result.rowCount) return true
-
-    await setTimeout(10)
-  }
-
-  return false
-}

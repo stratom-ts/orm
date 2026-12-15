@@ -35,29 +35,6 @@ const extra = {
   json: { value: 'native' },
 }
 
-/** Checks SQL set semantics and grouping on each native database. */
-async function assertSetOperations(db: Db): Promise<void> {
-  await db.migrate().execute()
-
-  await db
-    .insert(SetLeft)
-    .values([1, 1, null, 2].map((value, index) => ({ id: index + 1, value, ...extra })))
-    .execute()
-
-  await db
-    .insert(SetRight)
-    .values([1, null, 3].map((value, index) => ({ id: index + 11, value, ...extra })))
-    .execute()
-
-  await assertNativeSets(db)
-  await assertNativeGrouping(db)
-  await assertNativePages(db)
-  await assertNativeMapping(db)
-  await assertNativeSubqueries(db)
-  await assertNativeTransactions(db)
-  await assertDistinctRows(db)
-}
-
 function operands(db: Db) {
   const a = db.from(SetLeft).select([SetLeft.value])
   const b = db.from(SetRight).select([SetRight.value])
@@ -250,6 +227,29 @@ async function assertDistinctRows(db: Db) {
 
   expect(await a.intersect(b).execute()).toEqual([])
   expect(await a.except(b).execute()).toEqual([{ value: 1, label: 'same' }])
+}
+
+/** Checks SQL set semantics and grouping on each native database. */
+async function assertSetOperations(db: Db): Promise<void> {
+  await db.migrate().execute()
+
+  await db
+    .insert(SetLeft)
+    .values([1, 1, null, 2].map((value, index) => ({ id: index + 1, value, ...extra })))
+    .execute()
+
+  await db
+    .insert(SetRight)
+    .values([1, null, 3].map((value, index) => ({ id: index + 11, value, ...extra })))
+    .execute()
+
+  await assertNativeSets(db)
+  await assertNativeGrouping(db)
+  await assertNativePages(db)
+  await assertNativeMapping(db)
+  await assertNativeSubqueries(db)
+  await assertNativeTransactions(db)
+  await assertDistinctRows(db)
 }
 
 /** Leaves cardinality behavior to the selected database, including its native error. */

@@ -60,6 +60,34 @@ const CatalogLookup = defineTable(
 )
 
 /**
+ * Checks ordered foreign-key source and target columns with their native referential
+ * actions.
+ *
+ * @param namespace - Ordered role-tagged namespace segments used for identity resolution.
+ */
+function assertForeignKeyEvidence(
+  namespace:
+    | Readonly<{
+        identity: readonly CanonicalNamespaceSegment[]
+        owner: CatalogFact<string>
+        relations: CatalogSet<CatalogRelation>
+      }>
+    | undefined,
+) {
+  const children = namespace?.relations.items.find(
+    ({ identity }) => identity.relation.spelling === 'catalog_children',
+  )
+
+  if (children?.table.state !== 'present') throw new Error('Expected child table')
+
+  expect(children.table.value.foreignKeys.items[0]).toMatchObject({
+    referencedRelation: { relation: { spelling: 'catalog_parents' } },
+    referencedColumns: ['id'],
+    semantics: { state: 'present' },
+  })
+}
+
+/**
  * Checks real PostgreSQL relation identities and decoded table evidence within the
  * requested scope.
  *
@@ -139,6 +167,30 @@ function assertOptionalFeatureEvidence(table: CatalogTable): void {
   ])
 }
 
+/** Reads lookup evidence; a reported version selects compatibility SQL on the same server. */
+async function readLookupTable(admin: Client, schema: string, reportedVersion?: string) {
+  const snapshot = await postgresDialect.catalog.introspectCatalog(
+    {
+      async execute({ sql, params }) {
+        const rows = (await admin.query<Record<string, unknown>>(sql, [...params])).rows
+        return reportedVersion && sql.includes('current_database()')
+          ? rows.map((row) => ({ ...row, version: reportedVersion }))
+          : rows
+      },
+    },
+    createCatalogRequest([CatalogLookup], [], [{ role: 'schema', spelling: schema }]),
+  )
+
+  const table = snapshot.namespaces.items
+    .flatMap((namespace) => namespace.relations.items)
+    .find((relation) => relation.identity.relation.spelling === 'catalog_lookup')?.table
+
+  if (table?.state !== 'present')
+    throw new Error('Expected catalog_lookup table evidence')
+
+  return table.value
+}
+
 describe('PostgreSQL catalog optional features', () => {
   beforeAll(waitForPostgres)
 
@@ -170,6 +222,56 @@ describe('PostgreSQL catalog optional features', () => {
     })
   })
 })
+
+/** Compares native member rows with the original joins on ordered and opaque indexes. */
+async function assertKeyedMemberEvidence() {
+  await withPostgresDatabase([], async ({ admin, schema }) => {
+    await admin.query(`
+        create table "${schema}".parent(a text, b text, primary key(b,a));
+        create table "${schema}".child(x text, y text,
+          foreign key(y,x) references "${schema}".parent(b,a));
+        create index child_reverse on "${schema}".child(y,x);
+        create index child_expression on "${schema}".child((lower(x))) include(y) where y is not null;
+        create table "${schema}".empty(id integer);
+      `)
+
+    const request = createCatalogRequest(
+      [],
+      [
+        {
+          kind: 'completeNamespace',
+          namespace: [{ role: 'schema', spelling: schema }],
+        },
+      ],
+    )
+
+    let comparisons = 0
+    const snapshot = await postgresDialect.catalog.introspectCatalog(
+      {
+        async execute(query) {
+          const rows = (
+            await admin.query<Record<string, unknown>>(query.sql, [...query.params])
+          ).rows
+
+          const legacy = query.sql.replaceAll(
+            /join lateral \(select attname from pg_attribute\s+where attrelid = (tbl|ref_tbl).oid and attnum = x.attnum offset 0\) a on true/g,
+            'join pg_attribute a on a.attrelid = $1.oid and a.attnum = x.attnum',
+          )
+
+          expect(rows).toEqual((await admin.query(legacy, [...query.params])).rows)
+
+          if (legacy !== query.sql) comparisons++
+
+          return rows
+        },
+      },
+      request,
+    )
+
+    expect(comparisons).toBe(4)
+    expect(snapshot.namespaces.items[0].relations.items).toHaveLength(3)
+  })
+}
 
 describe('PostgreSQL catalog index semantics', () => {
   beforeAll(waitForPostgres)
@@ -310,150 +412,6 @@ it('should compare PostgreSQL baseline members independently of the current plan
   })
 })
 
-describe('PostgreSQL catalog integration', () => {
-  beforeAll(waitForPostgres)
-
-  it('should report present, absent, complete-empty, and unsupported evidence', async () => {
-    await withPostgresDatabase(
-      [CatalogParents, CatalogChildren],
-      async ({ db, schema, alternateSchema, admin }) => {
-        await db.migrate().execute()
-
-        await admin.query(
-          `create index ${quoteIdentifier('catalog_parents_expression_idx')}
-           on ${quoteIdentifier(schema)}.${quoteIdentifier('catalog_parents')} ((lower(code)))`,
-        )
-
-        const database = await admin.query<{ name: string }>(
-          'select current_database() as name',
-        )
-
-        const registrationDefault = [{ role: 'schema' as const, spelling: schema }]
-        const request = integrationCatalogRequest(registrationDefault, alternateSchema)
-        const catalog = await postgresDialect.catalog.introspectCatalog(
-          {
-            /** Executes fixture SQL with the configured native observations. */
-            async execute(query) {
-              return (
-                await admin.query<Record<string, unknown>>(query.sql, [...query.params])
-              ).rows
-            },
-          },
-          request,
-        )
-
-        assertCatalogScope(catalog, schema, database, alternateSchema)
-      },
-    )
-  })
-})
-
-/** Reads lookup evidence; a reported version selects compatibility SQL on the same server. */
-async function readLookupTable(admin: Client, schema: string, reportedVersion?: string) {
-  const snapshot = await postgresDialect.catalog.introspectCatalog(
-    {
-      async execute({ sql, params }) {
-        const rows = (await admin.query<Record<string, unknown>>(sql, [...params])).rows
-        return reportedVersion && sql.includes('current_database()')
-          ? rows.map((row) => ({ ...row, version: reportedVersion }))
-          : rows
-      },
-    },
-    createCatalogRequest([CatalogLookup], [], [{ role: 'schema', spelling: schema }]),
-  )
-
-  const table = snapshot.namespaces.items
-    .flatMap((namespace) => namespace.relations.items)
-    .find((relation) => relation.identity.relation.spelling === 'catalog_lookup')?.table
-
-  if (table?.state !== 'present')
-    throw new Error('Expected catalog_lookup table evidence')
-
-  return table.value
-}
-
-/**
- * Checks ordered foreign-key source and target columns with their native referential
- * actions.
- *
- * @param namespace - Ordered role-tagged namespace segments used for identity resolution.
- */
-function assertForeignKeyEvidence(
-  namespace:
-    | Readonly<{
-        identity: readonly CanonicalNamespaceSegment[]
-        owner: CatalogFact<string>
-        relations: CatalogSet<CatalogRelation>
-      }>
-    | undefined,
-) {
-  const children = namespace?.relations.items.find(
-    ({ identity }) => identity.relation.spelling === 'catalog_children',
-  )
-
-  if (children?.table.state !== 'present') throw new Error('Expected child table')
-
-  expect(children.table.value.foreignKeys.items[0]).toMatchObject({
-    referencedRelation: { relation: { spelling: 'catalog_parents' } },
-    referencedColumns: ['id'],
-    semantics: { state: 'present' },
-  })
-}
-
-/**
- * Checks requested namespace coverage and relation ownership against observed native
- * catalog evidence.
- *
- * @param catalog - Observed catalog evidence used for desired-schema comparison.
- * @param schema - Isolated or resolved SQL schema spelling used for physical relation
- *   access.
- * @param database - Native database identity or spelling used to scope fixture resources.
- * @param alternateSchema - Second isolated namespace used to test session-default
- *   behavior.
- */
-function assertCatalogScope(
-  catalog: CatalogSnapshot,
-  schema: string,
-  database: QueryResult<{ name: string }>,
-  alternateSchema: string,
-) {
-  expect(catalog.source).toEqual({
-    dialect: 'postgresql',
-    version: expect.stringMatching(/^\d+$/) as unknown,
-  })
-
-  expect(catalog.capabilities).toMatchObject({
-    namespaces: { state: 'supported', fidelity: 'native' },
-    identity: { state: 'supported', fidelity: 'native' },
-    richObjects: { state: 'supported', fidelity: 'opaque' },
-  })
-
-  const namespace = catalog.namespaces.items.find(
-    ({ identity }) => identity.at(-1)?.identifier.spelling === schema,
-  )
-
-  expect(namespace?.relations.coverage).toEqual({
-    state: 'partial',
-    remainder: {
-      state: 'unmanaged',
-      reason: 'Relations outside the requested catalog scope are unmanaged',
-    },
-  })
-
-  assertCatalogAbsenceAndReservations(catalog, database, schema, namespace)
-
-  assertCatalogRelations(namespace)
-
-  const emptyNamespace = catalog.namespaces.items.find(
-    ({ identity }) => identity.at(-1)?.identifier.spelling === alternateSchema,
-  )
-
-  expect(emptyNamespace).toMatchObject({
-    owner: { state: 'present' },
-    relations: { items: [], coverage: { state: 'complete' } },
-  })
-}
-
 /**
  * Checks declared-absent relations and native physical-name reservations in the isolated
  * schema.
@@ -515,6 +473,60 @@ function assertCatalogAbsenceAndReservations(
 }
 
 /**
+ * Checks requested namespace coverage and relation ownership against observed native
+ * catalog evidence.
+ *
+ * @param catalog - Observed catalog evidence used for desired-schema comparison.
+ * @param schema - Isolated or resolved SQL schema spelling used for physical relation
+ *   access.
+ * @param database - Native database identity or spelling used to scope fixture resources.
+ * @param alternateSchema - Second isolated namespace used to test session-default
+ *   behavior.
+ */
+function assertCatalogScope(
+  catalog: CatalogSnapshot,
+  schema: string,
+  database: QueryResult<{ name: string }>,
+  alternateSchema: string,
+) {
+  expect(catalog.source).toEqual({
+    dialect: 'postgresql',
+    version: expect.stringMatching(/^\d+$/) as unknown,
+  })
+
+  expect(catalog.capabilities).toMatchObject({
+    namespaces: { state: 'supported', fidelity: 'native' },
+    identity: { state: 'supported', fidelity: 'native' },
+    richObjects: { state: 'supported', fidelity: 'opaque' },
+  })
+
+  const namespace = catalog.namespaces.items.find(
+    ({ identity }) => identity.at(-1)?.identifier.spelling === schema,
+  )
+
+  expect(namespace?.relations.coverage).toEqual({
+    state: 'partial',
+    remainder: {
+      state: 'unmanaged',
+      reason: 'Relations outside the requested catalog scope are unmanaged',
+    },
+  })
+
+  assertCatalogAbsenceAndReservations(catalog, database, schema, namespace)
+
+  assertCatalogRelations(namespace)
+
+  const emptyNamespace = catalog.namespaces.items.find(
+    ({ identity }) => identity.at(-1)?.identifier.spelling === alternateSchema,
+  )
+
+  expect(emptyNamespace).toMatchObject({
+    owner: { state: 'present' },
+    relations: { items: [], coverage: { state: 'complete' } },
+  })
+}
+
+/**
  * Requests fixture relations, an absent relation, and complete alternate-namespace
  * coverage.
  *
@@ -546,52 +558,40 @@ function integrationCatalogRequest(
   )
 }
 
-/** Compares native member rows with the original joins on ordered and opaque indexes. */
-async function assertKeyedMemberEvidence() {
-  await withPostgresDatabase([], async ({ admin, schema }) => {
-    await admin.query(`
-        create table "${schema}".parent(a text, b text, primary key(b,a));
-        create table "${schema}".child(x text, y text,
-          foreign key(y,x) references "${schema}".parent(b,a));
-        create index child_reverse on "${schema}".child(y,x);
-        create index child_expression on "${schema}".child((lower(x))) include(y) where y is not null;
-        create table "${schema}".empty(id integer);
-      `)
+describe('PostgreSQL catalog integration', () => {
+  beforeAll(waitForPostgres)
 
-    const request = createCatalogRequest(
-      [],
-      [
-        {
-          kind: 'completeNamespace',
-          namespace: [{ role: 'schema', spelling: schema }],
-        },
-      ],
-    )
+  it('should report present, absent, complete-empty, and unsupported evidence', async () => {
+    await withPostgresDatabase(
+      [CatalogParents, CatalogChildren],
+      async ({ db, schema, alternateSchema, admin }) => {
+        await db.migrate().execute()
 
-    let comparisons = 0
-    const snapshot = await postgresDialect.catalog.introspectCatalog(
-      {
-        async execute(query) {
-          const rows = (
-            await admin.query<Record<string, unknown>>(query.sql, [...query.params])
-          ).rows
+        await admin.query(
+          `create index ${quoteIdentifier('catalog_parents_expression_idx')}
+           on ${quoteIdentifier(schema)}.${quoteIdentifier('catalog_parents')} ((lower(code)))`,
+        )
 
-          const legacy = query.sql.replaceAll(
-            /join lateral \(select attname from pg_attribute\s+where attrelid = (tbl|ref_tbl).oid and attnum = x.attnum offset 0\) a on true/g,
-            'join pg_attribute a on a.attrelid = $1.oid and a.attnum = x.attnum',
-          )
+        const database = await admin.query<{ name: string }>(
+          'select current_database() as name',
+        )
 
-          expect(rows).toEqual((await admin.query(legacy, [...query.params])).rows)
+        const registrationDefault = [{ role: 'schema' as const, spelling: schema }]
+        const request = integrationCatalogRequest(registrationDefault, alternateSchema)
+        const catalog = await postgresDialect.catalog.introspectCatalog(
+          {
+            /** Executes fixture SQL with the configured native observations. */
+            async execute(query) {
+              return (
+                await admin.query<Record<string, unknown>>(query.sql, [...query.params])
+              ).rows
+            },
+          },
+          request,
+        )
 
-          if (legacy !== query.sql) comparisons++
-
-          return rows
-        },
+        assertCatalogScope(catalog, schema, database, alternateSchema)
       },
-      request,
     )
-
-    expect(comparisons).toBe(4)
-    expect(snapshot.namespaces.items[0].relations.items).toHaveLength(3)
   })
-}
+})

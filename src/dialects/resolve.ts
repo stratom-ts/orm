@@ -12,6 +12,24 @@ const productionDialects: readonly Dialect[] = /* @__PURE__ */ Object.freeze([
   sqliteDialect,
 ])
 
+/** Adds one validated member to a registry. */
+function insertDialect(registry: Map<string, Dialect>, dialect: Dialect): void {
+  if (
+    typeof dialect.id !== 'string' ||
+    dialect.id.length === 0 ||
+    dialect.id.trim() !== dialect.id ||
+    dialect.id.includes('\0')
+  ) {
+    throw new SchemaError({ message: 'dialect id must be a non-empty identifier' })
+  }
+
+  if (registry.has(dialect.id)) {
+    throw new SchemaError({ message: `dialect "${dialect.id}" is already registered` })
+  }
+
+  registry.set(dialect.id, dialect)
+}
+
 /** Constructs a validated dialect registry without silently replacing duplicate ids. */
 function createDialectRegistry(dialects: readonly Dialect[]): Map<string, Dialect> {
   const registry = new Map<string, Dialect>()
@@ -39,24 +57,6 @@ function registerDialectForTest(dialect: Dialect): () => void {
   return () => {
     if (registry.get(dialect.id) === dialect) registry.delete(dialect.id)
   }
-}
-
-/** Adds one validated member to a registry. */
-function insertDialect(registry: Map<string, Dialect>, dialect: Dialect): void {
-  if (
-    typeof dialect.id !== 'string' ||
-    dialect.id.length === 0 ||
-    dialect.id.trim() !== dialect.id ||
-    dialect.id.includes('\0')
-  ) {
-    throw new SchemaError({ message: 'dialect id must be a non-empty identifier' })
-  }
-
-  if (registry.has(dialect.id)) {
-    throw new SchemaError({ message: `dialect "${dialect.id}" is already registered` })
-  }
-
-  registry.set(dialect.id, dialect)
 }
 
 /**

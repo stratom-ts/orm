@@ -22,56 +22,6 @@ type MigrationContext = {
   tracing?: QueryTracing
 }
 
-function createScopedMigrationMethods(
-  context: MigrationContext,
-  transactionScope: TransactionScope | undefined,
-): Pick<Db, 'migrate' | 'runMigrations'> {
-  const migrate = () => createClientMigration(context, transactionScope)
-
-  return { migrate, runMigrations: (options) => migrate().execute(options) }
-}
-
-/**
- * Creates a desired-state migration builder for the registered tables.
- *
- * @example
- *   const plan = await db.migrate().plan()
- *   const preview = await db.migrate().dryRun()
- */
-function createClientMigration(
-  context: MigrationContext,
-  transactionScope: TransactionScope | undefined,
-): MigrateBuilder {
-  const { config, dialect, columnNames } = context
-  context.ensureClientOpen()
-
-  return createMigrateBuilder({
-    schemas: config.schemas,
-    ...(config.migrationHistory === true
-      ? { historyDialect: dialect, inTransaction: !!transactionScope }
-      : {}),
-    migration: clientMigrationAdapter(dialect, config.map, columnNames),
-    runOperation: createMigrationRunner(context, transactionScope),
-    ...(config.applicationId === undefined
-      ? {}
-      : { applicationId: config.applicationId }),
-    ...(config.defaultNamespace === undefined
-      ? {}
-      : { defaultNamespace: config.defaultNamespace }),
-    ...(config.migrationOwnership === undefined
-      ? {}
-      : { migrationOwnership: config.migrationOwnership }),
-    /** Prevents migration execution from inside a transaction client. */
-    assertCanExecute() {
-      if (transactionScope) {
-        throw new MigrationError({
-          message: 'Cannot execute migrations inside a transaction',
-        })
-      }
-    },
-  })
-}
-
 /** Binds the client's explicit result contract without changing shared dialect policies. */
 function clientMigrationAdapter(
   dialect: Dialect,
@@ -127,6 +77,56 @@ function createMigrationRunner(
       tracing,
     )
   }
+}
+
+/**
+ * Creates a desired-state migration builder for the registered tables.
+ *
+ * @example
+ *   const plan = await db.migrate().plan()
+ *   const preview = await db.migrate().dryRun()
+ */
+function createClientMigration(
+  context: MigrationContext,
+  transactionScope: TransactionScope | undefined,
+): MigrateBuilder {
+  const { config, dialect, columnNames } = context
+  context.ensureClientOpen()
+
+  return createMigrateBuilder({
+    schemas: config.schemas,
+    ...(config.migrationHistory === true
+      ? { historyDialect: dialect, inTransaction: !!transactionScope }
+      : {}),
+    migration: clientMigrationAdapter(dialect, config.map, columnNames),
+    runOperation: createMigrationRunner(context, transactionScope),
+    ...(config.applicationId === undefined
+      ? {}
+      : { applicationId: config.applicationId }),
+    ...(config.defaultNamespace === undefined
+      ? {}
+      : { defaultNamespace: config.defaultNamespace }),
+    ...(config.migrationOwnership === undefined
+      ? {}
+      : { migrationOwnership: config.migrationOwnership }),
+    /** Prevents migration execution from inside a transaction client. */
+    assertCanExecute() {
+      if (transactionScope) {
+        throw new MigrationError({
+          message: 'Cannot execute migrations inside a transaction',
+        })
+      }
+    },
+  })
+}
+
+function createScopedMigrationMethods(
+  context: MigrationContext,
+  transactionScope: TransactionScope | undefined,
+): Pick<Db, 'migrate' | 'runMigrations'> {
+  const migrate = () => createClientMigration(context, transactionScope)
+
+  return { migrate, runMigrations: (options) => migrate().execute(options) }
 }
 
 export { createScopedMigrationMethods }

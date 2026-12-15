@@ -161,63 +161,6 @@ async function cancelSession(
 }
 
 /**
- * Races one physical-session operation against cancellation and an optional deadline.
- *
- * @example
- *   const rows = await runCancellable({
- *     runtime,
- *     state,
- *     stage: 'lock',
- *     operation: () => runtime.executor.execute(query),
- *   })
- *
- * @param options - Runtime, shared state, operation, stage, and optional deadline.
- *
- * @returns The operation value, or rejection with cancellation and cleanup evidence.
- */
-async function runCancellable<T>(options: {
-  runtime: PostgresMigrationRuntimeOptions
-  state: CancellationState
-
-  /** Runs one physical-session operation. */
-  operation: () => Promise<T>
-  stage: MigrationExecutionStage
-  timeoutMs?: number
-  timeoutMessage?: string
-}): Promise<T> {
-  const { runtime, state, stage, timeoutMs } = options
-
-  if (runtime.signal?.aborted) {
-    const cleanupFailures = await cancelSession(runtime, state)
-    throw new PostgresMigrationSignalAbortedError(
-      'Migration execution was aborted',
-      stage,
-      cleanupFailures,
-    )
-  }
-
-  const operation = options.operation()
-
-  const { interrupted, timer, abort } = armOperationInterruption(timeoutMs, runtime)
-  const settled = operation.then(
-    (value) => ({ kind: 'value' as const, value }),
-    (cause: unknown) => ({ kind: 'error' as const, cause }),
-  )
-
-  const result = await Promise.race([settled, interrupted])
-
-  if (timer) clearTimeout(timer)
-  if (abort) runtime.signal?.removeEventListener('abort', abort)
-
-  if (result === 'timeout' || result === 'abort')
-    return rejectInterruptedOperation(result, runtime, state, operation, options, stage)
-
-  if (result.kind === 'error') throw result.cause
-
-  return result.value
-}
-
-/**
  * Cancels interrupted work and reports its observed stage and cleanup evidence.
  *
  * @param result - Captured execution result or validated input whose outcome is being
@@ -291,49 +234,110 @@ function armOperationInterruption(
 }
 
 /**
- * Cancels immediately when a deadline or signal is observed between SQL calls.
+ * Races one physical-session operation against cancellation and an optional deadline.
  *
- * @param options - Runtime capabilities for the physical session.
- * @param state - Shared cancellation state to mark.
- * @param stage - Migration stage interrupted by cancellation.
- * @param timeout - Whether a deadline, rather than an abort signal, was observed.
- * @param acquired - Confirmed locks to release in reverse order before cancellation.
+ * @example
+ *   const rows = await runCancellable({
+ *     runtime,
+ *     state,
+ *     stage: 'lock',
+ *     operation: () => runtime.executor.execute(query),
+ *   })
+ *
+ * @param options - Runtime, shared state, operation, stage, and optional deadline.
+ *
+ * @returns The operation value, or rejection with cancellation and cleanup evidence.
  */
-async function stopCancelled(
-  options: PostgresMigrationRuntimeOptions,
-  state: CancellationState,
-  stage: MigrationExecutionStage,
-  timeout: boolean,
-  acquired: readonly PostgresAdvisoryLockIdentity[] = [],
-): Promise<never> {
-  const cleanupFailures: MigrationCleanupFailure[] = []
-  let sessionCancelled = false
+async function runCancellable<T>(options: {
+  runtime: PostgresMigrationRuntimeOptions
+  state: CancellationState
 
-  sessionCancelled = await releaseCancelledLocks(
-    state,
-    acquired,
-    options,
-    cleanupFailures,
-    sessionCancelled,
-  )
+  /** Runs one physical-session operation. */
+  operation: () => Promise<T>
+  stage: MigrationExecutionStage
+  timeoutMs?: number
+  timeoutMessage?: string
+}): Promise<T> {
+  const { runtime, state, stage, timeoutMs } = options
 
-  if (!sessionCancelled) cleanupFailures.push(...(await cancelSession(options, state)))
-
-  if (timeout) {
-    throw new PostgresMigrationLockTimeoutError(
-      options.lockTimeoutMs === 0
-        ? 'Migration advisory lock was not available after one no-wait try'
-        : `Timed out acquiring the migration advisory lock after ${options.lockTimeoutMs}ms`,
+  if (runtime.signal?.aborted) {
+    const cleanupFailures = await cancelSession(runtime, state)
+    throw new PostgresMigrationSignalAbortedError(
+      'Migration execution was aborted',
       stage,
       cleanupFailures,
     )
   }
 
-  throw new PostgresMigrationSignalAbortedError(
-    'Migration execution was aborted',
-    stage,
-    cleanupFailures,
+  const operation = options.operation()
+
+  const { interrupted, timer, abort } = armOperationInterruption(timeoutMs, runtime)
+  const settled = operation.then(
+    (value) => ({ kind: 'value' as const, value }),
+    (cause: unknown) => ({ kind: 'error' as const, cause }),
   )
+
+  const result = await Promise.race([settled, interrupted])
+
+  if (timer) clearTimeout(timer)
+  if (abort) runtime.signal?.removeEventListener('abort', abort)
+
+  if (result === 'timeout' || result === 'abort')
+    return rejectInterruptedOperation(result, runtime, state, operation, options, stage)
+
+  if (result.kind === 'error') throw result.cause
+
+  return result.value
+}
+
+/**
+ * Attempts every advisory-lock release and retains each verification failure.
+ *
+ * @example
+ *   const failures = await releaseCoordinationFailures(runtime, acquired)
+ *
+ * @param options - Runtime capabilities for the locked session.
+ * @param identities - Confirmed locks to release in reverse acquisition order.
+ */
+async function releaseCoordinationFailures(
+  options: PostgresMigrationRuntimeOptions,
+  identities: readonly PostgresAdvisoryLockIdentity[] = [
+    {
+      kind: 'database',
+      classId: POSTGRES_MIGRATION_ADVISORY_LOCK_CLASS,
+      lockId: POSTGRES_MIGRATION_ADVISORY_LOCK_ID,
+      canonicalIdentity: 'stratom/migration/database/postgresql',
+    },
+  ],
+): Promise<MigrationCleanupFailure[]> {
+  const failures: MigrationCleanupFailure[] = []
+
+  for (const identity of [...identities].reverse()) {
+    const release = await attempt(async () => {
+      const [row] = await options.executor.execute(
+        {
+          sql: 'select pg_advisory_unlock($1, $2) as "unlocked"',
+          params: [identity.classId, identity.lockId],
+        },
+        { source: 'coordination' },
+      )
+
+      if (
+        typeof row !== 'object' ||
+        row === null ||
+        !('unlocked' in row) ||
+        row.unlocked !== true
+      ) {
+        throw new InvariantError(
+          'PostgreSQL did not verify migration advisory lock release',
+        )
+      }
+    })
+
+    if (!release.ok) failures.push({ stage: 'unlock', cause: release.error })
+  }
+
+  return failures
 }
 
 /**
@@ -396,65 +400,49 @@ async function releaseCancelledLocks(
 }
 
 /**
- * Polls one advisory lock under the shared deadline and records confirmed acquisition.
+ * Cancels immediately when a deadline or signal is observed between SQL calls.
  *
- * @param options - Configuration and dependencies for this operation.
- * @param state - Shared mutable state that preserves progress and cleanup outcomes across
- *   calls.
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- * @param acquired - Confirmed advisory-lock identities recorded in acquisition order.
- * @param deadline - Monotonic time at which the overall lock-acquisition wait expires.
+ * @param options - Runtime capabilities for the physical session.
+ * @param state - Shared cancellation state to mark.
+ * @param stage - Migration stage interrupted by cancellation.
+ * @param timeout - Whether a deadline, rather than an abort signal, was observed.
+ * @param acquired - Confirmed locks to release in reverse order before cancellation.
  */
-async function acquireCoordinationLock(
+async function stopCancelled(
   options: PostgresMigrationRuntimeOptions,
   state: CancellationState,
-  identity: PostgresAdvisoryLockIdentity,
-  acquired: PostgresAdvisoryLockIdentity[],
-  deadline: number,
-): Promise<void> {
-  let firstAttempt = true
+  stage: MigrationExecutionStage,
+  timeout: boolean,
+  acquired: readonly PostgresAdvisoryLockIdentity[] = [],
+): Promise<never> {
+  const cleanupFailures: MigrationCleanupFailure[] = []
+  let sessionCancelled = false
 
-  for (;;) {
-    const { timeout, deadlineRemaining } = await coordinationAttemptTimeout(
-      deadline,
-      options,
-      firstAttempt,
-      state,
-      acquired,
+  sessionCancelled = await releaseCancelledLocks(
+    state,
+    acquired,
+    options,
+    cleanupFailures,
+    sessionCancelled,
+  )
+
+  if (!sessionCancelled) cleanupFailures.push(...(await cancelSession(options, state)))
+
+  if (timeout) {
+    throw new PostgresMigrationLockTimeoutError(
+      options.lockTimeoutMs === 0
+        ? 'Migration advisory lock was not available after one no-wait try'
+        : `Timed out acquiring the migration advisory lock after ${options.lockTimeoutMs}ms`,
+      stage,
+      cleanupFailures,
     )
-
-    const row = await attemptCoordinationLock(
-      options,
-      state,
-      timeout,
-      deadlineRemaining,
-      identity,
-    )
-
-    firstAttempt = false
-
-    if (typeof row !== 'object' || row === null || !('locked' in row)) {
-      state.sessionUncertain = true
-      throw new InvariantError(
-        'PostgreSQL did not return a migration advisory lock result',
-      )
-    }
-
-    if (row.locked === true) {
-      acquired.push(identity)
-      return
-    }
-
-    if (row.locked !== false) {
-      state.sessionUncertain = true
-      throw new InvariantError(
-        'PostgreSQL returned an invalid migration advisory lock result',
-      )
-    }
-
-    await awaitCoordinationRetry(options, state, acquired, deadline)
   }
+
+  throw new PostgresMigrationSignalAbortedError(
+    'Migration execution was aborted',
+    stage,
+    cleanupFailures,
+  )
 }
 
 /**
@@ -497,6 +485,38 @@ async function coordinationAttemptTimeout(
   }
 
   return { timeout, deadlineRemaining }
+}
+
+/**
+ * Waits until the next lock poll or rejects promptly when the signal aborts.
+ *
+ * @param signal - Abort signal that interrupts lock waits or active physical work.
+ * @param waitRemaining - Milliseconds to wait before the next advisory-lock attempt.
+ *
+ * @returns Elapsed or aborted status after the poll timer or abort signal settles.
+ */
+function waitForLockPoll(
+  signal: AbortSignal | undefined,
+  waitRemaining: number,
+): Promise<'elapsed' | 'aborted'> {
+  return new Promise<'elapsed' | 'aborted'>((resolve) => {
+    const poll = {
+      timer: setTimeout(
+        () => {
+          signal?.removeEventListener('abort', poll.abort)
+          resolve('elapsed')
+        },
+        Math.min(MIGRATION_LOCK_POLL_INTERVAL_MS, waitRemaining),
+      ),
+      abort: () => {
+        clearTimeout(poll.timer)
+        signal?.removeEventListener('abort', poll.abort)
+        resolve('aborted')
+      },
+    }
+
+    signal?.addEventListener('abort', poll.abort, { once: true })
+  })
 }
 
 /**
@@ -594,6 +614,68 @@ async function attemptCoordinationLock(
 }
 
 /**
+ * Polls one advisory lock under the shared deadline and records confirmed acquisition.
+ *
+ * @param options - Configuration and dependencies for this operation.
+ * @param state - Shared mutable state that preserves progress and cleanup outcomes across
+ *   calls.
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ * @param acquired - Confirmed advisory-lock identities recorded in acquisition order.
+ * @param deadline - Monotonic time at which the overall lock-acquisition wait expires.
+ */
+async function acquireCoordinationLock(
+  options: PostgresMigrationRuntimeOptions,
+  state: CancellationState,
+  identity: PostgresAdvisoryLockIdentity,
+  acquired: PostgresAdvisoryLockIdentity[],
+  deadline: number,
+): Promise<void> {
+  let firstAttempt = true
+
+  for (;;) {
+    const { timeout, deadlineRemaining } = await coordinationAttemptTimeout(
+      deadline,
+      options,
+      firstAttempt,
+      state,
+      acquired,
+    )
+
+    const row = await attemptCoordinationLock(
+      options,
+      state,
+      timeout,
+      deadlineRemaining,
+      identity,
+    )
+
+    firstAttempt = false
+
+    if (typeof row !== 'object' || row === null || !('locked' in row)) {
+      state.sessionUncertain = true
+      throw new InvariantError(
+        'PostgreSQL did not return a migration advisory lock result',
+      )
+    }
+
+    if (row.locked === true) {
+      acquired.push(identity)
+      return
+    }
+
+    if (row.locked !== false) {
+      state.sessionUncertain = true
+      throw new InvariantError(
+        'PostgreSQL returned an invalid migration advisory lock result',
+      )
+    }
+
+    await awaitCoordinationRetry(options, state, acquired, deadline)
+  }
+}
+
+/**
  * Acquires all PostgreSQL migration advisory locks under one monotonic deadline.
  *
  * @example
@@ -653,54 +735,52 @@ async function releaseCoordination(
   if (failures.length > 0) throw failures[0].cause
 }
 
-/**
- * Attempts every advisory-lock release and retains each verification failure.
- *
- * @example
- *   const failures = await releaseCoordinationFailures(runtime, acquired)
- *
- * @param options - Runtime capabilities for the locked session.
- * @param identities - Confirmed locks to release in reverse acquisition order.
- */
-async function releaseCoordinationFailures(
+/** Verifies a guarded column drop against the authoritative data snapshot. */
+async function assertColumnDropPrecondition(
   options: PostgresMigrationRuntimeOptions,
-  identities: readonly PostgresAdvisoryLockIdentity[] = [
-    {
-      kind: 'database',
-      classId: POSTGRES_MIGRATION_ADVISORY_LOCK_CLASS,
-      lockId: POSTGRES_MIGRATION_ADVISORY_LOCK_ID,
-      canonicalIdentity: 'stratom/migration/database/postgresql',
-    },
-  ],
-): Promise<MigrationCleanupFailure[]> {
-  const failures: MigrationCleanupFailure[] = []
-
-  for (const identity of [...identities].reverse()) {
-    const release = await attempt(async () => {
-      const [row] = await options.executor.execute(
-        {
-          sql: 'select pg_advisory_unlock($1, $2) as "unlocked"',
-          params: [identity.classId, identity.lockId],
-        },
-        { source: 'coordination' },
-      )
-
-      if (
-        typeof row !== 'object' ||
-        row === null ||
-        !('unlocked' in row) ||
-        row.unlocked !== true
-      ) {
-        throw new InvariantError(
-          'PostgreSQL did not verify migration advisory lock release',
-        )
-      }
+  precondition: Extract<MigrationPrecondition, { kind: 'column_has_only_nulls' }>,
+): Promise<void> {
+  const { target } = precondition
+  const schema = schemaFromNamespace(target.relation.namespace)
+  const relation = `${quoteIdentifier(schema)}.${quoteIdentifier(target.relation.relation.spelling)}`
+  const failure = (
+    reason: 'contains_non_null_values' | 'verification_failed',
+    cause?: unknown,
+  ) =>
+    new MigrationError({
+      message: `Cannot drop column ${relation}.${quoteIdentifier(target.column.spelling)}: ${reason === 'contains_non_null_values' ? 'column contains non-NULL values' : 'could not verify column data'}; use allow('dangerouslyDropColumn') to override the data guard`,
+      ...(cause === undefined ? {} : { cause }),
+      stage: 'precondition' as const,
+      outcome: 'unchanged' as const,
+      retryable: false,
+      preconditionFailure: { target, reason },
+      sourceStepIndexes: precondition.sourceStepIndexes,
     })
 
-    if (!release.ok) failures.push({ stage: 'unlock', cause: release.error })
+  let rows
+  try {
+    rows = await options.executor.execute(
+      {
+        sql: `select exists(select 1 from ${relation} where ${quoteIdentifier(target.column.spelling)} is not null) as has_data`,
+        params: [],
+      },
+      { source: 'catalog' },
+    )
+  } catch (cause) {
+    if (isErrorTag(cause, 'QueryError') || isErrorTag(cause, 'DriverError'))
+      throw failure('verification_failed', cause)
+
+    throw cause
   }
 
-  return failures
+  if (
+    rows.length !== 1 ||
+    typeof (rows[0] as { has_data?: unknown } | undefined)?.has_data !== 'boolean'
+  )
+    throw failure('verification_failed')
+
+  if ((rows[0] as { has_data: boolean }).has_data)
+    throw failure('contains_non_null_values')
 }
 
 /**
@@ -764,86 +844,6 @@ async function assertPrecondition(
       `Cannot set column '${schema}.${precondition.relation.relation.spelling}.${precondition.column}' as NOT NULL - column has NULL values`,
     )
   }
-}
-
-/** Verifies a guarded column drop against the authoritative data snapshot. */
-async function assertColumnDropPrecondition(
-  options: PostgresMigrationRuntimeOptions,
-  precondition: Extract<MigrationPrecondition, { kind: 'column_has_only_nulls' }>,
-): Promise<void> {
-  const { target } = precondition
-  const schema = schemaFromNamespace(target.relation.namespace)
-  const relation = `${quoteIdentifier(schema)}.${quoteIdentifier(target.relation.relation.spelling)}`
-  const failure = (
-    reason: 'contains_non_null_values' | 'verification_failed',
-    cause?: unknown,
-  ) =>
-    new MigrationError({
-      message: `Cannot drop column ${relation}.${quoteIdentifier(target.column.spelling)}: ${reason === 'contains_non_null_values' ? 'column contains non-NULL values' : 'could not verify column data'}; use allow('dangerouslyDropColumn') to override the data guard`,
-      ...(cause === undefined ? {} : { cause }),
-      stage: 'precondition' as const,
-      outcome: 'unchanged' as const,
-      retryable: false,
-      preconditionFailure: { target, reason },
-      sourceStepIndexes: precondition.sourceStepIndexes,
-    })
-
-  let rows
-  try {
-    rows = await options.executor.execute(
-      {
-        sql: `select exists(select 1 from ${relation} where ${quoteIdentifier(target.column.spelling)} is not null) as has_data`,
-        params: [],
-      },
-      { source: 'catalog' },
-    )
-  } catch (cause) {
-    if (isErrorTag(cause, 'QueryError') || isErrorTag(cause, 'DriverError'))
-      throw failure('verification_failed', cause)
-
-    throw cause
-  }
-
-  if (
-    rows.length !== 1 ||
-    typeof (rows[0] as { has_data?: unknown } | undefined)?.has_data !== 'boolean'
-  )
-    throw failure('verification_failed')
-
-  if ((rows[0] as { has_data: boolean }).has_data)
-    throw failure('contains_non_null_values')
-}
-
-/**
- * Waits until the next lock poll or rejects promptly when the signal aborts.
- *
- * @param signal - Abort signal that interrupts lock waits or active physical work.
- * @param waitRemaining - Milliseconds to wait before the next advisory-lock attempt.
- *
- * @returns Elapsed or aborted status after the poll timer or abort signal settles.
- */
-function waitForLockPoll(
-  signal: AbortSignal | undefined,
-  waitRemaining: number,
-): Promise<'elapsed' | 'aborted'> {
-  return new Promise<'elapsed' | 'aborted'>((resolve) => {
-    const timer = setTimeout(
-      () => {
-        signal?.removeEventListener('abort', abort)
-        resolve('elapsed')
-      },
-      Math.min(MIGRATION_LOCK_POLL_INTERVAL_MS, waitRemaining),
-    )
-
-    /** Rejects the pending lock-poll wait when cancellation is signaled. */
-    const abort = () => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', abort)
-      resolve('aborted')
-    }
-
-    signal?.addEventListener('abort', abort, { once: true })
-  })
 }
 
 export type {

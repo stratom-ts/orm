@@ -115,6 +115,35 @@ function validatePrimaryKey(
 }
 
 /**
+ * Rejects empty, unknown, or repeated columns in a declared index.
+ *
+ * @param columns - Ordered column names, references, or observations used by this
+ *   operation.
+ * @param columnNames - Declared column spellings used to validate member references.
+ * @param metadata - Authored schema metadata used for validation and storage rules.
+ */
+function assertIndexColumns(
+  columns: readonly string[],
+  columnNames: string[],
+  metadata: TableMetadata,
+) {
+  for (const column of columns) assertNonEmptyString(column, 'index column')
+  const unknownColumn = columns.find((column) => !columnNames.includes(column))
+
+  if (unknownColumn !== undefined) {
+    throw new SchemaError({
+      message: `index column "${unknownColumn}" is not defined on table "${metadata.name}"`,
+    })
+  }
+
+  if (new Set(columns).size !== columns.length) {
+    throw new SchemaError({
+      message: `index on table "${metadata.name}" contains duplicate columns`,
+    })
+  }
+}
+
+/**
  * Asserts every index has a valid name and references only declared columns.
  *
  * @example
@@ -168,35 +197,6 @@ function validateIndexes(metadata: TableMetadata, columnNames: string[]): void {
     }
 
     names.add(index.name)
-  }
-}
-
-/**
- * Rejects empty, unknown, or repeated columns in a declared index.
- *
- * @param columns - Ordered column names, references, or observations used by this
- *   operation.
- * @param columnNames - Declared column spellings used to validate member references.
- * @param metadata - Authored schema metadata used for validation and storage rules.
- */
-function assertIndexColumns(
-  columns: readonly string[],
-  columnNames: string[],
-  metadata: TableMetadata,
-) {
-  for (const column of columns) assertNonEmptyString(column, 'index column')
-  const unknownColumn = columns.find((column) => !columnNames.includes(column))
-
-  if (unknownColumn !== undefined) {
-    throw new SchemaError({
-      message: `index column "${unknownColumn}" is not defined on table "${metadata.name}"`,
-    })
-  }
-
-  if (new Set(columns).size !== columns.length) {
-    throw new SchemaError({
-      message: `index on table "${metadata.name}" contains duplicate columns`,
-    })
   }
 }
 
@@ -413,6 +413,47 @@ function validateTableMetadata(
 }
 
 /**
+ * Builds typed column references from the validated table metadata.
+ *
+ * @param columnNames - Declared column spellings used to validate member references.
+ * @param columns - Ordered column names, references, or observations used by this
+ *   operation.
+ * @param metadata - Authored schema metadata used for validation and storage rules.
+ * @param schema - Valibot schema used to read validation, storage, and metadata facts.
+ *
+ * @returns Typed column references from the validated table metadata.
+ */
+function createColumnRefs<
+  S extends TableSchema,
+  TRelation extends RelationIdentityInput = RelationIdentityInput,
+>(
+  columnNames: string[],
+  columns: Record<string, ColumnRef>,
+  metadata: TableMetadata,
+  schema: S,
+) {
+  for (const columnName of columnNames) {
+    columns[columnName] = {
+      relation: metadata.relation,
+      column: columnName,
+      __type: undefined,
+    }
+  }
+
+  // Column refs first; reserved handle methods win if a column reuses those names.
+  const handle = {
+    ...(columns as ColumnRefsOf<S, TRelation>),
+    [TABLE_HANDLE]: true as const,
+    /** Returns the original table schema. */
+    getSchema: () => schema,
+    /** Returns the validated table metadata. */
+    getTableMetadata: () => metadata as TableMetadata<SchemaNameOf<S>>,
+  }
+
+  return handle
+}
+
+/**
  * Validates Valibot table metadata and returns a table handle with typed column refs.
  *
  * @example
@@ -488,47 +529,6 @@ type DefinedTableSchema<
     MetadataAction<InferOutput<ObjectSchema<TCols, undefined>>, TableMetadata<TName>>,
   ]
 >
-
-/**
- * Builds typed column references from the validated table metadata.
- *
- * @param columnNames - Declared column spellings used to validate member references.
- * @param columns - Ordered column names, references, or observations used by this
- *   operation.
- * @param metadata - Authored schema metadata used for validation and storage rules.
- * @param schema - Valibot schema used to read validation, storage, and metadata facts.
- *
- * @returns Typed column references from the validated table metadata.
- */
-function createColumnRefs<
-  S extends TableSchema,
-  TRelation extends RelationIdentityInput = RelationIdentityInput,
->(
-  columnNames: string[],
-  columns: Record<string, ColumnRef>,
-  metadata: TableMetadata,
-  schema: S,
-) {
-  for (const columnName of columnNames) {
-    columns[columnName] = {
-      relation: metadata.relation,
-      column: columnName,
-      __type: undefined,
-    }
-  }
-
-  // Column refs first; reserved handle methods win if a column reuses those names.
-  const handle = {
-    ...(columns as ColumnRefsOf<S, TRelation>),
-    [TABLE_HANDLE]: true as const,
-    /** Returns the original table schema. */
-    getSchema: () => schema,
-    /** Returns the validated table metadata. */
-    getTableMetadata: () => metadata as TableMetadata<SchemaNameOf<S>>,
-  }
-
-  return handle
-}
 
 /**
  * Defines a table from a name, object schema or entries, and table options.
@@ -628,6 +628,43 @@ function isTableHandle(value: unknown): value is TableHandle {
   }
 }
 
+const aliasSources = new WeakMap<object, TableHandle>()
+const aliasOccurrences = new WeakMap<object, string>()
+
+function aliasTable<
+  S extends TableSchema,
+  R extends RelationIdentityInput,
+  const N extends string,
+>(table: TableHandle<S, R>, name: N): TableHandle<S, R & { readonly alias: N }> {
+  if (!isTableHandle(table))
+    throw new SchemaError({ message: 'alias requires a defined table' })
+
+  assertNonEmptyString(name, 'query alias')
+  const metadata = table.getTableMetadata()
+  const relation = { ...metadata.relation, alias: name }
+  const handle = {
+    [TABLE_HANDLE]: true,
+    getSchema: () => table.getSchema(),
+    getTableMetadata: () => ({ ...metadata, relation }),
+  }
+
+  for (const column of Object.keys(table.getSchema().entries)) {
+    Object.defineProperty(handle, column, {
+      value: { relation, column, __type: undefined },
+      enumerable: true,
+    })
+  }
+
+  definedTableHandles.set(handle, {
+    getSchema: handle.getSchema,
+    getTableMetadata: handle.getTableMetadata,
+  })
+
+  aliasSources.set(handle, table)
+  aliasOccurrences.set(relation, name)
+  return handle as TableHandle<S, R & { readonly alias: N }>
+}
+
 /** A distinct occurrence of a registered table in a query. */
 function alias<
   R,
@@ -667,43 +704,6 @@ function alias(table: unknown, name: string): unknown {
 
   return aliasTable(table as TableHandle, name)
 }
-
-function aliasTable<
-  S extends TableSchema,
-  R extends RelationIdentityInput,
-  const N extends string,
->(table: TableHandle<S, R>, name: N): TableHandle<S, R & { readonly alias: N }> {
-  if (!isTableHandle(table))
-    throw new SchemaError({ message: 'alias requires a defined table' })
-
-  assertNonEmptyString(name, 'query alias')
-  const metadata = table.getTableMetadata()
-  const relation = { ...metadata.relation, alias: name }
-  const handle = {
-    [TABLE_HANDLE]: true,
-    getSchema: () => table.getSchema(),
-    getTableMetadata: () => ({ ...metadata, relation }),
-  }
-
-  for (const column of Object.keys(table.getSchema().entries)) {
-    Object.defineProperty(handle, column, {
-      value: { relation, column, __type: undefined },
-      enumerable: true,
-    })
-  }
-
-  definedTableHandles.set(handle, {
-    getSchema: handle.getSchema,
-    getTableMetadata: handle.getTableMetadata,
-  })
-
-  aliasSources.set(handle, table)
-  aliasOccurrences.set(relation, name)
-  return handle as TableHandle<S, R & { readonly alias: N }>
-}
-
-const aliasSources = new WeakMap<object, TableHandle>()
-const aliasOccurrences = new WeakMap<object, string>()
 
 function baseTable(handle: TableHandle): TableHandle {
   const base = aliasSources.get(handle)

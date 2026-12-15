@@ -113,17 +113,6 @@ type SqliteQueryRelationResolver = (
   relation: RelationIdentityInput,
 ) => SqliteQueryRelation
 
-/** Binds SQLite query addressing to one validated client registration default. */
-function createSqliteQueryRelationResolver(
-  registrationDefault?: readonly NamespaceIdentifierInput[],
-): SqliteQueryRelationResolver {
-  if (registrationDefault !== undefined) {
-    assertMainNamespace(registrationDefault, 'SQLite query registration default')
-  }
-
-  return (relation) => resolveSqliteQueryRelation(relation, registrationDefault)
-}
-
 /** Resolves structured relation intent to SQLite's supported main database. */
 function resolveSqliteQueryRelation(
   relation: RelationIdentityInput,
@@ -144,6 +133,17 @@ function resolveSqliteQueryRelation(
     table: candidate.relation,
     tableKey: asciiFoldSqliteIdentifier(candidate.relation),
   }
+}
+
+/** Binds SQLite query addressing to one validated client registration default. */
+function createSqliteQueryRelationResolver(
+  registrationDefault?: readonly NamespaceIdentifierInput[],
+): SqliteQueryRelationResolver {
+  if (registrationDefault !== undefined) {
+    assertMainNamespace(registrationDefault, 'SQLite query registration default')
+  }
+
+  return (relation) => resolveSqliteQueryRelation(relation, registrationDefault)
 }
 
 /** Quotes the resolved SQLite database and relation names for a query. */
@@ -304,172 +304,6 @@ function qualifyColumn(
 }
 
 /**
- * Compiles comparison and logical predicates while appending bound values in SQL order.
- *
- * @param predicate - Predicate or predicate factory used to filter query results.
- * @param params - Mutable bound-value list extended in emitted SQL order.
- * @param relations - Resolved query relations or requested catalog relations.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns The SQL fragment with bindings appended in emitted order.
- */
-function compilePredicate(
-  predicate: PredicateAst,
-  params: unknown[],
-  relations: readonly SqliteRelation[],
-  resolveRelation: SqliteQueryRelationResolver,
-): string {
-  switch (predicate.kind) {
-    case 'exists':
-      return `exists (${compileSelect(predicate.query, resolveRelation, params).sql})`
-    case 'inQuery':
-      return `${compileExpression(predicate.left, params, relations, resolveRelation)} in (${compileSingleSubquery(predicate.query, resolveRelation, params)})`
-    case 'exprCmp':
-      return compileExpressionComparison(predicate, params, relations, resolveRelation)
-    case 'cmp':
-      return compileComparison(predicate, params, relations, resolveRelation)
-    case 'and': {
-      if (!Array.isArray(predicate.preds)) {
-        throw new InvariantError('and predicate requires a predicate array')
-      }
-
-      const predicates: readonly PredicateAst[] = predicate.preds
-
-      if (predicates.length === 0) {
-        throw new InvariantError('and predicate must not be empty')
-      }
-
-      if (predicates.length === 1)
-        return compilePredicate(predicates[0], params, relations, resolveRelation)
-
-      return `(${predicates
-        .map((item) => compilePredicate(item, params, relations, resolveRelation))
-        .join(' and ')})`
-    }
-    case 'or': {
-      if (!Array.isArray(predicate.preds)) {
-        throw new InvariantError('or predicate requires a predicate array')
-      }
-
-      const predicates: readonly PredicateAst[] = predicate.preds
-
-      if (predicates.length === 0) {
-        throw new InvariantError('or predicate must not be empty')
-      }
-
-      if (predicates.length === 1)
-        return compilePredicate(predicates[0], params, relations, resolveRelation)
-
-      return `(${predicates
-        .map((item) => compilePredicate(item, params, relations, resolveRelation))
-        .join(' or ')})`
-    }
-    case 'not':
-      return `(not ${compilePredicate(predicate.pred, params, relations, resolveRelation)})`
-    default:
-      throw new InvariantError('unsupported SQLite predicate')
-  }
-}
-
-/** Compiles an optional WHERE clause and preserves its parameter order. */
-function compileWhereClause(
-  where: PredicateAst | undefined,
-  params: unknown[],
-  relations: readonly SqliteRelation[],
-  resolveRelation: SqliteQueryRelationResolver,
-): string {
-  return where
-    ? ` where ${compilePredicate(where, params, relations, resolveRelation)}`
-    : ''
-}
-
-/**
- * Compiles supported scalar expressions and rejects unsupported dialect functions.
- *
- * @param expression - Scalar SQL expression or default expression being processed.
- * @param params - Mutable bound-value list extended in emitted SQL order.
- * @param relations - Resolved query relations or requested catalog relations.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns The SQL fragment with bindings appended in emitted order.
- */
-function compileExpression(
-  expression: SqlExprAst,
-  params: unknown[],
-  relations: readonly SqliteRelation[],
-  resolveRelation: SqliteQueryRelationResolver,
-): string {
-  switch (expression.kind) {
-    case 'scalar':
-      return `(${compileSingleSubquery(expression.query, resolveRelation, params)})`
-    case 'outer':
-      throw new QueryError({ message: 'Unresolved outer reference' })
-    case 'column':
-      return qualifyColumn(
-        expression.column,
-        relations,
-        expression.relation,
-        resolveRelation,
-      )
-    case 'count_all':
-      return 'count(*)'
-    case 'count':
-    case 'min':
-    case 'max':
-    case 'sum':
-    case 'lower':
-    case 'upper':
-    case 'length':
-      return `${expression.kind}(${compileExpression(expression.arg, params, relations, resolveRelation)})`
-    case 'now':
-      return 'CURRENT_TIMESTAMP'
-    case 'date_trunc':
-      throw new QueryError({ message: 'SQLite 3.37 does not support date_trunc' })
-    default:
-      throw new InvariantError('unsupported SQLite expression')
-  }
-}
-
-/**
- * Compiles a selected column, expression, or all-columns item with its alias.
- *
- * @param item - Current member or pending reference under evaluation.
- * @param params - Mutable bound-value list extended in emitted SQL order.
- * @param relations - Resolved query relations or requested catalog relations.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns The SQL fragment with bindings appended in emitted order.
- */
-function compileSelectItem(
-  item: SelectItemAst,
-  params: unknown[],
-  relations: readonly SqliteRelation[],
-  resolveRelation: SqliteQueryRelationResolver,
-): string {
-  switch (item.kind) {
-    case 'all':
-      return item.relation
-        ? `${quoteIdentifier(resolveRelationAlias(relations, item.relation, resolveRelation))}.*`
-        : '*'
-    case 'column': {
-      const column = qualifyColumn(item.column, relations, item.relation, resolveRelation)
-
-      const alias = item.alias ?? item.column
-      assertAstNonEmptyString(alias, 'select alias')
-      return `${column} as ${quoteIdentifier(alias)}`
-    }
-    case 'expr':
-      assertAstNonEmptyString(item.alias, 'select alias')
-      return `${compileExpression(item.expr, params, relations, resolveRelation)} as ${quoteIdentifier(item.alias)}`
-    default:
-      throw new InvariantError('unsupported SQLite select item')
-  }
-}
-
-/**
  * Compiles ordered columns after validating their sort directions.
  *
  * @param orderBy - Ordered sort expressions used by the compilation scenario.
@@ -505,35 +339,6 @@ function compileOrderBy(
     .join(', ')}`
 }
 
-/**
- * Compiles a supported join and its ON predicate using resolved relation aliases.
- *
- * @param join - Join kind, relation, and ON predicate to compile.
- * @param relation - Authored or canonical relation addressed by this operation.
- * @param params - Mutable bound-value list extended in emitted SQL order.
- * @param relations - Resolved query relations or requested catalog relations.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns The SQL fragment with bindings appended in emitted order.
- */
-function compileJoin(
-  join: JoinAst,
-  relation: SqliteRelation,
-  params: unknown[],
-  relations: readonly SqliteRelation[],
-  resolveRelation: SqliteQueryRelationResolver,
-): string {
-  const type =
-    join.type === 'inner' ? 'inner join' : join.type === 'left' ? 'left join' : undefined
-
-  if (!type) {
-    throw new QueryError({ message: 'SQLite 3.37 does not support right joins' })
-  }
-
-  return ` ${type} ${qualifySqliteQueryRelation(join.relation, resolveRelation)} as ${quoteIdentifier(relation.alias)} on ${compilePredicate(join.on, params, relations, resolveRelation)}`
-}
-
 /** Rejects row limits or offsets that are negative or unsafe integers. */
 function assertPagination(value: number, description: string): void {
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -544,115 +349,519 @@ function assertPagination(value: number, description: string): void {
 }
 
 /**
- * Compiles a select AST with resolved aliases and ordered bound parameters.
+ * Compiles column or value comparisons, including SQL's special null predicates.
  *
- * @param node - AST node or dependency-graph node being processed.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns Compiled SQL and bound values in emitted order.
- */
-function compileSelect(
-  node: SelectAst,
-  resolveRelation: SqliteQueryRelationResolver,
-  params: unknown[] = [],
-): CompiledQuery {
-  if (node.with?.length)
-    return {
-      sql: compileWithSelect(
-        node,
-        (query) => compileSelect(query, resolveRelation, params).sql,
-        quoteIdentifier,
-      ),
-      params,
-    }
-
-  if (node.compound)
-    return compileCompoundSelect(
-      node,
-      (operand) => compileSelect(operand, resolveRelation, params).sql,
-      params,
-      'sqlite',
-    )
-
-  if (!Array.isArray(node.selection)) {
-    throw new InvariantError('select items must be an array')
-  }
-
-  const relations = createRelationContext(
-    [node.relation, ...(node.joins ?? []).map((join) => join.relation)],
-    resolveRelation,
-  )
-
-  const selection =
-    node.selection.length === 0
-      ? '*'
-      : (node.selection as readonly SelectItemAst[])
-          .map((item) => compileSelectItem(item, params, relations, resolveRelation))
-          .join(', ')
-
-  let sql = `select ${selection} from ${qualifySqliteQueryRelation(node.relation, resolveRelation)} as ${quoteIdentifier(relations[0].alias)}`
-
-  for (const [index, join] of (node.joins ?? []).entries()) {
-    sql += compileJoin(join, relations[index + 1], params, relations, resolveRelation)
-  }
-
-  sql += compileWhereClause(node.where, params, relations, resolveRelation)
-
-  sql = compileSelectTail(node, sql, relations, resolveRelation, params)
-
-  return { sql, params }
-}
-
-/**
- * Adds grouping, HAVING, ordering, and pagination to a compiled select prefix.
- *
- * @param node - AST node or dependency-graph node being processed.
- * @param sql - Native SQL text being scanned, compiled, or observed.
+ * @param predicate - Predicate or predicate factory used to filter query results.
+ * @param params - Mutable bound-value list extended in emitted SQL order.
  * @param relations - Resolved query relations or requested catalog relations.
  * @param resolveRelation - Resolves authored relation intent under the selected query
  *   namespace rules.
+ *
+ * @returns The SQL fragment with bindings appended in emitted order.
+ */
+function compileComparison(
+  predicate: Extract<PredicateAst, { kind: 'cmp' }>,
+  params: unknown[],
+  relations: readonly SqliteRelation[],
+  resolveRelation: SqliteQueryRelationResolver,
+): string {
+  const left = qualifyColumn(
+    predicate.column,
+    relations,
+    predicate.relation,
+    resolveRelation,
+  )
+
+  const op = comparisonSql(predicate.op)
+
+  if (predicate.right !== undefined && Object.hasOwn(predicate, 'value')) {
+    throw new InvariantError('comparison cannot contain both right and value')
+  }
+
+  if (predicate.right !== undefined) {
+    return `${left} ${op} ${qualifyColumn(predicate.right.column, relations, predicate.right.relation, resolveRelation)}`
+  }
+
+  if (predicate.value !== null) {
+    params.push(predicate.value)
+    return `${left} ${op} ?`
+  }
+
+  const nullComparison =
+    predicate.op === 'eq'
+      ? `${left} is null`
+      : predicate.op === 'neq'
+        ? `${left} is not null`
+        : undefined
+
+  if (nullComparison) return nullComparison
+
+  throw new QueryError({
+    message: `comparison '${predicate.op}' does not accept null`,
+  })
+}
+
+const selectCompiler = {
+  /**
+   * Compiles a select AST with resolved aliases and ordered bound parameters.
+   *
+   * @param node - AST node or dependency-graph node being processed.
+   * @param resolveRelation - Resolves authored relation intent under the selected query
+   *   namespace rules.
+   *
+   * @returns Compiled SQL and bound values in emitted order.
+   */
+  select(
+    node: SelectAst,
+    resolveRelation: SqliteQueryRelationResolver,
+    params: unknown[] = [],
+  ): CompiledQuery {
+    if (node.with?.length)
+      return {
+        sql: compileWithSelect(
+          node,
+          (query) => this.select(query, resolveRelation, params).sql,
+          quoteIdentifier,
+        ),
+        params,
+      }
+
+    if (node.compound)
+      return compileCompoundSelect(
+        node,
+        (operand) => this.select(operand, resolveRelation, params).sql,
+        params,
+        'sqlite',
+      )
+
+    if (!Array.isArray(node.selection)) {
+      throw new InvariantError('select items must be an array')
+    }
+
+    const relations = createRelationContext(
+      [node.relation, ...(node.joins ?? []).map((join) => join.relation)],
+      resolveRelation,
+    )
+
+    const selection =
+      node.selection.length === 0
+        ? '*'
+        : (node.selection as readonly SelectItemAst[])
+            .map((item) => this.selectItem(item, params, relations, resolveRelation))
+            .join(', ')
+
+    let sql = `select ${selection} from ${qualifySqliteQueryRelation(node.relation, resolveRelation)} as ${quoteIdentifier(relations[0].alias)}`
+
+    for (const [index, join] of (node.joins ?? []).entries()) {
+      sql += this.join(join, relations[index + 1], params, relations, resolveRelation)
+    }
+
+    sql += this.whereClause(node.where, params, relations, resolveRelation)
+
+    sql = this.selectTail(node, sql, relations, resolveRelation, params)
+
+    return { sql, params }
+  },
+
+  /**
+   * Compiles a selected column, expression, or all-columns item with its alias.
+   *
+   * @param item - Current member or pending reference under evaluation.
+   * @param params - Mutable bound-value list extended in emitted SQL order.
+   * @param relations - Resolved query relations or requested catalog relations.
+   * @param resolveRelation - Resolves authored relation intent under the selected query
+   *   namespace rules.
+   *
+   * @returns The SQL fragment with bindings appended in emitted order.
+   */
+  selectItem(
+    item: SelectItemAst,
+    params: unknown[],
+    relations: readonly SqliteRelation[],
+    resolveRelation: SqliteQueryRelationResolver,
+  ): string {
+    switch (item.kind) {
+      case 'all':
+        return item.relation
+          ? `${quoteIdentifier(resolveRelationAlias(relations, item.relation, resolveRelation))}.*`
+          : '*'
+      case 'column': {
+        const column = qualifyColumn(
+          item.column,
+          relations,
+          item.relation,
+          resolveRelation,
+        )
+
+        const alias = item.alias ?? item.column
+        assertAstNonEmptyString(alias, 'select alias')
+        return `${column} as ${quoteIdentifier(alias)}`
+      }
+      case 'expr':
+        assertAstNonEmptyString(item.alias, 'select alias')
+        return `${this.expression(item.expr, params, relations, resolveRelation)} as ${quoteIdentifier(item.alias)}`
+      default:
+        throw new InvariantError('unsupported SQLite select item')
+    }
+  },
+
+  /**
+   * Compiles a supported join and its ON predicate using resolved relation aliases.
+   *
+   * @param join - Join kind, relation, and ON predicate to compile.
+   * @param relation - Authored or canonical relation addressed by this operation.
+   * @param params - Mutable bound-value list extended in emitted SQL order.
+   * @param relations - Resolved query relations or requested catalog relations.
+   * @param resolveRelation - Resolves authored relation intent under the selected query
+   *   namespace rules.
+   *
+   * @returns The SQL fragment with bindings appended in emitted order.
+   */
+  join(
+    join: JoinAst,
+    relation: SqliteRelation,
+    params: unknown[],
+    relations: readonly SqliteRelation[],
+    resolveRelation: SqliteQueryRelationResolver,
+  ): string {
+    const type =
+      join.type === 'inner'
+        ? 'inner join'
+        : join.type === 'left'
+          ? 'left join'
+          : undefined
+
+    if (!type) {
+      throw new QueryError({ message: 'SQLite 3.37 does not support right joins' })
+    }
+
+    return ` ${type} ${qualifySqliteQueryRelation(join.relation, resolveRelation)} as ${quoteIdentifier(relation.alias)} on ${this.predicate(join.on, params, relations, resolveRelation)}`
+  },
+
+  /** Compiles an optional WHERE clause and preserves its parameter order. */
+  whereClause(
+    where: PredicateAst | undefined,
+    params: unknown[],
+    relations: readonly SqliteRelation[],
+    resolveRelation: SqliteQueryRelationResolver,
+  ): string {
+    return where
+      ? ` where ${this.predicate(where, params, relations, resolveRelation)}`
+      : ''
+  },
+
+  /**
+   * Adds grouping, HAVING, ordering, and pagination to a compiled select prefix.
+   *
+   * @param node - AST node or dependency-graph node being processed.
+   * @param sql - Native SQL text being scanned, compiled, or observed.
+   * @param relations - Resolved query relations or requested catalog relations.
+   * @param resolveRelation - Resolves authored relation intent under the selected query
+   *   namespace rules.
+   * @param params - Mutable bound-value list extended in emitted SQL order.
+   *
+   * @returns The SQL fragment with bindings appended in emitted order.
+   */
+  selectTail(
+    node: SelectAst,
+    sql: string,
+    relations: readonly SqliteRelation[],
+    resolveRelation: SqliteQueryRelationResolver,
+    params: unknown[],
+  ) {
+    if (node.groupBy && node.groupBy.length > 0) {
+      sql += ` group by ${node.groupBy
+        .map((column) =>
+          qualifyColumn(column.column, relations, column.relation, resolveRelation),
+        )
+        .join(', ')}`
+    }
+
+    if (node.having) {
+      sql += ` having ${this.predicate(node.having, params, relations, resolveRelation)}`
+    }
+
+    sql += compileOrderBy(node.orderBy, relations, resolveRelation)
+
+    if (node.limit !== undefined) {
+      assertPagination(node.limit, 'limit')
+      params.push(node.limit)
+      sql += ' limit ?'
+    }
+
+    if (node.offset !== undefined) {
+      assertPagination(node.offset, 'offset')
+
+      if (node.limit === undefined) sql += ' limit -1'
+
+      params.push(node.offset)
+      sql += ' offset ?'
+    }
+
+    return sql
+  },
+
+  singleSubquery(
+    node: SelectAst,
+    resolveRelation: SqliteQueryRelationResolver,
+    params: unknown[],
+  ): string {
+    if (node.selection.length !== 1)
+      throw new QueryError({
+        message: 'Scalar and IN subqueries require exactly one projected value',
+      })
+
+    return this.select(node, resolveRelation, params).sql
+  },
+
+  /**
+   * Compiles supported scalar expressions and rejects unsupported dialect functions.
+   *
+   * @param expression - Scalar SQL expression or default expression being processed.
+   * @param params - Mutable bound-value list extended in emitted SQL order.
+   * @param relations - Resolved query relations or requested catalog relations.
+   * @param resolveRelation - Resolves authored relation intent under the selected query
+   *   namespace rules.
+   *
+   * @returns The SQL fragment with bindings appended in emitted order.
+   */
+  expression(
+    expression: SqlExprAst,
+    params: unknown[],
+    relations: readonly SqliteRelation[],
+    resolveRelation: SqliteQueryRelationResolver,
+  ): string {
+    switch (expression.kind) {
+      case 'scalar':
+        return `(${this.singleSubquery(expression.query, resolveRelation, params)})`
+      case 'outer':
+        throw new QueryError({ message: 'Unresolved outer reference' })
+      case 'column':
+        return qualifyColumn(
+          expression.column,
+          relations,
+          expression.relation,
+          resolveRelation,
+        )
+      case 'count_all':
+        return 'count(*)'
+      case 'count':
+      case 'min':
+      case 'max':
+      case 'sum':
+      case 'lower':
+      case 'upper':
+      case 'length':
+        return `${expression.kind}(${this.expression(expression.arg, params, relations, resolveRelation)})`
+      case 'now':
+        return 'CURRENT_TIMESTAMP'
+      case 'date_trunc':
+        throw new QueryError({ message: 'SQLite 3.37 does not support date_trunc' })
+      default:
+        throw new InvariantError('unsupported SQLite expression')
+    }
+  },
+
+  expressionComparison(
+    predicate: Extract<PredicateAst, { kind: 'exprCmp' }>,
+    params: unknown[],
+    relations: readonly SqliteRelation[],
+    resolveRelation: SqliteQueryRelationResolver,
+  ): string {
+    const left = this.expression(predicate.left, params, relations, resolveRelation)
+
+    if (predicate.right.kind === 'value') {
+      if (
+        predicate.right.value === null &&
+        (predicate.op === 'eq' || predicate.op === 'neq')
+      )
+        return `${left} is ${predicate.op === 'neq' ? 'not ' : ''}null`
+
+      params.push(predicate.right.value)
+      return `${left} ${comparisonSql(predicate.op)} ?`
+    }
+
+    return `${left} ${comparisonSql(predicate.op)} ${this.expression(predicate.right, params, relations, resolveRelation)}`
+  },
+
+  /**
+   * Compiles comparison and logical predicates while appending bound values in SQL order.
+   *
+   * @param predicate - Predicate or predicate factory used to filter query results.
+   * @param params - Mutable bound-value list extended in emitted SQL order.
+   * @param relations - Resolved query relations or requested catalog relations.
+   * @param resolveRelation - Resolves authored relation intent under the selected query
+   *   namespace rules.
+   *
+   * @returns The SQL fragment with bindings appended in emitted order.
+   */
+  predicate(
+    predicate: PredicateAst,
+    params: unknown[],
+    relations: readonly SqliteRelation[],
+    resolveRelation: SqliteQueryRelationResolver,
+  ): string {
+    switch (predicate.kind) {
+      case 'exists':
+        return `exists (${this.select(predicate.query, resolveRelation, params).sql})`
+      case 'inQuery':
+        return `${this.expression(predicate.left, params, relations, resolveRelation)} in (${this.singleSubquery(predicate.query, resolveRelation, params)})`
+      case 'exprCmp':
+        return this.expressionComparison(predicate, params, relations, resolveRelation)
+      case 'cmp':
+        return compileComparison(predicate, params, relations, resolveRelation)
+      case 'and': {
+        if (!Array.isArray(predicate.preds)) {
+          throw new InvariantError('and predicate requires a predicate array')
+        }
+
+        const predicates: readonly PredicateAst[] = predicate.preds
+
+        if (predicates.length === 0) {
+          throw new InvariantError('and predicate must not be empty')
+        }
+
+        if (predicates.length === 1)
+          return this.predicate(predicates[0], params, relations, resolveRelation)
+
+        return `(${predicates
+          .map((item) => this.predicate(item, params, relations, resolveRelation))
+          .join(' and ')})`
+      }
+      case 'or': {
+        if (!Array.isArray(predicate.preds)) {
+          throw new InvariantError('or predicate requires a predicate array')
+        }
+
+        const predicates: readonly PredicateAst[] = predicate.preds
+
+        if (predicates.length === 0) {
+          throw new InvariantError('or predicate must not be empty')
+        }
+
+        if (predicates.length === 1)
+          return this.predicate(predicates[0], params, relations, resolveRelation)
+
+        return `(${predicates
+          .map((item) => this.predicate(item, params, relations, resolveRelation))
+          .join(' or ')})`
+      }
+      case 'not':
+        return `(not ${this.predicate(predicate.pred, params, relations, resolveRelation)})`
+      default:
+        throw new InvariantError('unsupported SQLite predicate')
+    }
+  },
+}
+
+/** Compiles one validated SQLite conflict update assignment. */
+function compileInsertConflictAssignment(input: unknown, params: unknown[]): string {
+  if (typeof input !== 'object' || input === null) {
+    throw new InvariantError('insert conflict update assignment is invalid')
+  }
+
+  const assignment = input as { readonly column?: unknown; readonly value?: unknown }
+  assertAstNonEmptyString(assignment.column, 'insert conflict update column')
+
+  const value = assignment.value
+
+  if (typeof value !== 'object' || value === null) {
+    throw new InvariantError('insert conflict update value is invalid')
+  }
+
+  const structuredValue = value as {
+    readonly kind?: unknown
+    readonly column?: unknown
+    readonly value?: unknown
+  }
+
+  if (structuredValue.kind === 'excluded') {
+    assertAstNonEmptyString(structuredValue.column, 'excluded column')
+    return `${quoteIdentifier(assignment.column)} = excluded.${quoteIdentifier(structuredValue.column)}`
+  }
+
+  if (structuredValue.kind !== 'value') {
+    throw new InvariantError('unsupported insert conflict update value')
+  }
+
+  params.push(structuredValue.value)
+  return `${quoteIdentifier(assignment.column)} = ?`
+}
+
+/** Compiles a structured SQLite insert conflict clause. */
+function compileInsertConflict(
+  conflict: InsertConflictAst | undefined,
+  params: unknown[],
+): string {
+  if (!conflict) return ''
+
+  if (!Array.isArray(conflict.target) || conflict.target.length === 0) {
+    throw new InvariantError('insert conflict target must not be empty')
+  }
+
+  const target = conflict.target
+    .map((column) => {
+      assertAstNonEmptyString(column, 'insert conflict target column')
+      return quoteIdentifier(column)
+    })
+    .join(', ')
+
+  if (new Set(conflict.target).size !== conflict.target.length) {
+    throw new InvariantError('insert conflict target contains duplicate columns')
+  }
+
+  const action = (conflict as { readonly action?: unknown }).action
+
+  if (typeof action !== 'object' || action === null || !('kind' in action)) {
+    throw new InvariantError('insert conflict requires an action')
+  }
+
+  if (action.kind === 'doNothing') {
+    return ` on conflict (${target}) do nothing`
+  }
+
+  if (action.kind !== 'doUpdate' || !('set' in action) || !Array.isArray(action.set)) {
+    throw new InvariantError('unsupported insert conflict action')
+  }
+
+  if (action.set.length === 0) {
+    throw new InvariantError('insert conflict update requires at least one SET column')
+  }
+
+  const set = action.set
+    .map((assignment) => compileInsertConflictAssignment(assignment, params))
+    .join(', ')
+
+  return ` on conflict (${target}) do update set ${set}`
+}
+
+/**
+ * Validates insert row widths and emits parameter placeholders in row order.
+ *
+ * @param node - AST node or dependency-graph node being processed.
  * @param params - Mutable bound-value list extended in emitted SQL order.
  *
  * @returns The SQL fragment with bindings appended in emitted order.
  */
-function compileSelectTail(
-  node: SelectAst,
-  sql: string,
-  relations: readonly SqliteRelation[],
-  resolveRelation: SqliteQueryRelationResolver,
-  params: unknown[],
-) {
-  if (node.groupBy && node.groupBy.length > 0) {
-    sql += ` group by ${node.groupBy
-      .map((column) =>
-        qualifyColumn(column.column, relations, column.relation, resolveRelation),
-      )
-      .join(', ')}`
-  }
+function compileInsertValues(node: InsertAst, params: unknown[]) {
+  return node.values.map((row) => {
+    if (!Array.isArray(row) || row.length !== node.columns.length) {
+      throw new InvariantError('insert row width must match its columns')
+    }
 
-  if (node.having) {
-    sql += ` having ${compilePredicate(node.having, params, relations, resolveRelation)}`
-  }
+    return `(${row
+      .map((value) => {
+        if (value === undefined) {
+          throw new QueryError({
+            message: 'SQLite does not support DEFAULT as an individual VALUES expression',
+          })
+        }
 
-  sql += compileOrderBy(node.orderBy, relations, resolveRelation)
-
-  if (node.limit !== undefined) {
-    assertPagination(node.limit, 'limit')
-    params.push(node.limit)
-    sql += ' limit ?'
-  }
-
-  if (node.offset !== undefined) {
-    assertPagination(node.offset, 'offset')
-
-    if (node.limit === undefined) sql += ' limit -1'
-
-    params.push(node.offset)
-    sql += ' offset ?'
-  }
-
-  return sql
+        params.push(value)
+        return '?'
+      })
+      .join(', ')})`
+  })
 }
 
 /**
@@ -713,116 +922,6 @@ function compileInsert(
   }
 }
 
-/** Compiles a structured SQLite insert conflict clause. */
-function compileInsertConflict(
-  conflict: InsertConflictAst | undefined,
-  params: unknown[],
-): string {
-  if (!conflict) return ''
-
-  if (!Array.isArray(conflict.target) || conflict.target.length === 0) {
-    throw new InvariantError('insert conflict target must not be empty')
-  }
-
-  const target = conflict.target
-    .map((column) => {
-      assertAstNonEmptyString(column, 'insert conflict target column')
-      return quoteIdentifier(column)
-    })
-    .join(', ')
-
-  if (new Set(conflict.target).size !== conflict.target.length) {
-    throw new InvariantError('insert conflict target contains duplicate columns')
-  }
-
-  const action = (conflict as { readonly action?: unknown }).action
-
-  if (typeof action !== 'object' || action === null || !('kind' in action)) {
-    throw new InvariantError('insert conflict requires an action')
-  }
-
-  if (action.kind === 'doNothing') {
-    return ` on conflict (${target}) do nothing`
-  }
-
-  if (action.kind !== 'doUpdate' || !('set' in action) || !Array.isArray(action.set)) {
-    throw new InvariantError('unsupported insert conflict action')
-  }
-
-  if (action.set.length === 0) {
-    throw new InvariantError('insert conflict update requires at least one SET column')
-  }
-
-  const set = action.set
-    .map((assignment) => compileInsertConflictAssignment(assignment, params))
-    .join(', ')
-
-  return ` on conflict (${target}) do update set ${set}`
-}
-
-/** Compiles one validated SQLite conflict update assignment. */
-function compileInsertConflictAssignment(input: unknown, params: unknown[]): string {
-  if (typeof input !== 'object' || input === null) {
-    throw new InvariantError('insert conflict update assignment is invalid')
-  }
-
-  const assignment = input as { readonly column?: unknown; readonly value?: unknown }
-  assertAstNonEmptyString(assignment.column, 'insert conflict update column')
-
-  const value = assignment.value
-
-  if (typeof value !== 'object' || value === null) {
-    throw new InvariantError('insert conflict update value is invalid')
-  }
-
-  const structuredValue = value as {
-    readonly kind?: unknown
-    readonly column?: unknown
-    readonly value?: unknown
-  }
-
-  if (structuredValue.kind === 'excluded') {
-    assertAstNonEmptyString(structuredValue.column, 'excluded column')
-    return `${quoteIdentifier(assignment.column)} = excluded.${quoteIdentifier(structuredValue.column)}`
-  }
-
-  if (structuredValue.kind !== 'value') {
-    throw new InvariantError('unsupported insert conflict update value')
-  }
-
-  params.push(structuredValue.value)
-  return `${quoteIdentifier(assignment.column)} = ?`
-}
-
-/**
- * Validates insert row widths and emits parameter placeholders in row order.
- *
- * @param node - AST node or dependency-graph node being processed.
- * @param params - Mutable bound-value list extended in emitted SQL order.
- *
- * @returns The SQL fragment with bindings appended in emitted order.
- */
-function compileInsertValues(node: InsertAst, params: unknown[]) {
-  return node.values.map((row) => {
-    if (!Array.isArray(row) || row.length !== node.columns.length) {
-      throw new InvariantError('insert row width must match its columns')
-    }
-
-    return `(${row
-      .map((value) => {
-        if (value === undefined) {
-          throw new QueryError({
-            message: 'SQLite does not support DEFAULT as an individual VALUES expression',
-          })
-        }
-
-        params.push(value)
-        return '?'
-      })
-      .join(', ')})`
-  })
-}
-
 /**
  * Compiles assignments and enforces a filter or explicit full-table permission.
  *
@@ -861,7 +960,7 @@ function compileUpdate(
     })
     .join(', ')
 
-  const where = compileWhereClause(node.where, params, relations, resolveRelation)
+  const where = selectCompiler.whereClause(node.where, params, relations, resolveRelation)
 
   return {
     sql: `update ${qualifySqliteQueryRelation(node.relation, resolveRelation)} as ${quoteIdentifier(relations[0].alias)} set ${assignments}${where}${compileReturning(node.returning)}`,
@@ -888,7 +987,7 @@ function compileDelete(
 
   const relations = createRelationContext([node.relation], resolveRelation)
   const params: unknown[] = []
-  const where = compileWhereClause(node.where, params, relations, resolveRelation)
+  const where = selectCompiler.whereClause(node.where, params, relations, resolveRelation)
 
   return {
     sql: `delete from ${qualifySqliteQueryRelation(node.relation, resolveRelation)} as ${quoteIdentifier(relations[0].alias)}${where}${compileReturning(node.returning)}`,
@@ -903,7 +1002,7 @@ function compileSqliteQuery(
 ): CompiledQuery {
   switch (node.kind) {
     case 'select':
-      return compileSelect(node, resolveRelation)
+      return selectCompiler.select(node, resolveRelation)
     case 'insert':
       return compileInsert(node, resolveRelation)
     case 'update':
@@ -913,94 +1012,6 @@ function compileSqliteQuery(
     default:
       throw new InvariantError('unsupported SQLite query AST')
   }
-}
-
-/**
- * Compiles column or value comparisons, including SQL's special null predicates.
- *
- * @param predicate - Predicate or predicate factory used to filter query results.
- * @param params - Mutable bound-value list extended in emitted SQL order.
- * @param relations - Resolved query relations or requested catalog relations.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns The SQL fragment with bindings appended in emitted order.
- */
-function compileComparison(
-  predicate: Extract<PredicateAst, { kind: 'cmp' }>,
-  params: unknown[],
-  relations: readonly SqliteRelation[],
-  resolveRelation: SqliteQueryRelationResolver,
-): string {
-  const left = qualifyColumn(
-    predicate.column,
-    relations,
-    predicate.relation,
-    resolveRelation,
-  )
-
-  const op = comparisonSql(predicate.op)
-
-  if (predicate.right !== undefined && Object.hasOwn(predicate, 'value')) {
-    throw new InvariantError('comparison cannot contain both right and value')
-  }
-
-  if (predicate.right !== undefined) {
-    return `${left} ${op} ${qualifyColumn(predicate.right.column, relations, predicate.right.relation, resolveRelation)}`
-  }
-
-  if (predicate.value !== null) {
-    params.push(predicate.value)
-    return `${left} ${op} ?`
-  }
-
-  const nullComparison =
-    predicate.op === 'eq'
-      ? `${left} is null`
-      : predicate.op === 'neq'
-        ? `${left} is not null`
-        : undefined
-
-  if (nullComparison) return nullComparison
-
-  throw new QueryError({
-    message: `comparison '${predicate.op}' does not accept null`,
-  })
-}
-
-function compileExpressionComparison(
-  predicate: Extract<PredicateAst, { kind: 'exprCmp' }>,
-  params: unknown[],
-  relations: readonly SqliteRelation[],
-  resolveRelation: SqliteQueryRelationResolver,
-): string {
-  const left = compileExpression(predicate.left, params, relations, resolveRelation)
-
-  if (predicate.right.kind === 'value') {
-    if (
-      predicate.right.value === null &&
-      (predicate.op === 'eq' || predicate.op === 'neq')
-    )
-      return `${left} is ${predicate.op === 'neq' ? 'not ' : ''}null`
-
-    params.push(predicate.right.value)
-    return `${left} ${comparisonSql(predicate.op)} ?`
-  }
-
-  return `${left} ${comparisonSql(predicate.op)} ${compileExpression(predicate.right, params, relations, resolveRelation)}`
-}
-
-function compileSingleSubquery(
-  node: SelectAst,
-  resolveRelation: SqliteQueryRelationResolver,
-  params: unknown[],
-): string {
-  if (node.selection.length !== 1)
-    throw new QueryError({
-      message: 'Scalar and IN subqueries require exactly one projected value',
-    })
-
-  return compileSelect(node, resolveRelation, params).sql
 }
 
 export type { SqliteQueryRelation, SqliteQueryRelationResolver }

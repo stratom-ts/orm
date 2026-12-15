@@ -12,85 +12,11 @@ import {
   postgresFixtureCatalogRows,
 } from '../helpers/postgresDdlCatalog'
 
-/**
- * Creates a PostgreSQL connector fixture with observable leases, calls, cancellation, and
- * disposal.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns A PostgreSQL connector fixture with observable leases, calls, cancellation,
- *   and disposal.
- */
-function createPostgresNativeConnector(options?: NativeConnectorOptions) {
-  const state: NativeConnectorFixtureState = createNativeConnectorState(options)
-
-  /** Creates the client fixture used by the contract scenario. */
-  const createClient = () => createNativeFixtureClient(state, options)
-
-  const connector: NativeConnectorFixture = {
-    name: 'postgresql',
-    dialect: 'postgresql',
-    /** Returns the native client owned by the fixture connector. */
-    getInstance: () => (state.client ??= createClient()),
-    /** Executes connector SQL for the fixture scenario. */
-    exec: async () => ({}),
-    /** Prepares the fixture statement for the supplied SQL. */
-    prepare: () => {
-      throw new Error('native provider must not use db0 prepare')
-    },
-    /** Records disposal and closes owned fixture resources. */
-    async dispose() {
-      state.disposeCount++
-
-      if (state.disposeFailures > 0) {
-        state.disposeFailures--
-        throw new Error('connector dispose failed')
-      }
-
-      state.client = undefined
-    },
-    /** Reports the number of connector disposal calls observed by the fixture. */
-    get disposeCount() {
-      return state.disposeCount
-    },
-    /** Reports the number of native client shutdown calls observed by the fixture. */
-    get endCount() {
-      return state.endCount
-    },
-    /** Reports the largest number of concurrent calls observed by the fixture. */
-    get maxActiveCalls() {
-      return state.maxActiveCalls
-    },
-    /** Returns the native query calls recorded by the fixture. */
-    get queryCalls() {
-      return state.queryCalls
-    },
-  }
-
-  return connector
-}
-
 type PostgresControllableProviderOptions = Omit<
   NonNullable<Parameters<typeof createControllableProvider>[0]>,
   'queryRows'
 > & {
   unlockResult?: boolean
-}
-
-/** Creates controlled sessions with PostgreSQL identity, catalog, and lock replies. */
-function createPostgresControllableProvider(
-  options?: PostgresControllableProviderOptions,
-) {
-  const tables: Parameters<typeof applyPostgresFixtureDdl>[1] = []
-  return createControllableProvider({
-    ...options,
-    beforeCall: async (session, sql) => {
-      await options?.beforeCall?.(session, sql)
-      applyPostgresFixtureDdl(sql, tables)
-    },
-    queryRows: (sql) =>
-      postgresFixtureCatalogRows(sql, tables) ?? postgresSessionQueryRows(sql, options),
-  })
 }
 
 function postgresSessionQueryRows(
@@ -112,6 +38,22 @@ function postgresSessionQueryRows(
   return []
 }
 
+/** Creates controlled sessions with PostgreSQL identity, catalog, and lock replies. */
+function createPostgresControllableProvider(
+  options?: PostgresControllableProviderOptions,
+) {
+  const tables: Parameters<typeof applyPostgresFixtureDdl>[1] = []
+  return createControllableProvider({
+    ...options,
+    beforeCall: async (session, sql) => {
+      await options?.beforeCall?.(session, sql)
+      applyPostgresFixtureDdl(sql, tables)
+    },
+    queryRows: (sql) =>
+      postgresFixtureCatalogRows(sql, tables) ?? postgresSessionQueryRows(sql, options),
+  })
+}
+
 type NativeConnectorFixtureState = {
   nextProcessId: number
   client: ReturnType<typeof createNativeFixtureClient> | undefined
@@ -122,56 +64,6 @@ type NativeConnectorFixtureState = {
   disposeFailures: number
   identityReads: number
   queryCalls: { text: string; values: unknown[] }[]
-}
-
-/**
- * Creates the native client used by the controllable connector fixture.
- *
- * @param state - Mutable fixture state shared across observed calls and cleanup.
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns The native client used by the controllable connector fixture.
- */
-function createNativeFixtureClient(
-  state: NativeConnectorFixtureState,
-  options: Parameters<typeof createPostgresNativeConnector>[0],
-) {
-  const processID = state.nextProcessId++
-  const queryState: NativeFixtureQueryState = {
-    activeQuery: null,
-    rejectActive: undefined,
-  }
-
-  const nativeClient = {
-    processID,
-    database: 'operations_test',
-    readyForQuery: true,
-    /** Reports the physical query currently active on the native client fixture. */
-    get activeQuery() {
-      return queryState.activeQuery
-    },
-    queryQueue: [],
-    /** Supplies the native parser for types without a query override. */
-    getTypeParser: (_oid: number, _format?: string) => (value: string) => value,
-    /** Closes the native PostgreSQL client and its physical connection. */
-    async end() {
-      state.endCount++
-      await options?.beforeEnd?.()
-      queryState.rejectActive?.(new Error('native connection terminated'))
-    },
-    /** Runs fixture SQL and records physical-session ownership. */
-    query: (query: string | { text: string; values: unknown[]; signal?: AbortSignal }) =>
-      executeNativeFixtureQuery(
-        query,
-        state,
-        options,
-        processID,
-        queryState,
-        nativeClient,
-      ),
-  }
-
-  return nativeClient
 }
 
 type NativeConnectorOptions = {
@@ -191,6 +83,41 @@ type NativeConnectorOptions = {
 type NativeFixtureQueryState = {
   activeQuery: object | null
   rejectActive: ((cause: Error) => void) | undefined
+}
+
+/**
+ * Builds native backend evidence or injects the configured identity observation failure.
+ *
+ * @param state - Mutable fixture state shared across observed calls and cleanup.
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ * @param processID - Native backend identifier used as physical-session evidence.
+ *
+ * @returns Native backend evidence or injects the configured identity observation
+ *   failure.
+ */
+function fixtureNativeIdentity(
+  state: NativeConnectorFixtureState,
+  options: NativeConnectorOptions | undefined,
+  processID: number,
+) {
+  state.identityReads++
+
+  if (state.identityReads === options?.identityFailureAt) {
+    throw new Error('identity evidence unavailable')
+  }
+
+  return {
+    rows: [
+      {
+        physicalSession: String(processID),
+        database: 'operations_test',
+        schema:
+          typeof options?.currentSchema === 'function'
+            ? options.currentSchema()
+            : (options?.currentSchema ?? 'public'),
+      },
+    ],
+  }
 }
 
 /**
@@ -258,38 +185,53 @@ async function executeNativeFixtureQuery(
 }
 
 /**
- * Builds native backend evidence or injects the configured identity observation failure.
+ * Creates the native client used by the controllable connector fixture.
  *
  * @param state - Mutable fixture state shared across observed calls and cleanup.
  * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- * @param processID - Native backend identifier used as physical-session evidence.
  *
- * @returns Native backend evidence or injects the configured identity observation
- *   failure.
+ * @returns The native client used by the controllable connector fixture.
  */
-function fixtureNativeIdentity(
+function createNativeFixtureClient(
   state: NativeConnectorFixtureState,
-  options: NativeConnectorOptions | undefined,
-  processID: number,
+  options: Parameters<typeof createPostgresNativeConnector>[0],
 ) {
-  state.identityReads++
-
-  if (state.identityReads === options?.identityFailureAt) {
-    throw new Error('identity evidence unavailable')
+  const processID = state.nextProcessId++
+  const queryState: NativeFixtureQueryState = {
+    activeQuery: null,
+    rejectActive: undefined,
   }
 
-  return {
-    rows: [
-      {
-        physicalSession: String(processID),
-        database: 'operations_test',
-        schema:
-          typeof options?.currentSchema === 'function'
-            ? options.currentSchema()
-            : (options?.currentSchema ?? 'public'),
-      },
-    ],
+  const nativeClient = {
+    processID,
+    database: 'operations_test',
+    readyForQuery: true,
+    /** Reports the physical query currently active on the native client fixture. */
+    get activeQuery() {
+      return queryState.activeQuery
+    },
+    queryQueue: [],
+    /** Supplies the native parser for types without a query override. */
+    getTypeParser: (_oid: number, _format?: string) => (value: string) => value,
+    /** Closes the native PostgreSQL client and its physical connection. */
+    async end() {
+      state.endCount++
+      await options?.beforeEnd?.()
+      queryState.rejectActive?.(new Error('native connection terminated'))
+    },
+    /** Runs fixture SQL and records physical-session ownership. */
+    query: (query: string | { text: string; values: unknown[]; signal?: AbortSignal }) =>
+      executeNativeFixtureQuery(
+        query,
+        state,
+        options,
+        processID,
+        queryState,
+        nativeClient,
+      ),
   }
+
+  return nativeClient
 }
 
 type NativeConnectorFixture = Connector & {
@@ -320,6 +262,64 @@ function createNativeConnectorState(
     identityReads: 0,
     queryCalls: [],
   }
+}
+
+/**
+ * Creates a PostgreSQL connector fixture with observable leases, calls, cancellation, and
+ * disposal.
+ *
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ *
+ * @returns A PostgreSQL connector fixture with observable leases, calls, cancellation,
+ *   and disposal.
+ */
+function createPostgresNativeConnector(options?: NativeConnectorOptions) {
+  const state: NativeConnectorFixtureState = createNativeConnectorState(options)
+
+  /** Creates the client fixture used by the contract scenario. */
+  const createClient = () => createNativeFixtureClient(state, options)
+
+  const connector: NativeConnectorFixture = {
+    name: 'postgresql',
+    dialect: 'postgresql',
+    /** Returns the native client owned by the fixture connector. */
+    getInstance: () => (state.client ??= createClient()),
+    /** Executes connector SQL for the fixture scenario. */
+    exec: async () => ({}),
+    /** Prepares the fixture statement for the supplied SQL. */
+    prepare: () => {
+      throw new Error('native provider must not use db0 prepare')
+    },
+    /** Records disposal and closes owned fixture resources. */
+    async dispose() {
+      state.disposeCount++
+
+      if (state.disposeFailures > 0) {
+        state.disposeFailures--
+        throw new Error('connector dispose failed')
+      }
+
+      state.client = undefined
+    },
+    /** Reports the number of connector disposal calls observed by the fixture. */
+    get disposeCount() {
+      return state.disposeCount
+    },
+    /** Reports the number of native client shutdown calls observed by the fixture. */
+    get endCount() {
+      return state.endCount
+    },
+    /** Reports the largest number of concurrent calls observed by the fixture. */
+    get maxActiveCalls() {
+      return state.maxActiveCalls
+    },
+    /** Returns the native query calls recorded by the fixture. */
+    get queryCalls() {
+      return state.queryCalls
+    },
+  }
+
+  return connector
 }
 
 export { createPostgresNativeConnector, createPostgresControllableProvider }

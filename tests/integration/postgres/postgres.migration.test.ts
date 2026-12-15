@@ -687,88 +687,6 @@ describe('PostgreSQL migration runtime integration', () => {
   })
 })
 
-describe('PostgreSQL migration runtime integration: rolls back a partial DDL attempt and converges on retry without data loss', () => {
-  it('should roll back a partial DDL attempt and converge on retry without data loss', async () => {
-    await withPostgresDatabase(
-      [RollbackBefore],
-      async ({ db, schema, admin, createDatabase }) => {
-        const rowId = randomUUID()
-        await db.migrate().execute()
-
-        await db
-          .insert(RollbackBefore)
-          .values({ id: rowId, payload: 'retained' })
-          .execute()
-
-        const indexesBefore = await admin.query<{
-          indexdef: string
-          indexname: string
-        }>(
-          `select indexname, indexdef from pg_indexes
-           where schemaname = $1 and tablename = 'rollback_records'
-           order by indexname`,
-          [schema],
-        )
-
-        const { failing, statements } = createFailingMigrationDatabase(createDatabase)
-
-        const plan = await failing.migrate().plan()
-        expect(plan.steps.filter((step) => step.kind === 'add_column')).toHaveLength(2)
-
-        await expect(failing.migrate().execute()).rejects.toMatchObject({
-          _tag: 'MigrationError',
-          stage: 'ddl',
-          outcome: 'rolledBack',
-        })
-
-        expect(statements).toHaveLength(2)
-        await assertRollbackPreservesCatalogAndRows(admin, schema, indexesBefore, rowId)
-
-        await assertMigrationRetry(createDatabase, admin, schema, rowId)
-      },
-    )
-  })
-})
-
-describe('PostgreSQL constructive migration integration', () => {
-  it('should execute constructive and an explicitly permitted absent-relation plan', async () => {
-    await withPostgresDatabase(
-      [ManagedBaseline],
-      async ({ db, schema, admin, createDatabase }) => {
-        await db.migrate().execute()
-
-        await admin.query(
-          `create table ${quoteIdentifier(schema)}.${quoteIdentifier('managed_orphan')} (value text)`,
-        )
-
-        await db
-          .insert(ManagedBaseline)
-          .values({ id: 'kept', payload: 'payload', legacy: 'legacy' })
-          .execute()
-
-        const constructive = createDatabase([ManagedConstructive], {
-          migrationOwnership: [
-            { kind: 'relation', relation: ManagedConstructive, shape: 'additive' },
-          ],
-        })
-
-        const plan = await constructive.migrate().plan()
-        expect(plan.steps.map((step) => step.kind)).toEqual([
-          'add_column',
-          'create_index',
-        ])
-
-        await constructive.migrate().execute()
-        await expect(constructive.migrate().plan()).resolves.toEqual({ steps: [] })
-
-        await assertAbsentRelationMigration(createDatabase, schema)
-
-        await assertConstructiveRowsAndOrphanRemoval(admin, schema)
-      },
-    )
-  })
-})
-
 /**
  * Checks preserved row values after constructive migration and confirms the
  * declared-absent relation was removed.
@@ -950,3 +868,85 @@ async function assertRollbackPreservesCatalogAndRows(
 
   expect(original.rows).toEqual([{ id: rowId, payload: 'retained' }])
 }
+
+describe('PostgreSQL migration runtime integration: rolls back a partial DDL attempt and converges on retry without data loss', () => {
+  it('should roll back a partial DDL attempt and converge on retry without data loss', async () => {
+    await withPostgresDatabase(
+      [RollbackBefore],
+      async ({ db, schema, admin, createDatabase }) => {
+        const rowId = randomUUID()
+        await db.migrate().execute()
+
+        await db
+          .insert(RollbackBefore)
+          .values({ id: rowId, payload: 'retained' })
+          .execute()
+
+        const indexesBefore = await admin.query<{
+          indexdef: string
+          indexname: string
+        }>(
+          `select indexname, indexdef from pg_indexes
+           where schemaname = $1 and tablename = 'rollback_records'
+           order by indexname`,
+          [schema],
+        )
+
+        const { failing, statements } = createFailingMigrationDatabase(createDatabase)
+
+        const plan = await failing.migrate().plan()
+        expect(plan.steps.filter((step) => step.kind === 'add_column')).toHaveLength(2)
+
+        await expect(failing.migrate().execute()).rejects.toMatchObject({
+          _tag: 'MigrationError',
+          stage: 'ddl',
+          outcome: 'rolledBack',
+        })
+
+        expect(statements).toHaveLength(2)
+        await assertRollbackPreservesCatalogAndRows(admin, schema, indexesBefore, rowId)
+
+        await assertMigrationRetry(createDatabase, admin, schema, rowId)
+      },
+    )
+  })
+})
+
+describe('PostgreSQL constructive migration integration', () => {
+  it('should execute constructive and an explicitly permitted absent-relation plan', async () => {
+    await withPostgresDatabase(
+      [ManagedBaseline],
+      async ({ db, schema, admin, createDatabase }) => {
+        await db.migrate().execute()
+
+        await admin.query(
+          `create table ${quoteIdentifier(schema)}.${quoteIdentifier('managed_orphan')} (value text)`,
+        )
+
+        await db
+          .insert(ManagedBaseline)
+          .values({ id: 'kept', payload: 'payload', legacy: 'legacy' })
+          .execute()
+
+        const constructive = createDatabase([ManagedConstructive], {
+          migrationOwnership: [
+            { kind: 'relation', relation: ManagedConstructive, shape: 'additive' },
+          ],
+        })
+
+        const plan = await constructive.migrate().plan()
+        expect(plan.steps.map((step) => step.kind)).toEqual([
+          'add_column',
+          'create_index',
+        ])
+
+        await constructive.migrate().execute()
+        await expect(constructive.migrate().plan()).resolves.toEqual({ steps: [] })
+
+        await assertAbsentRelationMigration(createDatabase, schema)
+
+        await assertConstructiveRowsAndOrphanRemoval(admin, schema)
+      },
+    )
+  })
+})

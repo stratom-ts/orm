@@ -195,6 +195,49 @@ function mapUuidValue(value: unknown): unknown {
   return value
 }
 
+/** Leaves malformed JSON text intact while retaining unexpected parser failures. */
+function parseJsonResult(value: string): unknown {
+  try {
+    return JSON.parse(value) as unknown
+  } catch (cause) {
+    if (!(cause instanceof SyntaxError)) throw cause
+
+    return value
+  }
+}
+
+/** Maps a driver value using only logical storage facts. */
+function mapPostgresResultValueFromFacts(
+  dataType: string,
+  value: unknown,
+  target?: StorageFacts,
+  authored?: StorageFacts,
+): unknown {
+  if (value === null || value === undefined) return value
+
+  const storage = resolvePostgresValueStorage(dataType, target, authored)
+
+  if (storage.type === 'bigint') return mapBigintResult(value)
+  if (storage.type === 'safeNumber') return mapSafeNumberResult(value)
+
+  if (
+    storage.type === 'date' ||
+    storage.type === 'time' ||
+    storage.type === 'timestamp' ||
+    storage.type === 'timestamptz'
+  )
+    return mapTemporalResult(storage.type, value, storage.facts, storage.format)
+
+  if (storage.type === 'json')
+    return typeof value === 'string' ? parseJsonResult(value) : value
+
+  if (storage.type === 'uuid') {
+    return mapUuidValue(value)
+  }
+
+  return value
+}
+
 /**
  * Maps a PostgreSQL result value to its JavaScript representation.
  *
@@ -231,83 +274,26 @@ function mapPostgresResultValue(
   )
 }
 
-/** Maps a driver value using only logical storage facts. */
-function mapPostgresResultValueFromFacts(
-  dataType: string,
-  value: unknown,
-  target?: StorageFacts,
-  authored?: StorageFacts,
-): unknown {
-  if (value === null || value === undefined) return value
+function containsNonFiniteNumber(value: unknown, seen = new Set<object>()): boolean {
+  if (typeof value === 'number') return !Number.isFinite(value)
+  if (typeof value !== 'object' || value === null || seen.has(value)) return false
 
-  const storage = resolvePostgresValueStorage(dataType, target, authored)
-
-  if (storage.type === 'bigint') return mapBigintResult(value)
-  if (storage.type === 'safeNumber') return mapSafeNumberResult(value)
-
-  if (
-    storage.type === 'date' ||
-    storage.type === 'time' ||
-    storage.type === 'timestamp' ||
-    storage.type === 'timestamptz'
-  )
-    return mapTemporalResult(storage.type, value, storage.facts, storage.format)
-
-  if (storage.type === 'json')
-    return typeof value === 'string' ? parseJsonResult(value) : value
-
-  if (storage.type === 'uuid') {
-    return mapUuidValue(value)
-  }
-
-  return value
+  seen.add(value)
+  return Object.values(value).some((item) => containsNonFiniteNumber(item, seen))
 }
 
-/** Leaves malformed JSON text intact while retaining unexpected parser failures. */
-function parseJsonResult(value: string): unknown {
-  try {
-    return JSON.parse(value) as unknown
-  } catch (cause) {
-    if (!(cause instanceof SyntaxError)) throw cause
-
-    return value
-  }
-}
-
-/**
- * Maps a JavaScript value to its PostgreSQL parameter representation.
- *
- * Handles common type conversions:
- *
- * - `Date` → ISO string for timestamp types
- * - Objects/arrays → JSON string for json/jsonb
- * - String-compatible primitive values → string for uuid.
- *
- * @example
- *   mapPostgresParamValue('timestamptz', new Date('2024-01-15T10:30:00Z'))
- *   // '2024-01-15T10:30:00.000Z'
- *
- *   mapPostgresParamValue('jsonb', { key: 'value' })
- *   // '{"key":"value"}'
- *
- * @param dataType - PostgreSQL column data type.
- * @param value - JavaScript value to map.
- *
- * @returns PostgreSQL-compatible parameter value
- */
-function mapPostgresParamValue(
-  dataType: string,
+function assertPostgresJsonCompositeParam(
   value: unknown,
-  context?: DialectValueMappingContext,
-): unknown {
-  if (value === null || value === undefined) return value
+  facts: StorageFacts | undefined,
+  authored: StorageFacts | undefined,
+): void {
+  if (!(facts?.composite || authored?.composite) || !containsNonFiniteNumber(value))
+    return
 
-  return mapPostgresParamValueFromFacts(
-    dataType,
-    value,
-    context?.facts,
-    context?.authoredFacts,
-  )
+  throw new QueryError({
+    message:
+      'PostgreSQL JSON composite cannot serialize a non-finite number without changing it to null',
+  })
 }
 
 /** Maps a parameter using only logical storage facts. */
@@ -345,26 +331,40 @@ function mapPostgresParamValueFromFacts(
   return value
 }
 
-function assertPostgresJsonCompositeParam(
+/**
+ * Maps a JavaScript value to its PostgreSQL parameter representation.
+ *
+ * Handles common type conversions:
+ *
+ * - `Date` → ISO string for timestamp types
+ * - Objects/arrays → JSON string for json/jsonb
+ * - String-compatible primitive values → string for uuid.
+ *
+ * @example
+ *   mapPostgresParamValue('timestamptz', new Date('2024-01-15T10:30:00Z'))
+ *   // '2024-01-15T10:30:00.000Z'
+ *
+ *   mapPostgresParamValue('jsonb', { key: 'value' })
+ *   // '{"key":"value"}'
+ *
+ * @param dataType - PostgreSQL column data type.
+ * @param value - JavaScript value to map.
+ *
+ * @returns PostgreSQL-compatible parameter value
+ */
+function mapPostgresParamValue(
+  dataType: string,
   value: unknown,
-  facts: StorageFacts | undefined,
-  authored: StorageFacts | undefined,
-): void {
-  if (!(facts?.composite || authored?.composite) || !containsNonFiniteNumber(value))
-    return
+  context?: DialectValueMappingContext,
+): unknown {
+  if (value === null || value === undefined) return value
 
-  throw new QueryError({
-    message:
-      'PostgreSQL JSON composite cannot serialize a non-finite number without changing it to null',
-  })
-}
-
-function containsNonFiniteNumber(value: unknown, seen = new Set<object>()): boolean {
-  if (typeof value === 'number') return !Number.isFinite(value)
-  if (typeof value !== 'object' || value === null || seen.has(value)) return false
-
-  seen.add(value)
-  return Object.values(value).some((item) => containsNonFiniteNumber(item, seen))
+  return mapPostgresParamValueFromFacts(
+    dataType,
+    value,
+    context?.facts,
+    context?.authoredFacts,
+  )
 }
 
 export {

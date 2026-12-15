@@ -108,21 +108,6 @@ const renamedSchemas = [
   PhysicalOriginal,
 ] as const
 
-/** Exercises complete public query behavior against native storage in both dialects. */
-async function exerciseColumnNames(
-  db: Db,
-  namespace: readonly string[] = [],
-): Promise<void> {
-  await db.migrate().execute()
-  await db.insert(PhysicalOriginal).values({ id: 1, value: 'retained' }).execute()
-  await assertWildcards(db, namespace)
-  await assertReads(db)
-  await assertJoins(db)
-  await assertWrites(db)
-  await assertSwaps(db)
-  expect(await db.migrate().plan()).toEqual({ steps: [] })
-}
-
 async function assertWildcards(db: Db, namespace: readonly string[]): Promise<void> {
   await db.insert(Bare).values({ id: 1, label: 'declared' }).execute()
   await db.sql`alter table ${db.sql.id(...namespace, 'bare_columns')} add column hidden text`
@@ -274,6 +259,21 @@ async function assertSwaps(db: Db): Promise<void> {
   expect(
     await db.from(Swapped).where(Swapped.left, 'eq', 'L').selectAll().execute(),
   ).toEqual([swap])
+}
+
+/** Exercises complete public query behavior against native storage in both dialects. */
+async function exerciseColumnNames(
+  db: Db,
+  namespace: readonly string[] = [],
+): Promise<void> {
+  await db.migrate().execute()
+  await db.insert(PhysicalOriginal).values({ id: 1, value: 'retained' }).execute()
+  await assertWildcards(db, namespace)
+  await assertReads(db)
+  await assertJoins(db)
+  await assertWrites(db)
+  await assertSwaps(db)
+  expect(await db.migrate().plan()).toEqual({ steps: [] })
 }
 
 /** Proves an application-only rename keeps data and generated physical object names. */

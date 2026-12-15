@@ -183,6 +183,28 @@ function lowerGeneration(
   return true
 }
 
+/** Validates a column's logical default contract before formatting its declared SQL. */
+function lowerColumnDefault(
+  table: AuthoredDesiredTable,
+  column: AuthoredDesiredColumn,
+  dataType: string,
+  hasGlobalResultMapping: boolean,
+): LoweredDatabaseDefault | undefined {
+  const value = column.metadata?.databaseDefault
+
+  if (value === undefined) return undefined
+
+  assertSqliteDefaultCompatibility(
+    value,
+    dataType,
+    column.facts,
+    hasGlobalResultMapping || typeof column.metadata?.mapResult === 'function',
+    formatDesiredSchemaIdentity(table.identity, column.name),
+  )
+
+  return lowerDefault(value)
+}
+
 /**
  * Builds dialect-validated column storage metadata for the shared lowerer to freeze.
  *
@@ -242,28 +264,6 @@ function lowerColumn(
           },
         }),
   }
-}
-
-/** Validates a column's logical default contract before formatting its declared SQL. */
-function lowerColumnDefault(
-  table: AuthoredDesiredTable,
-  column: AuthoredDesiredColumn,
-  dataType: string,
-  hasGlobalResultMapping: boolean,
-): LoweredDatabaseDefault | undefined {
-  const value = column.metadata?.databaseDefault
-
-  if (value === undefined) return undefined
-
-  assertSqliteDefaultCompatibility(
-    value,
-    dataType,
-    column.facts,
-    hasGlobalResultMapping || typeof column.metadata?.mapResult === 'function',
-    formatDesiredSchemaIdentity(table.identity, column.name),
-  )
-
-  return lowerDefault(value)
 }
 
 /** Lowers SQLite's supported ordinary main-database table profile. */

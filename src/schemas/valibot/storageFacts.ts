@@ -432,14 +432,6 @@ function mergeSameKindFacts(result: RecursiveAnalysis, facts: RecursiveAnalysis)
   }
 }
 
-function hasValidFiniteOutput(analysis: RecursiveAnalysis): boolean {
-  return (
-    analysis.finiteValues === undefined ||
-    analysis.outputKind === undefined ||
-    (narrowFiniteValues(analysis.finiteValues, analysis)?.length ?? 0) > 0
-  )
-}
-
 function narrowFiniteValues(
   values: readonly unknown[] | undefined,
   analysis: RecursiveAnalysis,
@@ -466,6 +458,14 @@ function narrowFiniteValues(
 
     return true
   })
+}
+
+function hasValidFiniteOutput(analysis: RecursiveAnalysis): boolean {
+  return (
+    analysis.finiteValues === undefined ||
+    analysis.outputKind === undefined ||
+    (narrowFiniteValues(analysis.finiteValues, analysis)?.length ?? 0) > 0
+  )
 }
 
 function retainSameKindEvidence(
@@ -518,53 +518,6 @@ function retainSameKindEvidence(
   if (previous.jsonOutputCompatible === false) retained.jsonOutputCompatible = false
 
   return hasValidFiniteOutput(retained) ? retained : undefined
-}
-
-function applySchemaItem(result: RecursiveAnalysis, schema: AnySchema): void {
-  const facts = analyzeNode(schema)
-  let effectiveFacts: RecursiveAnalysis | undefined = facts
-
-  if (
-    !changesValue(schema) &&
-    result.outputKind !== undefined &&
-    result.outputKind === facts.outputKind
-  )
-    effectiveFacts = retainSameKindEvidence(result, facts)
-
-  if (!effectiveFacts) {
-    result.composite = { kind: 'alternatives', branches: [] }
-    result.finiteEvidence = undefined
-    result.singletonValue = undefined
-    result.finiteSourceValues = undefined
-    result.jsonShape = undefined
-    result.jsonOutputCompatible = false
-    result.outputMayBeUndefined = true
-    result.numberConstraints = {}
-    result.bigintConstraints = {}
-    return
-  }
-
-  Object.assign(result, {
-    outputKind: effectiveFacts.outputKind,
-    finiteEvidence: effectiveFacts.finiteEvidence,
-    singletonValue: effectiveFacts.singletonValue,
-    finiteSourceValues: effectiveFacts.finiteSourceValues,
-    jsonShape: effectiveFacts.jsonShape,
-    outputState: effectiveFacts.outputState,
-    jsonOutputCompatible: effectiveFacts.jsonOutputCompatible,
-    outputMayBeUndefined: effectiveFacts.outputMayBeUndefined,
-    finiteValues: effectiveFacts.finiteValues,
-    composite: effectiveFacts.composite,
-    nullOnly: effectiveFacts.nullOnly,
-    stringConstraints: { ...effectiveFacts.stringConstraints },
-    numberConstraints: { ...effectiveFacts.numberConstraints },
-    bigintConstraints: { ...effectiveFacts.bigintConstraints },
-    stringFormats: [...effectiveFacts.stringFormats],
-    nullable: effectiveFacts.nullable,
-    allowsUndefined: effectiveFacts.allowsUndefined,
-  })
-
-  pruneFiniteCompositeBranches(result)
 }
 
 function applyTransformation(result: RecursiveAnalysis, action: PipeAction): void {
@@ -767,19 +720,6 @@ function applyValidationAction(result: RecursiveAnalysis, action: PipeAction): v
     result.allowsUndefined = true
 }
 
-/** Adds facts from a pipe's schemas, transformations, and validations in order. */
-function applyPipeActions(result: RecursiveAnalysis, actions: readonly unknown[]): void {
-  for (const item of actions) {
-    if (!item || typeof item !== 'object' || !('type' in item)) continue
-
-    const action = item as PipeAction
-
-    if (action.kind === 'schema') applySchemaItem(result, item as AnySchema)
-    else if (action.kind === 'transformation') applyTransformation(result, action)
-    else applyValidationAction(result, action)
-  }
-}
-
 function arrayShape(schema: AnySchema): boolean {
   return ['array', 'tuple', 'loose_tuple', 'strict_tuple', 'tuple_with_rest'].includes(
     schema.type,
@@ -816,71 +756,6 @@ function leafEvidence(
   }
 }
 
-/** Builds the effective facts for a leaf or composite schema. */
-function analyzeLeaf(schema: AnySchema): RecursiveAnalysis {
-  const nullOnly =
-    schema.type === 'null' ||
-    (schema.type === 'literal' &&
-      (schema as AnySchema & { literal?: unknown }).literal === null)
-
-  const result: RecursiveAnalysis = {
-    inputSingleton: schema.type === 'literal',
-    nullable: nullOnly,
-    allowsUndefined: false,
-    outputMayBeUndefined: isOutputUndefinedPossible(schema, nullOnly),
-    omitOnInsert: false,
-    stringConstraints: {},
-    stringFormats: [],
-    numberConstraints: {},
-    bigintConstraints: {},
-    outputState:
-      outputKind(schema) || nullOnly
-        ? 'known'
-        : schema.type === 'unknown' || schema.type === 'any'
-          ? 'unconstrained'
-          : 'unsupported',
-    schemaDefault: { kind: 'absent' },
-    outputKind: outputKind(schema),
-    ...leafEvidence(schema),
-    defaultJsonShape:
-      outputKind(schema) === 'json'
-        ? arrayShape(schema)
-          ? 'array'
-          : 'object'
-        : undefined,
-    finiteValues:
-      schema.type === 'literal'
-        ? [(schema as AnySchema & { literal?: unknown }).literal]
-        : schema.type === 'enum' || schema.type === 'picklist'
-          ? [...((schema as AnySchema & { options?: readonly unknown[] }).options ?? [])]
-          : undefined,
-    nullOnly,
-  }
-
-  if (schema.type === 'union' || schema.type === 'variant' || schema.type === 'intersect')
-    applyCompositeFacts(schema, result)
-  else result.jsonOutputCompatible = jsonOutputCompatibleForLeaf(schema, result)
-
-  return result
-}
-
-function jsonOutputCompatibleForLeaf(
-  schema: AnySchema,
-  result: RecursiveAnalysis,
-): boolean {
-  return (
-    result.nullOnly ||
-    result.outputKind === 'string' ||
-    (result.outputKind === 'number' && schema.type === 'number') ||
-    result.outputKind === 'boolean' ||
-    ((schema.type === 'enum' || schema.type === 'picklist') &&
-      isJsonChoiceSchema(schema)) ||
-    (schema.type === 'literal' &&
-      isJsonPrimitiveValue((schema as AnySchema & { literal?: unknown }).literal)) ||
-    (result.outputKind === 'json' && isJsonShapeSchema(schema, new Set([schema])))
-  )
-}
-
 function applyCommonNumberConstraints(
   result: RecursiveAnalysis,
   type: 'union' | 'variant' | 'intersect',
@@ -912,153 +787,6 @@ function applyCommonNumberConstraints(
   }
 }
 
-function applyCompositeFacts(schema: AnySchema, result: RecursiveAnalysis): void {
-  const type = schema.type as 'union' | 'variant' | 'intersect'
-  const options = (schema as AnySchema & { options?: readonly AnySchema[] }).options
-  const branches = options?.map(analyzeNode) ?? []
-  const nonNull = branches.filter((branch) => !branch.nullOnly)
-  const commonKind = nonNull[0]?.outputKind
-  result.composite = {
-    kind: type === 'intersect' ? 'intersection' : 'alternatives',
-    branches,
-  }
-  result.nullOnly = branches.length > 0 && branches.every((branch) => branch.nullOnly)
-  const combine = type === 'intersect' ? 'every' : 'some'
-  result.nullable = branches[combine]((branch) => branch.nullable)
-  result.allowsUndefined = branches[combine]((branch) => branch.allowsUndefined)
-  result.outputMayBeUndefined = branches[combine]((branch) => branch.outputMayBeUndefined)
-  result.outputState = branches.some((branch) => branch.outputState === 'unresolved')
-    ? 'unresolved'
-    : 'unsupported'
-  result.outputKind =
-    commonKind && nonNull.every((branch) => branch.outputKind === commonKind)
-      ? commonKind
-      : undefined
-
-  if (result.outputState !== 'unresolved' && (result.outputKind || result.nullOnly))
-    result.outputState = 'known'
-
-  if (result.outputKind === 'json') {
-    const shapes = nonNull.map((branch) => branch.jsonShape)
-    result.jsonShape = shapes.every((shape) => shape === shapes[0]) ? shapes[0] : 'mixed'
-  }
-
-  result.jsonOutputCompatible =
-    branches.length > 0 &&
-    branches.every(
-      (branch) =>
-        branch.nullOnly ||
-        (!branch.outputMayBeUndefined && branch.jsonOutputCompatible === true),
-    )
-
-  if (result.outputKind === 'number' && nonNull.length)
-    applyCommonNumberConstraints(result, type, nonNull)
-
-  if (type !== 'intersect' && branches.every((branch) => branch.finiteValues))
-    result.finiteValues = branches.flatMap((branch) => branch.finiteValues ?? [])
-
-  applyCommonStringFormats(result, nonNull)
-}
-
-/** Proves that a JSON-shaped schema contains only values preserved by JSON. */
-function isJsonSchemaOutputCompatible(
-  schema: AnySchema,
-  position: 'object' | 'array',
-  seen: Set<AnySchema>,
-): boolean {
-  if (seen.has(schema)) return false
-
-  seen.add(schema)
-
-  const traversable = schema as TraversableSchema
-  const analysis = analyzeNode(schema)
-
-  if (analysis.jsonOutputCompatible !== true) return false
-  if (!analysis.outputMayBeUndefined) return true
-
-  const wrapped = wrappedSchema(traversable)
-
-  if (!wrapped) return false
-
-  const wrappedAnalysis = analyzeNode(wrapped)
-
-  return (
-    position === 'object' &&
-    analysis.omitOnInsert &&
-    wrappedAnalysis.jsonOutputCompatible === true
-  )
-}
-
-function isJsonChoiceSchema(schema: AnySchema): boolean {
-  const options = (schema as AnySchema & { options?: unknown[] }).options
-  return !!options?.length && options.every(isJsonPrimitiveValue)
-}
-
-/** Record keys must become ordinary JSON object property names. */
-function isJsonRecordShapeSchema(
-  keySchema: AnySchema | undefined,
-  valueSchema: AnySchema | undefined,
-  seen: Set<AnySchema>,
-): boolean {
-  if (!keySchema || !valueSchema) return false
-
-  const key = analyzeNode(keySchema)
-  return (
-    ['string', 'number', 'bigint', 'boolean'].includes(key.outputKind ?? '') &&
-    !key.outputMayBeUndefined &&
-    isJsonSchemaOutputCompatible(valueSchema, 'object', new Set(seen))
-  )
-}
-
-function isJsonShapeSchema(schema: AnySchema, seen: Set<AnySchema>): boolean {
-  const shaped = schema as AnySchema & {
-    entries?: Record<string, AnySchema>
-    item?: AnySchema
-    items?: readonly AnySchema[]
-    key?: AnySchema
-    rest?: AnySchema
-    value?: AnySchema
-  }
-
-  if (schema.type === 'object' || schema.type === 'strict_object')
-    return Object.values(shaped.entries ?? {}).every((entry) =>
-      isJsonSchemaOutputCompatible(entry, 'object', new Set(seen)),
-    )
-
-  if (schema.type === 'object_with_rest')
-    return (
-      Object.values(shaped.entries ?? {}).every((entry) =>
-        isJsonSchemaOutputCompatible(entry, 'object', new Set(seen)),
-      ) &&
-      !!shaped.rest &&
-      isJsonSchemaOutputCompatible(shaped.rest, 'object', new Set(seen))
-    )
-
-  if (schema.type === 'record')
-    return isJsonRecordShapeSchema(shaped.key, shaped.value, seen)
-
-  if (schema.type === 'array')
-    return (
-      !!shaped.item && isJsonSchemaOutputCompatible(shaped.item, 'array', new Set(seen))
-    )
-
-  if (schema.type === 'tuple' || schema.type === 'strict_tuple')
-    return (shaped.items ?? []).every((item) =>
-      isJsonSchemaOutputCompatible(item, 'array', new Set(seen)),
-    )
-
-  if (schema.type === 'tuple_with_rest')
-    return (
-      (shaped.items ?? []).every((item) =>
-        isJsonSchemaOutputCompatible(item, 'array', new Set(seen)),
-      ) &&
-      !!shaped.rest &&
-      isJsonSchemaOutputCompatible(shaped.rest, 'array', new Set(seen))
-    )
-
-  return false
-}
-
 function isJsonPrimitiveValue(value: unknown): boolean {
   return (
     value === null ||
@@ -1066,6 +794,11 @@ function isJsonPrimitiveValue(value: unknown): boolean {
     typeof value === 'boolean' ||
     (typeof value === 'number' && Number.isFinite(value))
   )
+}
+
+function isJsonChoiceSchema(schema: AnySchema): boolean {
+  const options = (schema as AnySchema & { options?: unknown[] }).options
+  return !!options?.length && options.every(isJsonPrimitiveValue)
 }
 
 function applyCommonStringFormats(
@@ -1086,32 +819,311 @@ function applyCommonStringFormats(
   result.stringFormats = [...formats]
 }
 
-/** Collects storage and validation facts without losing wrapper semantics. */
-function analyzeNode(schema: AnySchema): RecursiveAnalysis {
-  const traversable = schema as TraversableSchema
-  const wrapped = wrappedSchema(traversable)
-  const first = traversable.pipe?.[0]
-  const piped = isSchema(first)
+const storageAnalysis = {
+  /** Collects storage and validation facts without losing wrapper semantics. */
+  analyzeNode(schema: AnySchema): RecursiveAnalysis {
+    const traversable = schema as TraversableSchema
+    const wrapped = wrappedSchema(traversable)
+    const first = traversable.pipe?.[0]
+    const piped = isSchema(first)
 
-  if (wrapped && !piped) {
-    const result = { ...analyzeNode(wrapped) }
-    applyWrapperSemantics(result, schema.type, traversable.default !== undefined)
+    if (wrapped && !piped) {
+      const result = { ...this.analyzeNode(wrapped) }
+      applyWrapperSemantics(result, schema.type, traversable.default !== undefined)
 
-    if (traversable.default !== undefined)
-      result.schemaDefault =
-        typeof traversable.default === 'function'
-          ? { kind: 'factory' }
-          : { kind: 'value', value: traversable.default }
+      if (traversable.default !== undefined)
+        result.schemaDefault =
+          typeof traversable.default === 'function'
+            ? { kind: 'factory' }
+            : { kind: 'value', value: traversable.default }
+
+      return result
+    }
+
+    const inner = piped ? this.analyzeNode(first) : undefined
+    const result = inner ? { ...inner } : this.analyzeLeaf(schema)
+
+    if (Array.isArray(traversable.pipe))
+      this.applyPipeActions(result, traversable.pipe.slice(1))
 
     return result
-  }
+  },
 
-  const inner = piped ? analyzeNode(first) : undefined
-  const result = inner ? { ...inner } : analyzeLeaf(schema)
+  /** Adds facts from a pipe's schemas, transformations, and validations in order. */
+  applyPipeActions(result: RecursiveAnalysis, actions: readonly unknown[]): void {
+    for (const item of actions) {
+      if (!item || typeof item !== 'object' || !('type' in item)) continue
 
-  if (Array.isArray(traversable.pipe)) applyPipeActions(result, traversable.pipe.slice(1))
+      const action = item as PipeAction
 
-  return result
+      if (action.kind === 'schema') this.applySchemaItem(result, item as AnySchema)
+      else if (action.kind === 'transformation') applyTransformation(result, action)
+      else applyValidationAction(result, action)
+    }
+  },
+
+  applySchemaItem(result: RecursiveAnalysis, schema: AnySchema): void {
+    const facts = this.analyzeNode(schema)
+    let effectiveFacts: RecursiveAnalysis | undefined = facts
+
+    if (
+      !changesValue(schema) &&
+      result.outputKind !== undefined &&
+      result.outputKind === facts.outputKind
+    )
+      effectiveFacts = retainSameKindEvidence(result, facts)
+
+    if (!effectiveFacts) {
+      result.composite = { kind: 'alternatives', branches: [] }
+      result.finiteEvidence = undefined
+      result.singletonValue = undefined
+      result.finiteSourceValues = undefined
+      result.jsonShape = undefined
+      result.jsonOutputCompatible = false
+      result.outputMayBeUndefined = true
+      result.numberConstraints = {}
+      result.bigintConstraints = {}
+      return
+    }
+
+    Object.assign(result, {
+      outputKind: effectiveFacts.outputKind,
+      finiteEvidence: effectiveFacts.finiteEvidence,
+      singletonValue: effectiveFacts.singletonValue,
+      finiteSourceValues: effectiveFacts.finiteSourceValues,
+      jsonShape: effectiveFacts.jsonShape,
+      outputState: effectiveFacts.outputState,
+      jsonOutputCompatible: effectiveFacts.jsonOutputCompatible,
+      outputMayBeUndefined: effectiveFacts.outputMayBeUndefined,
+      finiteValues: effectiveFacts.finiteValues,
+      composite: effectiveFacts.composite,
+      nullOnly: effectiveFacts.nullOnly,
+      stringConstraints: { ...effectiveFacts.stringConstraints },
+      numberConstraints: { ...effectiveFacts.numberConstraints },
+      bigintConstraints: { ...effectiveFacts.bigintConstraints },
+      stringFormats: [...effectiveFacts.stringFormats],
+      nullable: effectiveFacts.nullable,
+      allowsUndefined: effectiveFacts.allowsUndefined,
+    })
+
+    pruneFiniteCompositeBranches(result)
+  },
+
+  /** Builds the effective facts for a leaf or composite schema. */
+  analyzeLeaf(schema: AnySchema): RecursiveAnalysis {
+    const nullOnly =
+      schema.type === 'null' ||
+      (schema.type === 'literal' &&
+        (schema as AnySchema & { literal?: unknown }).literal === null)
+
+    const result: RecursiveAnalysis = {
+      inputSingleton: schema.type === 'literal',
+      nullable: nullOnly,
+      allowsUndefined: false,
+      outputMayBeUndefined: isOutputUndefinedPossible(schema, nullOnly),
+      omitOnInsert: false,
+      stringConstraints: {},
+      stringFormats: [],
+      numberConstraints: {},
+      bigintConstraints: {},
+      outputState:
+        outputKind(schema) || nullOnly
+          ? 'known'
+          : schema.type === 'unknown' || schema.type === 'any'
+            ? 'unconstrained'
+            : 'unsupported',
+      schemaDefault: { kind: 'absent' },
+      outputKind: outputKind(schema),
+      ...leafEvidence(schema),
+      defaultJsonShape:
+        outputKind(schema) === 'json'
+          ? arrayShape(schema)
+            ? 'array'
+            : 'object'
+          : undefined,
+      finiteValues:
+        schema.type === 'literal'
+          ? [(schema as AnySchema & { literal?: unknown }).literal]
+          : schema.type === 'enum' || schema.type === 'picklist'
+            ? [
+                ...((schema as AnySchema & { options?: readonly unknown[] }).options ??
+                  []),
+              ]
+            : undefined,
+      nullOnly,
+    }
+
+    if (
+      schema.type === 'union' ||
+      schema.type === 'variant' ||
+      schema.type === 'intersect'
+    )
+      this.applyCompositeFacts(schema, result)
+    else result.jsonOutputCompatible = this.jsonOutputCompatibleForLeaf(schema, result)
+
+    return result
+  },
+
+  applyCompositeFacts(schema: AnySchema, result: RecursiveAnalysis): void {
+    const type = schema.type as 'union' | 'variant' | 'intersect'
+    const options = (schema as AnySchema & { options?: readonly AnySchema[] }).options
+    const branches = options?.map((branch) => this.analyzeNode(branch)) ?? []
+    const nonNull = branches.filter((branch) => !branch.nullOnly)
+    const commonKind = nonNull[0]?.outputKind
+    result.composite = {
+      kind: type === 'intersect' ? 'intersection' : 'alternatives',
+      branches,
+    }
+    result.nullOnly = branches.length > 0 && branches.every((branch) => branch.nullOnly)
+    const combine = type === 'intersect' ? 'every' : 'some'
+    result.nullable = branches[combine]((branch) => branch.nullable)
+    result.allowsUndefined = branches[combine]((branch) => branch.allowsUndefined)
+    result.outputMayBeUndefined = branches[combine](
+      (branch) => branch.outputMayBeUndefined,
+    )
+    result.outputState = branches.some((branch) => branch.outputState === 'unresolved')
+      ? 'unresolved'
+      : 'unsupported'
+    result.outputKind =
+      commonKind && nonNull.every((branch) => branch.outputKind === commonKind)
+        ? commonKind
+        : undefined
+
+    if (result.outputState !== 'unresolved' && (result.outputKind || result.nullOnly))
+      result.outputState = 'known'
+
+    if (result.outputKind === 'json') {
+      const shapes = nonNull.map((branch) => branch.jsonShape)
+      result.jsonShape = shapes.every((shape) => shape === shapes[0])
+        ? shapes[0]
+        : 'mixed'
+    }
+
+    result.jsonOutputCompatible =
+      branches.length > 0 &&
+      branches.every(
+        (branch) =>
+          branch.nullOnly ||
+          (!branch.outputMayBeUndefined && branch.jsonOutputCompatible === true),
+      )
+
+    if (result.outputKind === 'number' && nonNull.length)
+      applyCommonNumberConstraints(result, type, nonNull)
+
+    if (type !== 'intersect' && branches.every((branch) => branch.finiteValues))
+      result.finiteValues = branches.flatMap((branch) => branch.finiteValues ?? [])
+
+    applyCommonStringFormats(result, nonNull)
+  },
+
+  jsonOutputCompatibleForLeaf(schema: AnySchema, result: RecursiveAnalysis): boolean {
+    return (
+      result.nullOnly ||
+      result.outputKind === 'string' ||
+      (result.outputKind === 'number' && schema.type === 'number') ||
+      result.outputKind === 'boolean' ||
+      ((schema.type === 'enum' || schema.type === 'picklist') &&
+        isJsonChoiceSchema(schema)) ||
+      (schema.type === 'literal' &&
+        isJsonPrimitiveValue((schema as AnySchema & { literal?: unknown }).literal)) ||
+      (result.outputKind === 'json' && this.isJsonShapeSchema(schema, new Set([schema])))
+    )
+  },
+
+  isJsonShapeSchema(schema: AnySchema, seen: Set<AnySchema>): boolean {
+    const shaped = schema as AnySchema & {
+      entries?: Record<string, AnySchema>
+      item?: AnySchema
+      items?: readonly AnySchema[]
+      key?: AnySchema
+      rest?: AnySchema
+      value?: AnySchema
+    }
+
+    if (schema.type === 'object' || schema.type === 'strict_object')
+      return Object.values(shaped.entries ?? {}).every((entry) =>
+        this.isJsonSchemaOutputCompatible(entry, 'object', new Set(seen)),
+      )
+
+    if (schema.type === 'object_with_rest')
+      return (
+        Object.values(shaped.entries ?? {}).every((entry) =>
+          this.isJsonSchemaOutputCompatible(entry, 'object', new Set(seen)),
+        ) &&
+        !!shaped.rest &&
+        this.isJsonSchemaOutputCompatible(shaped.rest, 'object', new Set(seen))
+      )
+
+    if (schema.type === 'record')
+      return this.isJsonRecordShapeSchema(shaped.key, shaped.value, seen)
+
+    if (schema.type === 'array')
+      return (
+        !!shaped.item &&
+        this.isJsonSchemaOutputCompatible(shaped.item, 'array', new Set(seen))
+      )
+
+    if (schema.type === 'tuple' || schema.type === 'strict_tuple')
+      return (shaped.items ?? []).every((item) =>
+        this.isJsonSchemaOutputCompatible(item, 'array', new Set(seen)),
+      )
+
+    if (schema.type === 'tuple_with_rest')
+      return (
+        (shaped.items ?? []).every((item) =>
+          this.isJsonSchemaOutputCompatible(item, 'array', new Set(seen)),
+        ) &&
+        !!shaped.rest &&
+        this.isJsonSchemaOutputCompatible(shaped.rest, 'array', new Set(seen))
+      )
+
+    return false
+  },
+
+  /** Record keys must become ordinary JSON object property names. */
+  isJsonRecordShapeSchema(
+    keySchema: AnySchema | undefined,
+    valueSchema: AnySchema | undefined,
+    seen: Set<AnySchema>,
+  ): boolean {
+    if (!keySchema || !valueSchema) return false
+
+    const key = this.analyzeNode(keySchema)
+    return (
+      ['string', 'number', 'bigint', 'boolean'].includes(key.outputKind ?? '') &&
+      !key.outputMayBeUndefined &&
+      this.isJsonSchemaOutputCompatible(valueSchema, 'object', new Set(seen))
+    )
+  },
+
+  /** Proves that a JSON-shaped schema contains only values preserved by JSON. */
+  isJsonSchemaOutputCompatible(
+    schema: AnySchema,
+    position: 'object' | 'array',
+    seen: Set<AnySchema>,
+  ): boolean {
+    if (seen.has(schema)) return false
+
+    seen.add(schema)
+
+    const traversable = schema as TraversableSchema
+    const analysis = this.analyzeNode(schema)
+
+    if (analysis.jsonOutputCompatible !== true) return false
+    if (!analysis.outputMayBeUndefined) return true
+
+    const wrapped = wrappedSchema(traversable)
+
+    if (!wrapped) return false
+
+    const wrappedAnalysis = this.analyzeNode(wrapped)
+
+    return (
+      position === 'object' &&
+      analysis.omitOnInsert &&
+      wrappedAnalysis.jsonOutputCompatible === true
+    )
+  },
 }
 
 /**
@@ -1119,7 +1131,7 @@ function analyzeNode(schema: AnySchema): RecursiveAnalysis {
  * references remain local to traversal; dialects choose physical SQL types.
  */
 export function extractStorageFacts(schema: AnySchema): StorageFacts {
-  const result = analyzeNode(schema)
+  const result = storageAnalysis.analyzeNode(schema)
   return Object.freeze({
     ...result,
     jsonOutputFingerprint:

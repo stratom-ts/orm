@@ -64,36 +64,6 @@ type ClientFactory = (
 const value = { userId: 1, fullName: 'Ada', legacyName: 'legacy' }
 const custom: ColumnNamingFunction = ({ column, table }) => `${table}_${column}`
 
-/** Runs the same generated-name query and reconciliation contract against each engine. */
-async function assertNaming(
-  createClient: ClientFactory,
-  dialect: Dialect,
-  namespace: readonly string[] = [],
-) {
-  const naming = vi.fn<ColumnNamingFunction>(snakeCase)
-  const db = createClient(namingSchemas, { naming: { columns: naming } })
-  expect(naming).toHaveBeenCalledTimes(4)
-  expect(People.fullName.column).toBe('fullName')
-  const before = await db.migrate().dryRun()
-  expect(JSON.stringify(before)).toContain('full_name')
-  expect(JSON.stringify(before)).toContain('author_id')
-  await db.migrate().execute()
-  expect(await db.migrate().plan()).toEqual({ steps: [] })
-  await assertReads(db)
-  await assertWrites(db)
-  await assertTransactions(db)
-  await assertDeletes(db)
-  expect(naming).toHaveBeenCalledTimes(4)
-  await assertCustomNaming(createClient, db)
-  await assertApplicationRename(createClient)
-  await assertProfiles(db, dialect, namespace)
-  await assertStorage(createClient, dialect)
-
-  // Physical metadata verifies that generated names reached the actual catalog.
-  const table = db.sql.id(...namespace, 'naming_people')
-  expect(await db.sql`select full_name as value from ${table}`).toEqual([])
-}
-
 async function assertReads(db: Db) {
   expect(await db.insert(People).values(value).execute()).toEqual([value])
   await db.insert(Posts).values({ postId: 10, authorId: 1 }).execute()
@@ -245,38 +215,6 @@ async function assertProfiles(db: Db, dialect: Dialect, namespace: readonly stri
   })
 }
 
-async function assertStorage(createClient: ClientFactory, dialect: Dialect) {
-  const plain = createClient([Store])
-  await plain.migrate().execute()
-  await plain.insert(Store).values({ id: 7, oldValue: 'keep me' }).execute()
-  const preserve = createClient([Preserved], { naming: { columns: snakeCase } })
-  expect(await preserve.migrate().plan()).toEqual({ steps: [] })
-
-  expect(await preserve.from(Preserved).execute()).toEqual([
-    { id: 7, oldValue: 'keep me' },
-  ])
-
-  const changed = createClient([Store], { naming: { columns: snakeCase } })
-  const plan = await changed.migrate().plan()
-  expect(
-    plan.steps
-      .filter((step) => step.kind === 'add_column')
-      .map((step) => step.target.column.spelling),
-  ).toContain('old_value')
-
-  expect(plan.steps.some((step) => step.kind === 'drop_column')).toBe(true)
-  expect(plan.steps.some((step) => step.kind === 'rename_column')).toBe(false)
-
-  await expect(changed.migrate().execute()).rejects.toThrow(
-    dialect.id === 'sqlite'
-      ? /complete main namespace dependency evidence/
-      : /dangerouslyDropColumn/,
-  )
-
-  await assertAdditiveStorage(createClient, preserve)
-  await assertDestructiveStorage(dialect, changed, plain)
-}
-
 async function assertAdditiveStorage(createClient: ClientFactory, preserve: Db) {
   const additive = createClient([Store], {
     naming: { columns: snakeCase },
@@ -322,6 +260,68 @@ async function assertDestructiveStorage(dialect: Dialect, changed: Db, plain: Db
     await plain.migrate().allow('dangerouslyDropColumn').execute()
     expect(await plain.from(Store).execute()).toEqual([{ id: 7, oldValue: null }])
   }
+}
+
+async function assertStorage(createClient: ClientFactory, dialect: Dialect) {
+  const plain = createClient([Store])
+  await plain.migrate().execute()
+  await plain.insert(Store).values({ id: 7, oldValue: 'keep me' }).execute()
+  const preserve = createClient([Preserved], { naming: { columns: snakeCase } })
+  expect(await preserve.migrate().plan()).toEqual({ steps: [] })
+
+  expect(await preserve.from(Preserved).execute()).toEqual([
+    { id: 7, oldValue: 'keep me' },
+  ])
+
+  const changed = createClient([Store], { naming: { columns: snakeCase } })
+  const plan = await changed.migrate().plan()
+  expect(
+    plan.steps
+      .filter((step) => step.kind === 'add_column')
+      .map((step) => step.target.column.spelling),
+  ).toContain('old_value')
+
+  expect(plan.steps.some((step) => step.kind === 'drop_column')).toBe(true)
+  expect(plan.steps.some((step) => step.kind === 'rename_column')).toBe(false)
+
+  await expect(changed.migrate().execute()).rejects.toThrow(
+    dialect.id === 'sqlite'
+      ? /complete main namespace dependency evidence/
+      : /dangerouslyDropColumn/,
+  )
+
+  await assertAdditiveStorage(createClient, preserve)
+  await assertDestructiveStorage(dialect, changed, plain)
+}
+
+/** Runs the same generated-name query and reconciliation contract against each engine. */
+async function assertNaming(
+  createClient: ClientFactory,
+  dialect: Dialect,
+  namespace: readonly string[] = [],
+) {
+  const naming = vi.fn<ColumnNamingFunction>(snakeCase)
+  const db = createClient(namingSchemas, { naming: { columns: naming } })
+  expect(naming).toHaveBeenCalledTimes(4)
+  expect(People.fullName.column).toBe('fullName')
+  const before = await db.migrate().dryRun()
+  expect(JSON.stringify(before)).toContain('full_name')
+  expect(JSON.stringify(before)).toContain('author_id')
+  await db.migrate().execute()
+  expect(await db.migrate().plan()).toEqual({ steps: [] })
+  await assertReads(db)
+  await assertWrites(db)
+  await assertTransactions(db)
+  await assertDeletes(db)
+  expect(naming).toHaveBeenCalledTimes(4)
+  await assertCustomNaming(createClient, db)
+  await assertApplicationRename(createClient)
+  await assertProfiles(db, dialect, namespace)
+  await assertStorage(createClient, dialect)
+
+  // Physical metadata verifies that generated names reached the actual catalog.
+  const table = db.sql.id(...namespace, 'naming_people')
+  expect(await db.sql`select full_name as value from ${table}`).toEqual([])
 }
 
 export { assertNaming }

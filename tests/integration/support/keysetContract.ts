@@ -24,37 +24,6 @@ const rows = [
   { id: 6, score: 10, active: false, createdAt: new Date('2026-01-05T00:00:00Z') },
 ]
 
-/** Exercises exclusive cursor boundaries through mapped public queries on each dialect. */
-async function assertKeyset(db: Db): Promise<void> {
-  await db.migrate().execute()
-  await db.insert(Entries).values(rows).execute()
-
-  await assertTraversal(db)
-  await assertBoundaries(db)
-  await assertMappedCursor(db)
-}
-
-/** Checks all direction and null partitions against independently authored row sequences. */
-async function assertTraversal(db: Db): Promise<void> {
-  for (const scenario of [
-    { direction: 'asc', nulls: 'first', ids: [1, 5, 2, 3, 4] },
-    { direction: 'asc', nulls: 'last', ids: [3, 2, 4, 5, 1] },
-    { direction: 'desc', nulls: 'first', ids: [1, 5, 4, 2, 3] },
-    { direction: 'desc', nulls: 'last', ids: [4, 3, 2, 5, 1] },
-  ] as const) {
-    // Mixed directions expose bugs hidden by a uniform tuple comparison.
-    const tieDirection = scenario.nulls === 'first' ? 'asc' : 'desc'
-    const order: readonly OrderTerm[] = [
-      { column: Entries.score, direction: scenario.direction, nulls: scenario.nulls },
-      { column: Entries.id, direction: tieDirection, nulls: 'last' },
-    ]
-
-    const expectedIds = scenario.ids
-    expect(await traverse(db, order, false)).toEqual(expectedIds)
-    expect(await traverse(db, order, true)).toEqual([...expectedIds].reverse())
-  }
-}
-
 /** Checks single-column boundaries, including empty null partitions. */
 async function assertBoundaries(db: Db): Promise<void> {
   const unique = [{ column: Entries.id, direction: 'asc', nulls: 'last' }] as const
@@ -153,6 +122,37 @@ async function traverse(
   }
 
   return ids
+}
+
+/** Checks all direction and null partitions against independently authored row sequences. */
+async function assertTraversal(db: Db): Promise<void> {
+  for (const scenario of [
+    { direction: 'asc', nulls: 'first', ids: [1, 5, 2, 3, 4] },
+    { direction: 'asc', nulls: 'last', ids: [3, 2, 4, 5, 1] },
+    { direction: 'desc', nulls: 'first', ids: [1, 5, 4, 2, 3] },
+    { direction: 'desc', nulls: 'last', ids: [4, 3, 2, 5, 1] },
+  ] as const) {
+    // Mixed directions expose bugs hidden by a uniform tuple comparison.
+    const tieDirection = scenario.nulls === 'first' ? 'asc' : 'desc'
+    const order: readonly OrderTerm[] = [
+      { column: Entries.score, direction: scenario.direction, nulls: scenario.nulls },
+      { column: Entries.id, direction: tieDirection, nulls: 'last' },
+    ]
+
+    const expectedIds = scenario.ids
+    expect(await traverse(db, order, false)).toEqual(expectedIds)
+    expect(await traverse(db, order, true)).toEqual([...expectedIds].reverse())
+  }
+}
+
+/** Exercises exclusive cursor boundaries through mapped public queries on each dialect. */
+async function assertKeyset(db: Db): Promise<void> {
+  await db.migrate().execute()
+  await db.insert(Entries).values(rows).execute()
+
+  await assertTraversal(db)
+  await assertBoundaries(db)
+  await assertMappedCursor(db)
 }
 
 export { Entries, assertKeyset }

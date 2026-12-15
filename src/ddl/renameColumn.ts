@@ -28,6 +28,55 @@ type RenameOptions = {
   renames?: readonly MigrationColumnRename[]
 }
 
+function fail(message: string): never {
+  throw new MigrationError({ message: `Column rename: ${message}` })
+}
+
+/** Determines whether one mapping needs dependency evidence from its original columns. */
+function isActiveColumnRename(
+  catalog: CatalogSnapshot,
+  identities: CanonicalRelationIdentityModule,
+  step: RenameStep,
+): boolean {
+  if (step.from.comparisonKey === step.target.column.comparisonKey)
+    fail('source and destination must have distinct comparison keys')
+
+  const relations = catalog.namespaces.items.flatMap(
+    (namespace) => namespace.relations.items,
+  )
+
+  const relation = relations.find((entry) =>
+    identities.equals(entry.identity, step.target.relation),
+  )
+
+  // Normal reconciliation proves absence and rejects unmanaged object collisions.
+  if (!relation) return false
+
+  if (
+    relation.management !== 'managed' ||
+    relation.kind !== 'table' ||
+    relation.table.state !== 'present'
+  )
+    fail('target lacks an ordinary managed table')
+
+  const table = relation.table.value
+
+  if (table.columns.coverage.state !== 'complete') fail('incomplete column evidence')
+
+  const has = (key: string) =>
+    table.columns.items.some(
+      (column) => identities.member('column', column.name).comparisonKey === key,
+    )
+
+  const source = has(step.from.comparisonKey)
+  const destination = has(step.target.column.comparisonKey)
+
+  if (source === destination)
+    fail('existing table must contain exactly one of source and destination')
+
+  return source
+}
+
 /** Checks observed columns only; the planner validates the full intent set before writes. */
 function hasPendingColumnRenames(
   catalog: CatalogSnapshot,
@@ -52,22 +101,116 @@ function hasPendingColumnRenames(
   )
 }
 
-/** Resolves the entire intent set before projecting any member. */
-function projectColumnRenames(
-  schemas: readonly TableHandle[],
-  catalog: CatalogSnapshot,
-  planning: MigrationPlanningContext,
-  options: RenameOptions,
-): { catalog: CatalogSnapshot; steps: RenameStep[] } {
-  if (!options.renames?.length) return { catalog, steps: [] }
+function hasMapping(peers: readonly ColumnMapping[], step: ColumnMapping): boolean {
+  return peers.some(
+    (other) =>
+      other.from.comparisonKey === step.from.comparisonKey &&
+      other.target.column.comparisonKey === step.target.column.comparisonKey,
+  )
+}
 
-  const projection = new RenameProjection(schemas, catalog, planning, options)
-  const steps = projection.resolve()
+function assertIndependent(peers: readonly ColumnMapping[], step: ColumnMapping): void {
+  const overlaps = peers.some((other) =>
+    [other.from.comparisonKey, other.target.column.comparisonKey].some(
+      (key) =>
+        key === step.from.comparisonKey || key === step.target.column.comparisonKey,
+    ),
+  )
 
-  if (!steps.length) return { catalog, steps }
+  if (overlaps) fail('overlapping mappings, chains, and cycles are unsupported')
+}
 
-  projection.assertDependencies(steps)
-  return { catalog: projectCatalog(catalog, steps, projection.identities), steps }
+function compare(a: CanonicalIdentifier, b: CanonicalIdentifier): number {
+  return a.comparisonKey < b.comparisonKey
+    ? -1
+    : a.comparisonKey > b.comparisonKey
+      ? 1
+      : a.spelling < b.spelling
+        ? -1
+        : a.spelling > b.spelling
+          ? 1
+          : 0
+}
+
+/** Validate the entire intent set before checking which sources still exist. */
+function independentRenames<T extends ColumnMapping>(
+  normalized: T[],
+  identities: CanonicalRelationIdentityModule,
+): T[] {
+  const intents: T[] = []
+
+  normalized.sort(
+    (a, b) =>
+      identities.compare(a.target.relation, b.target.relation) ||
+      compare(a.target.column, b.target.column) ||
+      compare(a.from, b.from),
+  )
+
+  for (const step of normalized) {
+    const peers = intents.filter((other) =>
+      identities.equals(other.target.relation, step.target.relation),
+    )
+
+    if (!hasMapping(peers, step)) {
+      assertIndependent(peers, step)
+      intents.push(step)
+    }
+  }
+
+  return intents
+}
+
+function assertSimpleDependency(
+  member:
+    | CatalogTable['indexes']['items'][number]
+    | CatalogTable['foreignKeys']['items'][number]
+    | CatalogTable['uniqueConstraints']['items'][number],
+): void {
+  if (
+    member.semantics.state !== 'present' ||
+    member.validity.state !== 'present' ||
+    member.validity.value !== 'valid'
+  )
+    fail('unsupported constraint/index dependency')
+}
+
+function assertTableDependencies(table: CatalogTable): void {
+  for (const set of [table.indexes, table.uniqueConstraints, table.foreignKeys]) {
+    if (set.coverage.state !== 'complete') fail('incomplete constraint/index evidence')
+
+    set.items.forEach(assertSimpleDependency)
+  }
+
+  if (table.primaryKey.state !== 'absent') {
+    if (table.primaryKey.state !== 'present') fail('unsupported primary key dependency')
+
+    assertSimpleDependency(table.primaryKey.value)
+  }
+
+  if (
+    table.opaqueObjects.coverage.state !== 'complete' ||
+    table.opaqueObjects.items.length
+  )
+    fail('opaque or incomplete dependency evidence')
+}
+
+function assertLocalDependencies(table: CatalogTable): void {
+  if (
+    table.options.coverage.state !== 'complete' ||
+    table.options.items.some(
+      (option) => !['false', 'heap', '', 'd'].includes(option.value),
+    )
+  )
+    fail('unsupported table options')
+
+  if (
+    table.columns.items.some(
+      (column) =>
+        column.generation.state === 'present' &&
+        column.generation.value.kind === 'computed',
+    )
+  )
+    fail('computed column dependency')
 }
 
 /** Holds operation-local resolution state, never authored handle metadata. */
@@ -218,153 +361,47 @@ class RenameProjection {
   }
 }
 
-/** Determines whether one mapping needs dependency evidence from its original columns. */
-function isActiveColumnRename(
-  catalog: CatalogSnapshot,
-  identities: CanonicalRelationIdentityModule,
-  step: RenameStep,
-): boolean {
-  if (step.from.comparisonKey === step.target.column.comparisonKey)
-    fail('source and destination must have distinct comparison keys')
+function projectTable(
+  table: CatalogTable,
+  relation: CanonicalRelationIdentity,
+  name: (relation: CanonicalRelationIdentity, column: string) => string,
+): CatalogTable {
+  const names = (columns: readonly string[]) =>
+    columns.map((column) => name(relation, column))
 
-  const relations = catalog.namespaces.items.flatMap(
-    (namespace) => namespace.relations.items,
-  )
+  const key = <T extends { columns: readonly string[] }>(value: T): T => ({
+    ...value,
+    columns: names(value.columns),
+  })
 
-  const relation = relations.find((entry) =>
-    identities.equals(entry.identity, step.target.relation),
-  )
-
-  // Normal reconciliation proves absence and rejects unmanaged object collisions.
-  if (!relation) return false
-
-  if (
-    relation.management !== 'managed' ||
-    relation.kind !== 'table' ||
-    relation.table.state !== 'present'
-  )
-    fail('target lacks an ordinary managed table')
-
-  const table = relation.table.value
-
-  if (table.columns.coverage.state !== 'complete') fail('incomplete column evidence')
-
-  const has = (key: string) =>
-    table.columns.items.some(
-      (column) => identities.member('column', column.name).comparisonKey === key,
-    )
-
-  const source = has(step.from.comparisonKey)
-  const destination = has(step.target.column.comparisonKey)
-
-  if (source === destination)
-    fail('existing table must contain exactly one of source and destination')
-
-  return source
-}
-
-function fail(message: string): never {
-  throw new MigrationError({ message: `Column rename: ${message}` })
-}
-
-/** Validate the entire intent set before checking which sources still exist. */
-function independentRenames<T extends ColumnMapping>(
-  normalized: T[],
-  identities: CanonicalRelationIdentityModule,
-): T[] {
-  const intents: T[] = []
-
-  normalized.sort(
-    (a, b) =>
-      identities.compare(a.target.relation, b.target.relation) ||
-      compare(a.target.column, b.target.column) ||
-      compare(a.from, b.from),
-  )
-
-  for (const step of normalized) {
-    const peers = intents.filter((other) =>
-      identities.equals(other.target.relation, step.target.relation),
-    )
-
-    if (!hasMapping(peers, step)) {
-      assertIndependent(peers, step)
-      intents.push(step)
-    }
+  return {
+    ...table,
+    columns: {
+      ...table.columns,
+      items: table.columns.items.map((column) => ({
+        ...column,
+        name: name(relation, column.name),
+      })),
+    },
+    primaryKey:
+      table.primaryKey.state === 'present'
+        ? { state: 'present', value: key(table.primaryKey.value) }
+        : table.primaryKey,
+    uniqueConstraints: {
+      ...table.uniqueConstraints,
+      items: table.uniqueConstraints.items.map(key),
+    },
+    indexes: { ...table.indexes, items: table.indexes.items.map(key) },
+    foreignKeys: {
+      ...table.foreignKeys,
+      items: table.foreignKeys.items.map((foreign) => ({
+        ...key(foreign),
+        referencedColumns: foreign.referencedColumns.map((column) =>
+          name(foreign.referencedRelation, column),
+        ),
+      })),
+    },
   }
-
-  return intents
-}
-
-function hasMapping(peers: readonly ColumnMapping[], step: ColumnMapping): boolean {
-  return peers.some(
-    (other) =>
-      other.from.comparisonKey === step.from.comparisonKey &&
-      other.target.column.comparisonKey === step.target.column.comparisonKey,
-  )
-}
-
-function assertIndependent(peers: readonly ColumnMapping[], step: ColumnMapping): void {
-  const overlaps = peers.some((other) =>
-    [other.from.comparisonKey, other.target.column.comparisonKey].some(
-      (key) =>
-        key === step.from.comparisonKey || key === step.target.column.comparisonKey,
-    ),
-  )
-
-  if (overlaps) fail('overlapping mappings, chains, and cycles are unsupported')
-}
-
-function assertTableDependencies(table: CatalogTable): void {
-  for (const set of [table.indexes, table.uniqueConstraints, table.foreignKeys]) {
-    if (set.coverage.state !== 'complete') fail('incomplete constraint/index evidence')
-
-    set.items.forEach(assertSimpleDependency)
-  }
-
-  if (table.primaryKey.state !== 'absent') {
-    if (table.primaryKey.state !== 'present') fail('unsupported primary key dependency')
-
-    assertSimpleDependency(table.primaryKey.value)
-  }
-
-  if (
-    table.opaqueObjects.coverage.state !== 'complete' ||
-    table.opaqueObjects.items.length
-  )
-    fail('opaque or incomplete dependency evidence')
-}
-
-function assertSimpleDependency(
-  member:
-    | CatalogTable['indexes']['items'][number]
-    | CatalogTable['foreignKeys']['items'][number]
-    | CatalogTable['uniqueConstraints']['items'][number],
-): void {
-  if (
-    member.semantics.state !== 'present' ||
-    member.validity.state !== 'present' ||
-    member.validity.value !== 'valid'
-  )
-    fail('unsupported constraint/index dependency')
-}
-
-function assertLocalDependencies(table: CatalogTable): void {
-  if (
-    table.options.coverage.state !== 'complete' ||
-    table.options.items.some(
-      (option) => !['false', 'heap', '', 'd'].includes(option.value),
-    )
-  )
-    fail('unsupported table options')
-
-  if (
-    table.columns.items.some(
-      (column) =>
-        column.generation.state === 'present' &&
-        column.generation.value.kind === 'computed',
-    )
-  )
-    fail('computed column dependency')
 }
 
 /** Projects only supported structural members. SQL text and object names remain evidence. */
@@ -410,59 +447,22 @@ function projectCatalog(
   }
 }
 
-function projectTable(
-  table: CatalogTable,
-  relation: CanonicalRelationIdentity,
-  name: (relation: CanonicalRelationIdentity, column: string) => string,
-): CatalogTable {
-  const names = (columns: readonly string[]) =>
-    columns.map((column) => name(relation, column))
+/** Resolves the entire intent set before projecting any member. */
+function projectColumnRenames(
+  schemas: readonly TableHandle[],
+  catalog: CatalogSnapshot,
+  planning: MigrationPlanningContext,
+  options: RenameOptions,
+): { catalog: CatalogSnapshot; steps: RenameStep[] } {
+  if (!options.renames?.length) return { catalog, steps: [] }
 
-  const key = <T extends { columns: readonly string[] }>(value: T): T => ({
-    ...value,
-    columns: names(value.columns),
-  })
+  const projection = new RenameProjection(schemas, catalog, planning, options)
+  const steps = projection.resolve()
 
-  return {
-    ...table,
-    columns: {
-      ...table.columns,
-      items: table.columns.items.map((column) => ({
-        ...column,
-        name: name(relation, column.name),
-      })),
-    },
-    primaryKey:
-      table.primaryKey.state === 'present'
-        ? { state: 'present', value: key(table.primaryKey.value) }
-        : table.primaryKey,
-    uniqueConstraints: {
-      ...table.uniqueConstraints,
-      items: table.uniqueConstraints.items.map(key),
-    },
-    indexes: { ...table.indexes, items: table.indexes.items.map(key) },
-    foreignKeys: {
-      ...table.foreignKeys,
-      items: table.foreignKeys.items.map((foreign) => ({
-        ...key(foreign),
-        referencedColumns: foreign.referencedColumns.map((column) =>
-          name(foreign.referencedRelation, column),
-        ),
-      })),
-    },
-  }
-}
+  if (!steps.length) return { catalog, steps }
 
-function compare(a: CanonicalIdentifier, b: CanonicalIdentifier): number {
-  return a.comparisonKey < b.comparisonKey
-    ? -1
-    : a.comparisonKey > b.comparisonKey
-      ? 1
-      : a.spelling < b.spelling
-        ? -1
-        : a.spelling > b.spelling
-          ? 1
-          : 0
+  projection.assertDependencies(steps)
+  return { catalog: projectCatalog(catalog, steps, projection.identities), steps }
 }
 
 /** Finds the original physical address for a guard evaluated before rename actions. */

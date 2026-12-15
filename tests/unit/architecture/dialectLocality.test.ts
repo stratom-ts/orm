@@ -193,6 +193,26 @@ function namedImportBindings(source: ts.SourceFile): Map<string, ImportBinding> 
   return imports
 }
 
+/**
+ * Collects syntax nodes in depth-first order, including the root node.
+ *
+ * @param source - Source syntax tree or text being inspected by the architecture check.
+ *
+ * @returns Syntax nodes in depth-first order, including the root node.
+ */
+function descendants(source: ts.Node): ts.Node[] {
+  const nodes: ts.Node[] = []
+
+  /** Collects source syntax nodes in depth-first order. */
+  const visit = (node: ts.Node) => {
+    nodes.push(node)
+    node.forEachChild(visit)
+  }
+
+  visit(source)
+  return nodes
+}
+
 /** Counts runtime calls through an import from the specified module. */
 function importedCallCount(
   source: ts.SourceFile,
@@ -230,30 +250,6 @@ function integrationModuleReference(
   return insideIntegration ? pathFromIntegration : undefined
 }
 
-/** Finds runtime module dependencies, including re-exports and dynamic imports. */
-function runtimeModuleReferences(source: ts.SourceFile): string[] {
-  const staticReferences = source.statements.flatMap(runtimeStaticModuleReference)
-  return staticReferences.concat(descendants(source).flatMap(dynamicImportReference))
-}
-
-/** Finds one static runtime import or re-export module. */
-function runtimeStaticModuleReference(statement: ts.Statement): string[] {
-  if (ts.isImportDeclaration(statement)) return runtimeImportReference(statement)
-  if (ts.isExportDeclaration(statement)) return runtimeExportReference(statement)
-
-  return []
-}
-
-/** Finds a module imported with at least one runtime binding or for side effects. */
-function runtimeImportReference(statement: ts.ImportDeclaration): string[] {
-  const clause = statement.importClause
-
-  if (clause?.isTypeOnly || (clause && !hasRuntimeImportBinding(clause))) return []
-
-  const module = moduleSpecifier(statement)?.text
-  return module ? [module] : []
-}
-
 /** Checks whether an import clause contains a runtime binding. */
 function hasRuntimeImportBinding(clause: ts.ImportClause): boolean {
   if (clause.name) return true
@@ -264,6 +260,27 @@ function hasRuntimeImportBinding(clause: ts.ImportClause): boolean {
   if (!ts.isNamedImports(bindings)) return true
 
   return bindings.elements.some((element) => !element.isTypeOnly)
+}
+
+/** Reads a literal module specifier from an import or export declaration. */
+function moduleSpecifier(node: ts.Node): ts.StringLiteral | undefined {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    return node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)
+      ? node.moduleSpecifier
+      : undefined
+  }
+
+  return undefined
+}
+
+/** Finds a module imported with at least one runtime binding or for side effects. */
+function runtimeImportReference(statement: ts.ImportDeclaration): string[] {
+  const clause = statement.importClause
+
+  if (clause?.isTypeOnly || (clause && !hasRuntimeImportBinding(clause))) return []
+
+  const module = moduleSpecifier(statement)?.text
+  return module ? [module] : []
 }
 
 /** Finds a runtime re-export module, ignoring clauses that only re-export types. */
@@ -285,6 +302,14 @@ function runtimeExportReference(statement: ts.ExportDeclaration): string[] {
   return module ? [module] : []
 }
 
+/** Finds one static runtime import or re-export module. */
+function runtimeStaticModuleReference(statement: ts.Statement): string[] {
+  if (ts.isImportDeclaration(statement)) return runtimeImportReference(statement)
+  if (ts.isExportDeclaration(statement)) return runtimeExportReference(statement)
+
+  return []
+}
+
 /** Finds a string-literal dynamic import module. */
 function dynamicImportReference(node: ts.Node): string[] {
   if (!ts.isCallExpression(node) || node.expression.kind !== ts.SyntaxKind.ImportKeyword)
@@ -292,6 +317,12 @@ function dynamicImportReference(node: ts.Node): string[] {
 
   const argument = node.arguments[0]
   return ts.isStringLiteralLike(argument) ? [argument.text] : []
+}
+
+/** Finds runtime module dependencies, including re-exports and dynamic imports. */
+function runtimeModuleReferences(source: ts.SourceFile): string[] {
+  const staticReferences = source.statements.flatMap(runtimeStaticModuleReference)
+  return staticReferences.concat(descendants(source).flatMap(dynamicImportReference))
 }
 
 /** Derives production dialect source directories from the resolver registration. */
@@ -394,6 +425,11 @@ function dialectAssembly(
 
   const definition = call.arguments[0]
   return ts.isObjectLiteralExpression(definition) ? definition : undefined
+}
+
+/** Reads an identifier or string property name without interpreting computed keys. */
+function propertyName(node: ts.PropertyName): string | undefined {
+  return ts.isIdentifier(node) || ts.isStringLiteral(node) ? node.text : undefined
 }
 
 /** Reports facet bindings that do not use the member's required imported modules. */
@@ -513,22 +549,6 @@ function dialectIndexSurface(member: ProductionDialectSource): IndexSurface {
   ])
 }
 
-/** Reports statements that deviate from one member's exact explicit export surface. */
-function dialectIndexViolations(source: ts.SourceFile, expected: IndexSurface): string[] {
-  const seen = new Set<string>()
-  const violations = source.statements.flatMap((statement) =>
-    inspectIndexExport(statement, expected, seen),
-  )
-
-  const missing = [...expected].flatMap(([module, names]) =>
-    [...names].flatMap((name) =>
-      seen.has(`${module}:${name}`) ? [] : [`missing public export ${name}`],
-    ),
-  )
-
-  return [...violations, ...missing]
-}
-
 /** Checks one public index statement and records its valid named exports. */
 function inspectIndexExport(
   statement: ts.Statement,
@@ -555,6 +575,22 @@ function inspectIndexExport(
     seen.add(token)
     return []
   })
+}
+
+/** Reports statements that deviate from one member's exact explicit export surface. */
+function dialectIndexViolations(source: ts.SourceFile, expected: IndexSurface): string[] {
+  const seen = new Set<string>()
+  const violations = source.statements.flatMap((statement) =>
+    inspectIndexExport(statement, expected, seen),
+  )
+
+  const missing = [...expected].flatMap(([module, names]) =>
+    [...names].flatMap((name) =>
+      seen.has(`${module}:${name}`) ? [] : [`missing public export ${name}`],
+    ),
+  )
+
+  return [...violations, ...missing]
 }
 
 const EXAMPLE_MANIFEST = `
@@ -658,37 +694,6 @@ function indexFixtureWithMemberExport(memberExport: string): string {
 function location(source: ts.SourceFile, node: ts.Node): string {
   const point = source.getLineAndCharacterOfPosition(node.getStart(source))
   return `${relative(ROOT, source.fileName)}:${point.line + 1}`
-}
-
-/**
- * Collects syntax nodes in depth-first order, including the root node.
- *
- * @param source - Source syntax tree or text being inspected by the architecture check.
- *
- * @returns Syntax nodes in depth-first order, including the root node.
- */
-function descendants(source: ts.Node): ts.Node[] {
-  const nodes: ts.Node[] = []
-
-  /** Collects source syntax nodes in depth-first order. */
-  const visit = (node: ts.Node) => {
-    nodes.push(node)
-    node.forEachChild(visit)
-  }
-
-  visit(source)
-  return nodes
-}
-
-/** Reads a literal module specifier from an import or export declaration. */
-function moduleSpecifier(node: ts.Node): ts.StringLiteral | undefined {
-  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-    return node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)
-      ? node.moduleSpecifier
-      : undefined
-  }
-
-  return undefined
 }
 
 /**
@@ -855,11 +860,6 @@ function db0ExecutionReference(node: ts.Node): string | undefined {
   }
 
   return undefined
-}
-
-/** Reads an identifier or string property name without interpreting computed keys. */
-function propertyName(node: ts.PropertyName): string | undefined {
-  return ts.isIdentifier(node) || ts.isStringLiteral(node) ? node.text : undefined
 }
 
 /**
@@ -1906,6 +1906,51 @@ describe('dialect semantic locality: classifies %s comparison', () => {
   )
 })
 
+/**
+ * Collects forbidden connector-dialect accesses and physical-policy branches.
+ *
+ * @param node - Source syntax node to inspect.
+ * @param selections - Recorded connector-dialect accesses and their resolver
+ *   classification.
+ * @param source - Source file used to format violation locations.
+ * @param branches - Recorded branches that select concrete dialect policy.
+ */
+function inspectDialectPolicy(
+  node: ts.Node,
+  selections: string[],
+  source: ts.SourceFile,
+  branches: string[],
+) {
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === 'dialect' &&
+    node.expression.getText() === 'config.connector'
+  ) {
+    const parent = node.parent
+    const selected =
+      ts.isCallExpression(parent) &&
+      ts.isIdentifier(parent.expression) &&
+      parent.expression.text === 'resolveDialect'
+
+    selections.push(`${location(source, node)}:${selected ? 'resolver' : 'other'}`)
+  }
+
+  if (
+    (ts.isIfStatement(node) ||
+      ts.isSwitchStatement(node) ||
+      ts.isConditionalExpression(node)) &&
+    containsDialectPolicySelector(
+      ts.isIfStatement(node)
+        ? node.expression
+        : ts.isSwitchStatement(node)
+          ? node.expression
+          : node.condition,
+    )
+  ) {
+    branches.push(location(source, node))
+  }
+}
+
 describe('dialect semantic locality: allows connector dialect only as the resolver input and forbids policy branches', () => {
   it('should allow connector dialect only as the resolver input and forbid policy branches', () => {
     const selections: string[] = []
@@ -2092,48 +2137,3 @@ describe('dialect test organization: native profile', () => {
     }
   })
 })
-
-/**
- * Collects forbidden connector-dialect accesses and physical-policy branches.
- *
- * @param node - Source syntax node to inspect.
- * @param selections - Recorded connector-dialect accesses and their resolver
- *   classification.
- * @param source - Source file used to format violation locations.
- * @param branches - Recorded branches that select concrete dialect policy.
- */
-function inspectDialectPolicy(
-  node: ts.Node,
-  selections: string[],
-  source: ts.SourceFile,
-  branches: string[],
-) {
-  if (
-    ts.isPropertyAccessExpression(node) &&
-    node.name.text === 'dialect' &&
-    node.expression.getText() === 'config.connector'
-  ) {
-    const parent = node.parent
-    const selected =
-      ts.isCallExpression(parent) &&
-      ts.isIdentifier(parent.expression) &&
-      parent.expression.text === 'resolveDialect'
-
-    selections.push(`${location(source, node)}:${selected ? 'resolver' : 'other'}`)
-  }
-
-  if (
-    (ts.isIfStatement(node) ||
-      ts.isSwitchStatement(node) ||
-      ts.isConditionalExpression(node)) &&
-    containsDialectPolicySelector(
-      ts.isIfStatement(node)
-        ? node.expression
-        : ts.isSwitchStatement(node)
-          ? node.expression
-          : node.condition,
-    )
-  ) {
-    branches.push(location(source, node))
-  }
-}

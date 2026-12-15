@@ -111,48 +111,6 @@ function sourceHandle(
 }
 
 /**
- * Follows output provenance through columns, built-in expressions, and nested scalars.
- *
- * @example
- *   projectionValue({ kind: 'scalar', query: inner }, query)
- *
- * @param expr - Resolved expression whose value may need source-column mapping.
- * @param query - Resolved relation lookup and dialect compilation operations.
- * @param relation - Fallback relation for an unqualified column expression.
- *
- * @returns Private output metadata, or undefined when no result contract is known.
- */
-function projectionValue(
-  expr: SqlExprAst,
-  query: DialectQueryResolution,
-  relation?: RelationIdentityInput,
-): ResultValue | undefined {
-  if (expr.kind === 'scalar') {
-    const builder = nestedDefinitions.get(expr.query)
-    const authored = builder && selectDefinitions.get(builder)
-    return prepareSelectProjection(authored ? authored.build() : expr.query, query).source
-  }
-
-  if (expr.kind === 'outer') return projectionValue(expr.ref, query, relation)
-
-  if (expr.kind !== 'column') {
-    return {
-      kind: expr.kind,
-      ...('arg' in expr ? { operand: projectionValue(expr.arg, query, relation) } : {}),
-      bypassNull: true,
-    }
-  }
-
-  const selected = expr.relation ?? relation
-  const handle = selected && sourceHandle(query, selected)
-
-  if (!handle) return undefined
-  if (!isTableHandle(handle)) return mappingSource(handle, expr.column)
-
-  return { kind: 'column', handle: baseTable(handle), column: expr.column }
-}
-
-/**
  * Expands registered wildcard sources while preserving unknown dialect relations.
  *
  * @example
@@ -232,7 +190,7 @@ class SelectProjection {
     const sources = selection.map((item) => {
       if (item.kind === 'all') return undefined
 
-      const source = projectionValue(
+      const source = SelectProjection.value(
         item.kind === 'column' ? item : item.expr,
         query,
         node.relation,
@@ -292,35 +250,83 @@ class SelectProjection {
       )
     })
   }
-}
 
-/**
- * Reuses projection decisions for prepared copies without caching caller-authored ASTs.
- *
- * @example
- *   const projection = prepareSelectProjection(node, query, 'rows')
- *
- * @param node - Select AST with application column names.
- * @param query - Resolved relation lookup and dialect compilation operations.
- * @param use - Rows require unique names, single requires one output, and discarded
- *   permits duplicates.
- *
- * @returns Projection decisions shared by scope preparation, lowering, and execution.
- */
-function prepareSelectProjection(
-  node: SelectAst,
-  query: DialectQueryResolution,
-  use: ProjectionUse = 'rows',
-): SelectProjection {
-  let projection = projections.get(node)
+  /**
+   * Reuses projection decisions for prepared copies without caching caller-authored ASTs.
+   *
+   * @example
+   *   const projection = prepareSelectProjection(node, query, 'rows')
+   *
+   * @param node - Select AST with application column names.
+   * @param query - Resolved relation lookup and dialect compilation operations.
+   * @param use - Rows require unique names, single requires one output, and discarded
+   *   permits duplicates.
+   *
+   * @returns Projection decisions shared by scope preparation, lowering, and execution.
+   */
+  static readonly prepare = (
+    node: SelectAst,
+    query: DialectQueryResolution,
+    use: ProjectionUse = 'rows',
+  ): SelectProjection => {
+    let projection = projections.get(node)
 
-  if (!projection) {
-    projection = new SelectProjection(node, query, use)
-    projections.set(projection.node, projection)
+    if (!projection) {
+      projection = new SelectProjection(node, query, use)
+      projections.set(projection.node, projection)
+    }
+
+    return projection
   }
 
-  return projection
+  /**
+   * Follows output provenance through columns, built-in expressions, and nested scalars.
+   *
+   * @example
+   *   projectionValue({ kind: 'scalar', query: inner }, query)
+   *
+   * @param expr - Resolved expression whose value may need source-column mapping.
+   * @param query - Resolved relation lookup and dialect compilation operations.
+   * @param relation - Fallback relation for an unqualified column expression.
+   *
+   * @returns Private output metadata, or undefined when no result contract is known.
+   */
+  static readonly value = (
+    expr: SqlExprAst,
+    query: DialectQueryResolution,
+    relation?: RelationIdentityInput,
+  ): ResultValue | undefined => {
+    if (expr.kind === 'scalar') {
+      const builder = nestedDefinitions.get(expr.query)
+      const authored = builder && selectDefinitions.get(builder)
+      return SelectProjection.prepare(authored ? authored.build() : expr.query, query)
+        .source
+    }
+
+    if (expr.kind === 'outer') return SelectProjection.value(expr.ref, query, relation)
+
+    if (expr.kind !== 'column') {
+      return {
+        kind: expr.kind,
+        ...('arg' in expr
+          ? { operand: SelectProjection.value(expr.arg, query, relation) }
+          : {}),
+        bypassNull: true,
+      }
+    }
+
+    const selected = expr.relation ?? relation
+    const handle = selected && sourceHandle(query, selected)
+
+    if (!handle) return undefined
+    if (!isTableHandle(handle)) return mappingSource(handle, expr.column)
+
+    return { kind: 'column', handle: baseTable(handle), column: expr.column }
+  }
 }
+
+const prepareSelectProjection = SelectProjection.prepare
+const projectionValue = SelectProjection.value
 
 export type { ProjectionUse }
 

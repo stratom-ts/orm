@@ -48,31 +48,6 @@ function stripEnclosingParens(expression: string): string {
     : expression
 }
 
-/** Canonicalizes SQLite defaults for stable catalog comparison. */
-function normalizeSqliteDefaultExpression(expression: string): string {
-  let result = trimSqliteWhitespace(expression)
-  let previous: string
-
-  do {
-    previous = result
-    result = stripEnclosingParens(result)
-  } while (result !== previous)
-
-  if (/^current_(timestamp|date|time)$/i.test(result)) return result.toLowerCase()
-
-  if (/^(?:null|true|false)$/i.test(result)) {
-    return result.toLowerCase() === 'null'
-      ? 'null'
-      : result.toLowerCase() === 'true'
-        ? '1'
-        : '0'
-  }
-
-  if (/^x'(?:[\da-f]{2})*'$/i.test(result)) return result.toLowerCase()
-
-  return collapseUnquotedWhitespace(result)
-}
-
 /** Collapses spacing outside SQL string literals while preserving doubled quotes. */
 function collapseUnquotedWhitespace(expression: string): string {
   let quoted = false
@@ -97,6 +72,31 @@ function collapseUnquotedWhitespace(expression: string): string {
   }
 
   return result
+}
+
+/** Canonicalizes SQLite defaults for stable catalog comparison. */
+function normalizeSqliteDefaultExpression(expression: string): string {
+  let result = trimSqliteWhitespace(expression)
+  let previous: string
+
+  do {
+    previous = result
+    result = stripEnclosingParens(result)
+  } while (result !== previous)
+
+  if (/^current_(timestamp|date|time)$/i.test(result)) return result.toLowerCase()
+
+  if (/^(?:null|true|false)$/i.test(result)) {
+    return result.toLowerCase() === 'null'
+      ? 'null'
+      : result.toLowerCase() === 'true'
+        ? '1'
+        : '0'
+  }
+
+  if (/^x'(?:[\da-f]{2})*'$/i.test(result)) return result.toLowerCase()
+
+  return collapseUnquotedWhitespace(result)
 }
 
 export { normalizeSqliteDataType, normalizeSqliteDefaultExpression }
