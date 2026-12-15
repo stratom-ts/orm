@@ -97,70 +97,6 @@ function hasOrderedProtectedWork(events: readonly CoordinationContractEvent[]): 
 }
 
 /**
- * Dialect-runtime coordination contract. Adapters expose semantic events and
- * controls; physical SQL and transaction primitives remain outside this suite.
- *
- * @example
- *   registerMigrationCoordinationContract('PostgreSQL', createPostgresHarness)
- *
- * @param name - Dialect name included in the generated test-suite label.
- * @param createRuntime - Factory adapting a physical runtime to semantic controls.
- */
-function registerMigrationCoordinationContract(
-  name: string,
-  createRuntime: CoordinationContractFactory,
-): void {
-  describe(`${name} Dialect contract [coordination]`, () => {
-    registerCoordinationOrderingScenario(createRuntime)
-
-    it('should exclude a same-scope client until the first client releases', async () => {
-      const owners = new Map<string, string>()
-      const sharedLockManager: CoordinationContractLockManager =
-        createCoordinationLockManager(owners)
-
-      const first = createRuntime({
-        applicationId: 'contract',
-        clientId: 'first',
-        holdAfterTransaction: true,
-        sharedLockManager,
-      })
-
-      const second = createRuntime({
-        applicationId: 'contract',
-        clientId: 'second',
-        sharedLockManager,
-      })
-
-      const firstPending = first.execute()
-      await first.waitFor('transaction')
-
-      await expect(second.execute({ lockTimeoutMs: 0 })).rejects.toMatchObject({
-        stage: 'lock',
-        outcome: 'unchanged',
-      })
-
-      expect(protectedWork(second.events())).toBe(false)
-
-      first.releaseHold()
-      await expect(firstPending).resolves.toEqual({ outcome: 'applied' })
-      const afterRelease = createRuntime({
-        applicationId: 'contract',
-        clientId: 'third',
-        sharedLockManager,
-      })
-
-      await expect(afterRelease.execute()).resolves.toEqual({ outcome: 'applied' })
-    })
-
-    registerTransactionEvidenceScenario()
-
-    registerProtectedWorkOrderingScenario()
-
-    registerCoordinationFailureScenarios(createRuntime)
-  })
-}
-
-/**
  * Creates shared lock ownership that excludes competing fixture clients.
  *
  * @param owners - Fixture lock ownership indexed by advisory-lock identity.
@@ -229,6 +165,26 @@ function registerCoordinationOrderingScenario(
 }
 
 /**
+ * Registers the scenario that classifies timeout as unchanged and retryable before
+ * protected work.
+ *
+ * @param createRuntime - Factory for the dialect runtime exercised by these contract
+ *   scenarios.
+ */
+function registerCoordinationTimeoutScenario(createRuntime: CoordinationContractFactory) {
+  it('should classify timeout as unchanged and retryable before protected work', async () => {
+    const runtime = createRuntime({ applicationId: 'contract', lockResults: [false] })
+    await expect(runtime.execute({ lockTimeoutMs: 0 })).rejects.toMatchObject({
+      stage: 'lock',
+      outcome: 'unchanged',
+      retryable: true,
+    })
+
+    expect(protectedWork(runtime.events())).toBe(false)
+  })
+}
+
+/**
  * Registers the scenario that classifies abort as unchanged and retryable before
  * protected work.
  *
@@ -283,22 +239,66 @@ function registerCoordinationFailureScenarios(
 }
 
 /**
- * Registers the scenario that classifies timeout as unchanged and retryable before
- * protected work.
+ * Dialect-runtime coordination contract. Adapters expose semantic events and
+ * controls; physical SQL and transaction primitives remain outside this suite.
  *
- * @param createRuntime - Factory for the dialect runtime exercised by these contract
- *   scenarios.
+ * @example
+ *   registerMigrationCoordinationContract('PostgreSQL', createPostgresHarness)
+ *
+ * @param name - Dialect name included in the generated test-suite label.
+ * @param createRuntime - Factory adapting a physical runtime to semantic controls.
  */
-function registerCoordinationTimeoutScenario(createRuntime: CoordinationContractFactory) {
-  it('should classify timeout as unchanged and retryable before protected work', async () => {
-    const runtime = createRuntime({ applicationId: 'contract', lockResults: [false] })
-    await expect(runtime.execute({ lockTimeoutMs: 0 })).rejects.toMatchObject({
-      stage: 'lock',
-      outcome: 'unchanged',
-      retryable: true,
+function registerMigrationCoordinationContract(
+  name: string,
+  createRuntime: CoordinationContractFactory,
+): void {
+  describe(`${name} Dialect contract [coordination]`, () => {
+    registerCoordinationOrderingScenario(createRuntime)
+
+    it('should exclude a same-scope client until the first client releases', async () => {
+      const owners = new Map<string, string>()
+      const sharedLockManager: CoordinationContractLockManager =
+        createCoordinationLockManager(owners)
+
+      const first = createRuntime({
+        applicationId: 'contract',
+        clientId: 'first',
+        holdAfterTransaction: true,
+        sharedLockManager,
+      })
+
+      const second = createRuntime({
+        applicationId: 'contract',
+        clientId: 'second',
+        sharedLockManager,
+      })
+
+      const firstPending = first.execute()
+      await first.waitFor('transaction')
+
+      await expect(second.execute({ lockTimeoutMs: 0 })).rejects.toMatchObject({
+        stage: 'lock',
+        outcome: 'unchanged',
+      })
+
+      expect(protectedWork(second.events())).toBe(false)
+
+      first.releaseHold()
+      await expect(firstPending).resolves.toEqual({ outcome: 'applied' })
+      const afterRelease = createRuntime({
+        applicationId: 'contract',
+        clientId: 'third',
+        sharedLockManager,
+      })
+
+      await expect(afterRelease.execute()).resolves.toEqual({ outcome: 'applied' })
     })
 
-    expect(protectedWork(runtime.events())).toBe(false)
+    registerTransactionEvidenceScenario()
+
+    registerProtectedWorkOrderingScenario()
+
+    registerCoordinationFailureScenarios(createRuntime)
   })
 }
 

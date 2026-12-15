@@ -127,82 +127,6 @@ type JoinCandidate = {
 }
 
 /**
- * Finds outgoing references to one target occurrence using the dialect's addressing
- * rules.
- */
-function referenceJoinCandidates(
-  query: DialectQueryResolution,
-  source: ReadSource,
-  target: ReadSource,
-  resolveReference: ReturnType<typeof createReferenceResolver>,
-): JoinCandidate[] {
-  const candidates: JoinCandidate[] = []
-
-  if (!isTableHandle(source) || !isTableHandle(target)) return candidates
-
-  for (const [column, schema] of Object.entries(source.getSchema().entries)) {
-    const reference = resolveReference(schema)
-
-    if (
-      !reference ||
-      query.findRelationMatches(reference.target.relation, [baseTable(target)]).length ===
-        0
-    )
-      continue
-
-    const targetColumn = findColumn(
-      query,
-      target,
-      reference.target.column,
-      reference.target.relation,
-    )
-
-    const relation = source.getTableMetadata().relation
-    const targetRelation = target.getTableMetadata().relation
-    candidates.push({
-      reference: { relation: reference.target.relation, occurrence: targetRelation },
-      on: {
-        kind: 'cmp',
-        relation,
-        column,
-        op: 'eq',
-        right: { relation: targetRelation, column: targetColumn },
-      },
-      description: `${formatRelationInput(relation)} (${occurrenceAlias(relation) ?? 'unaliased'}).${JSON.stringify(column)} -> ${formatRelationInput(targetRelation)} (${occurrenceAlias(targetRelation) ?? 'unaliased'}).${JSON.stringify(targetColumn)}`,
-    })
-  }
-
-  return candidates
-}
-
-/** Infers one directed reference edge between the new occurrence and visible relations. */
-function inferJoin(
-  query: DialectQueryResolution,
-  visible: readonly ReadSource[],
-  table: ReadSource,
-): Pick<JoinAst, 'on' | 'reference'> {
-  const resolveReference = createReferenceResolver()
-  const candidates: JoinCandidate[] = []
-
-  for (const existing of visible) {
-    candidates.push(...referenceJoinCandidates(query, existing, table, resolveReference))
-    candidates.push(...referenceJoinCandidates(query, table, existing, resolveReference))
-  }
-
-  if (candidates.length === 1) {
-    const { on, reference } = candidates[0]
-    return { on, reference }
-  }
-
-  throw new QueryError({
-    message:
-      candidates.length === 0
-        ? `No direct reference joins ${formatRelationInput(table.getTableMetadata().relation)} to the visible relations. Supply an explicit on predicate.`
-        : `Ambiguous reference join: ${candidates.map(({ description }) => description).join('; ')}. Supply an explicit on predicate.`,
-  })
-}
-
-/**
  * Checks whether a value is a predicate AST node.
  *
  * @param value - Value to inspect.
@@ -465,6 +389,107 @@ function findColumn(
 }
 
 /**
+ * Finds outgoing references to one target occurrence using the dialect's addressing
+ * rules.
+ */
+function referenceJoinCandidates(
+  query: DialectQueryResolution,
+  source: ReadSource,
+  target: ReadSource,
+  resolveReference: ReturnType<typeof createReferenceResolver>,
+): JoinCandidate[] {
+  const candidates: JoinCandidate[] = []
+
+  if (!isTableHandle(source) || !isTableHandle(target)) return candidates
+
+  for (const [column, schema] of Object.entries(source.getSchema().entries)) {
+    const reference = resolveReference(schema)
+
+    if (
+      !reference ||
+      query.findRelationMatches(reference.target.relation, [baseTable(target)]).length ===
+        0
+    )
+      continue
+
+    const targetColumn = findColumn(
+      query,
+      target,
+      reference.target.column,
+      reference.target.relation,
+    )
+
+    const relation = source.getTableMetadata().relation
+    const targetRelation = target.getTableMetadata().relation
+    candidates.push({
+      reference: { relation: reference.target.relation, occurrence: targetRelation },
+      on: {
+        kind: 'cmp',
+        relation,
+        column,
+        op: 'eq',
+        right: { relation: targetRelation, column: targetColumn },
+      },
+      description: `${formatRelationInput(relation)} (${occurrenceAlias(relation) ?? 'unaliased'}).${JSON.stringify(column)} -> ${formatRelationInput(targetRelation)} (${occurrenceAlias(targetRelation) ?? 'unaliased'}).${JSON.stringify(targetColumn)}`,
+    })
+  }
+
+  return candidates
+}
+
+/** Infers one directed reference edge between the new occurrence and visible relations. */
+function inferJoin(
+  query: DialectQueryResolution,
+  visible: readonly ReadSource[],
+  table: ReadSource,
+): Pick<JoinAst, 'on' | 'reference'> {
+  const resolveReference = createReferenceResolver()
+  const candidates: JoinCandidate[] = []
+
+  for (const existing of visible) {
+    candidates.push(...referenceJoinCandidates(query, existing, table, resolveReference))
+    candidates.push(...referenceJoinCandidates(query, table, existing, resolveReference))
+  }
+
+  if (candidates.length === 1) {
+    const { on, reference } = candidates[0]
+    return { on, reference }
+  }
+
+  throw new QueryError({
+    message:
+      candidates.length === 0
+        ? `No direct reference joins ${formatRelationInput(table.getTableMetadata().relation)} to the visible relations. Supply an explicit on predicate.`
+        : `Ambiguous reference join: ${candidates.map(({ description }) => description).join('; ')}. Supply an explicit on predicate.`,
+  })
+}
+
+/** Adds query operation context to recognized execution failures and retains diagnostics. */
+async function executeQueryOperation<T>(
+  ast: SelectAst | InsertAst | UpdateAst | DeleteAst,
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation()
+  } catch (cause) {
+    const action =
+      ast.kind === 'select'
+        ? 'select from'
+        : ast.kind === 'insert'
+          ? ast.conflict
+            ? 'upsert into'
+            : 'insert into'
+          : ast.kind === 'update'
+            ? 'update'
+            : 'delete from'
+
+    const message = `Failed to ${action} ${formatRelationInput(ast.relation)}`
+
+    throw contextualOperationError(cause, message)
+  }
+}
+
+/**
  * Compiles and executes a write AST (INSERT/UPDATE/DELETE), returning rows or a write
  * result.
  *
@@ -506,31 +531,6 @@ async function runWrite(
   }
 
   return { rowCount }
-}
-
-/** Adds query operation context to recognized execution failures and retains diagnostics. */
-async function executeQueryOperation<T>(
-  ast: SelectAst | InsertAst | UpdateAst | DeleteAst,
-  operation: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await operation()
-  } catch (cause) {
-    const action =
-      ast.kind === 'select'
-        ? 'select from'
-        : ast.kind === 'insert'
-          ? ast.conflict
-            ? 'upsert into'
-            : 'insert into'
-          : ast.kind === 'update'
-            ? 'update'
-            : 'delete from'
-
-    const message = `Failed to ${action} ${formatRelationInput(ast.relation)}`
-
-    throw contextualOperationError(cause, message)
-  }
 }
 
 /**
@@ -664,80 +664,6 @@ type InsertConflictBuilder<
   doUpdate(patch: ConflictUpdatePatch<THandle>): InsertBuilder<THandle, TResult>
 }
 
-/**
- * Creates an insert builder for inserting rows into a table.
- *
- * @example
- *   const builder = createInsertBuilder({
- *     handle: User,
- *     dialect,
- *     executor,
- *     rows: [{ name: 'Alice' }],
- *     returning: { kind: 'all' },
- *   })
- *   const result = await builder.execute()
- *
- * @param options - Builder configuration including handle, dialect, executor, rows, and
- *   returning.
- *
- * @returns Insert builder with `returning`, `compile`, and `execute` methods
- */
-function createInsertBuilder<THandle extends TableHandle>(
-  options: InsertBuilderOptions<THandle>,
-): InsertBuilder<THandle, unknown> {
-  const { handle, dialect, executor, mapper, rows, returning, conflict } = options
-  const captured = { handle, dialect, executor, mapper, rows, returning, conflict }
-
-  const query = options.query ?? dialect.query.resolve([handle])
-
-  const buildAst = () =>
-    buildInsertAst({ handle, dialect, executor, mapper, rows, returning, conflict })
-
-  /** Compiles the current insert query. */
-  const compile = () => markCompiledQuery(query.compile(buildAst()))
-
-  /** Executes the current insert query. */
-  const execute = async () => runWrite(query, executor, handle, mapper, buildAst())
-  const { executeTakeFirst, executeTakeFirstOrThrow } = writeResultTerminals(
-    execute,
-    returning,
-    'insert',
-  )
-
-  return {
-    onConflict(columns) {
-      const target = resolveConflictTarget(handle, columns)
-      return {
-        doNothing: () =>
-          createInsertBuilder({
-            ...captured,
-            query,
-            conflict: { target, action: { kind: 'doNothing' } },
-          }),
-        doUpdate: (patch) =>
-          createInsertBuilder({
-            ...captured,
-            query,
-            conflict: {
-              target,
-              action: {
-                kind: 'doUpdate',
-                set: resolveConflictUpdate(handle, patch),
-              },
-            },
-          }),
-      }
-    },
-    ...createWriteReturning((changes) =>
-      createInsertBuilder({ ...captured, query, ...changes }),
-    ),
-    compile,
-    execute: execute as never,
-    executeTakeFirst: executeTakeFirst,
-    executeTakeFirstOrThrow: executeTakeFirstOrThrow,
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Insert-values builder (db.insert(table).values(row))
 // ---------------------------------------------------------------------------
@@ -755,6 +681,30 @@ type InsertValuesBuilder<THandle extends TableHandle = TableHandle> = {
   values(
     row: InferInsert<THandle> | InferInsert<THandle>[],
   ): InsertBuilder<THandle, InferSelect<THandle>>
+}
+
+/** Resolves one conflict target column and rejects foreign references. */
+function resolveConflictColumn<THandle extends TableHandle>(
+  handle: THandle,
+  entries: Record<string, unknown>,
+  tableName: string,
+  column: TableColumnInput<THandle>,
+): string {
+  const name = columnName(column)
+
+  if (!Object.hasOwn(entries, name)) {
+    throw new QueryError({
+      message: `onConflict(...) on "${tableName}" references unknown column "${name}"`,
+    })
+  }
+
+  if (typeof column !== 'string' && handle[name as keyof THandle] !== column) {
+    throw new QueryError({
+      message: `onConflict(...) on "${tableName}" references a foreign column "${name}"`,
+    })
+  }
+
+  return name
 }
 
 /** Resolves and validates one candidate-key conflict target. */
@@ -794,30 +744,6 @@ function resolveConflictTarget<THandle extends TableHandle>(
   }
 
   return target
-}
-
-/** Resolves one conflict target column and rejects foreign references. */
-function resolveConflictColumn<THandle extends TableHandle>(
-  handle: THandle,
-  entries: Record<string, unknown>,
-  tableName: string,
-  column: TableColumnInput<THandle>,
-): string {
-  const name = columnName(column)
-
-  if (!Object.hasOwn(entries, name)) {
-    throw new QueryError({
-      message: `onConflict(...) on "${tableName}" references unknown column "${name}"`,
-    })
-  }
-
-  if (typeof column !== 'string' && handle[name as keyof THandle] !== column) {
-    throw new QueryError({
-      message: `onConflict(...) on "${tableName}" references a foreign column "${name}"`,
-    })
-  }
-
-  return name
 }
 
 /** Validates and structures a conflict update patch in authored property order. */
@@ -987,76 +913,6 @@ type UpdateBuilder<THandle extends TableHandle = TableHandle, TResult = NoReturn
   executeTakeFirstOrThrow(): Promise<TResult extends NoReturning ? WriteResult : TResult>
 }
 
-/**
- * Creates an update builder for modifying rows in a table.
- *
- * @example
- *   const builder = createUpdateBuilder({
- *     handle: User,
- *     dialect,
- *     executor,
- *     patch: { name: 'Bob' },
- *     where: cmp('id', 'eq', 1),
- *     allowAll: false,
- *     returning: { kind: 'all' },
- *   })
- *   const result = await builder.execute()
- *
- * @param options - Builder configuration including handle, dialect, executor, patch,
- *   where, and returning.
- *
- * @returns Update builder with `where`, `all`, `returning`, `compile`, and `execute`
- *   methods.
- */
-function createUpdateBuilder<THandle extends TableHandle>(
-  options: UpdateBuilderOptions<THandle>,
-): UpdateBuilder<THandle, unknown> {
-  const { handle, dialect, executor, mapper, patch, where, allowAll, returning } = options
-  const query = options.query ?? dialect.query.resolve([handle])
-  const captured = {
-    handle,
-    dialect,
-    query,
-    executor,
-    mapper,
-    patch,
-    where,
-    allowAll,
-    returning,
-  }
-
-  /** Builds the update AST. */
-  const buildAst = () =>
-    buildUpdateAst(
-      { handle, dialect, executor, mapper, patch, where, allowAll, returning },
-      query,
-    )
-
-  /** Compiles the current update query. */
-  const compile = () => markCompiledQuery(query.compile(buildAst()))
-
-  /** Executes the current update query. */
-  const execute = async () => runWrite(query, executor, handle, mapper, buildAst())
-  const { executeTakeFirst, executeTakeFirstOrThrow } = writeResultTerminals(
-    execute,
-    returning,
-    'update',
-  )
-
-  /** Creates a new builder with patched query state while preserving unchanged clauses. */
-  const next = (changes: Partial<Parameters<typeof createUpdateBuilder<THandle>>[0]>) =>
-    createUpdateBuilder({ ...captured, ...changes })
-
-  return {
-    ...createWriteFilters(where, next),
-    ...createWriteReturning(next),
-    compile,
-    execute: execute as never,
-    executeTakeFirst: executeTakeFirst,
-    executeTakeFirstOrThrow: executeTakeFirstOrThrow,
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Delete builder
 // ---------------------------------------------------------------------------
@@ -1150,74 +1006,6 @@ type DeleteBuilder<THandle extends TableHandle = TableHandle, TResult = NoReturn
    * @throws {DriverError} The database, driver, or db0 rejects SQL execution.
    */
   executeTakeFirstOrThrow(): Promise<TResult extends NoReturning ? WriteResult : TResult>
-}
-
-/**
- * Creates a delete builder for removing rows from a table.
- *
- * @example
- *   const builder = createDeleteBuilder({
- *     handle: User,
- *     dialect,
- *     executor,
- *     where: cmp('id', 'eq', 1),
- *     allowAll: false,
- *     returning: { kind: 'all' },
- *   })
- *   const deleted = await builder.execute()
- *
- * @param options - Builder configuration including handle, dialect, executor, where, and
- *   returning.
- *
- * @returns Delete builder with `where`, `all`, `returning`, `compile`, and `execute`
- *   methods.
- */
-function createDeleteBuilder<THandle extends TableHandle>(
-  options: DeleteBuilderOptions<THandle>,
-): DeleteBuilder<THandle, unknown> {
-  const { handle, dialect, executor, mapper, where, allowAll, returning } = options
-  const query = options.query ?? dialect.query.resolve([handle])
-  const captured = {
-    handle,
-    dialect,
-    query,
-    executor,
-    mapper,
-    where,
-    allowAll,
-    returning,
-  }
-
-  /** Builds the delete AST. */
-  const buildAst = () =>
-    buildDeleteAst(
-      { handle, dialect, executor, mapper, where, allowAll, returning },
-      query,
-    )
-
-  /** Compiles the current delete query. */
-  const compile = () => markCompiledQuery(query.compile(buildAst()))
-
-  /** Executes the current delete query. */
-  const execute = async () => runWrite(query, executor, handle, mapper, buildAst())
-  const { executeTakeFirst, executeTakeFirstOrThrow } = writeResultTerminals(
-    execute,
-    returning,
-    'delete',
-  )
-
-  /** Creates a new builder with patched query state while preserving unchanged clauses. */
-  const next = (changes: Partial<Parameters<typeof createDeleteBuilder<THandle>>[0]>) =>
-    createDeleteBuilder({ ...captured, ...changes })
-
-  return {
-    ...createWriteFilters(where, next),
-    ...createWriteReturning(next),
-    compile,
-    execute: execute as never,
-    executeTakeFirst: executeTakeFirst,
-    executeTakeFirstOrThrow: executeTakeFirstOrThrow,
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1559,46 +1347,6 @@ type SelectState = {
   having?: PredicateAst
 }
 
-/**
- * Builds the authored select AST and registers its client mapping context.
- *
- * @example
- *   const ast = buildSelectQuery(options)
- *
- * @param options - Table, resolved query operations, mapper, and immutable select state.
- *
- * @returns An authored AST whose projection has not yet been prepared.
- */
-function buildSelectQuery(options: {
-  handle: ReadSource
-  query: DialectQueryResolution
-  mapper?: ValueMapper
-  state: SelectState
-}) {
-  const { handle, query, state } = options
-  const info = handle.getTableMetadata()
-  recordQueryRelation(info.relation, handle)
-  const handles = [handle, ...state.joinedHandles]
-  const selection =
-    state.selection.length === 0 ? [{ kind: 'all' } as const] : state.selection
-
-  const ast: SelectAst = {
-    kind: 'select',
-    relation: info.relation,
-    selection,
-    ...(state.joins.length > 0 ? { joins: state.joins } : {}),
-    ...(state.where ? { where: state.where } : {}),
-    ...(state.orderBy.length > 0 ? { orderBy: state.orderBy } : {}),
-    ...(state.limit !== undefined ? { limit: state.limit } : {}),
-    ...(state.offset !== undefined ? { offset: state.offset } : {}),
-    ...(state.groupBy.length > 0 ? { groupBy: state.groupBy } : {}),
-    ...(state.having ? { having: state.having } : {}),
-  }
-
-  authoredSelects.set(ast, { handles, query, mapper: options.mapper })
-  return ast
-}
-
 type CompoundContext = Pick<
   SelectBuilderOptions<ReadSource>,
   'query' | 'executor' | 'mapper'
@@ -1613,98 +1361,6 @@ const authoredCompounds = new WeakMap<
     right: SelectAst
   }
 >()
-
-/** Creates immutable set methods using the operands' private owner registrations. */
-function createSetOperations(
-  build: () => SelectAst,
-  context: CompoundContext,
-): SetOperations<unknown, readonly unknown[]> {
-  const combine = (operator: SetOperator, other: object) => {
-    const definition = selectDefinitions.get(other)
-
-    if (!definition)
-      throw new QueryError({ message: 'Set operand requires a select builder' })
-
-    if (definition.owner !== context.executor)
-      throw new QueryError({ message: 'Set operands must share the same client scope' })
-
-    return createCompoundBuilder(context, operator, build(), definition.build())
-  }
-
-  return {
-    union: (other) => combine('union', other) as never,
-    unionAll: (other) => combine('union all', other) as never,
-    intersect: (other) => combine('intersect', other) as never,
-    except: (other) => combine('except', other),
-  }
-}
-
-/** Retains operand clauses while assigning subsequent clauses to the new compound. */
-function createCompoundBuilder(
-  context: CompoundContext,
-  operator: SetOperator,
-  left: SelectAst,
-  right: SelectAst,
-  clauses: Pick<SelectAst, 'orderBy' | 'limit' | 'offset'> = {},
-): CompoundSelectBuilder<unknown> {
-  const build = (): SelectAst => {
-    const node: SelectAst = {
-      kind: 'select',
-      relation: left.relation,
-      selection: left.selection,
-      // Preserve the output scope when a consumer expands authored wildcards.
-      ...(left.joins?.length ? { joins: left.joins } : {}),
-      ...clauses,
-    }
-
-    authoredCompounds.set(node, { ...context, operator, left, right })
-    return node
-  }
-
-  const next = (patch: typeof clauses) =>
-    createCompoundBuilder(context, operator, left, right, { ...clauses, ...patch })
-
-  const compile = () =>
-    markCompiledQuery(context.query.compile(prepareStatement(build(), context.executor)))
-
-  const execute = () => executeCompound(context, build())
-
-  const builder: CompoundSelectBuilder<unknown> = {
-    ...createSetOperations(build, context),
-    ...selectCursorTerminals(context, build),
-    orderBy(column, direction = 'asc', nulls) {
-      return next({
-        orderBy: [
-          ...(clauses.orderBy ?? []),
-          { column, direction, ...(nulls === undefined ? {} : { nulls }) },
-        ],
-      })
-    },
-    limit: (limit) => next({ limit }),
-    offset: (offset) => next({ offset }),
-    compile,
-    execute: execute as never,
-    executeTakeFirst: async () => (await execute())[0],
-    executeTakeFirstOrThrow: () => takeFirstSelectRow(execute),
-  }
-
-  selectDefinitions.set(builder, { owner: context.executor, build })
-  return builder
-}
-
-/** Executes one compound through the same owning operation path as ordinary selects. */
-async function executeCompound(context: CompoundContext, node: SelectAst) {
-  const prepared = prepareStatement(node, context.executor)
-  const compiled = context.query.compile(prepared)
-  const rows = restoreResultNames(
-    compiled,
-    await executeQueryOperation(prepared, () => context.executor.execute(compiled)),
-  )
-
-  return context.mapper
-    ? prepareSelectProjection(prepared, context.query).mapRows(context.mapper, rows)
-    : rows
-}
 
 /** Applies select state changes while preserving explicit clearing of optional clauses. */
 function patchSelectState(state: SelectState, patch: Partial<SelectState>): SelectState {
@@ -1819,118 +1475,6 @@ function createSelectPagination<THandle extends ReadSource>(
       return next({ offset: count })
     },
   }
-}
-
-/**
- * Creates a select builder from an initial state.
- *
- * @example
- *   const builder = createSelectBuilder({ ...options, state: emptySelectState() })
- *
- * @param options - Table, resolved query operations, dialect, executor, mapper, and
- *   select state.
- *
- * @returns Select builder with chaining methods and execution
- */
-// oxlint-disable-next-line max-lines-per-function -- JSDoc examples increase the line count without adding executable statements.
-function createSelectBuilder<THandle extends ReadSource>(
-  options: SelectBuilderOptions<THandle>,
-): SelectBuilder<THandle, unknown> {
-  const { handle, dialect, query, executor, mapper, state } = options
-
-  /**
-   * Returns a select builder with patched state.
-   *
-   * @example
-   *   next({ limit: 10 })
-   *
-   * @param patch - State values to replace.
-   *
-   * @returns A fresh builder with the requested state changes.
-   */
-  const next = (patch: Partial<SelectState>) =>
-    createSelectBuilder({
-      handle,
-      dialect,
-      query,
-      executor,
-      mapper,
-      state: patchSelectState(state, patch),
-    })
-
-  /**
-   * Compiles a fresh prepared select without executing it.
-   *
-   * @example
-   *   const compiled = compile()
-   *
-   * @returns An immutable SQL and parameter snapshot with output-name metadata.
-   */
-  const compile = () =>
-    markCompiledQuery(
-      query.compile(prepareStatement(buildSelectQuery(options), options.executor)),
-    )
-
-  /**
-   * Executes the select with output-name restoration and source value mapping.
-   *
-   * @example
-   *   const rows = await execute()
-   *
-   * @returns The selected application rows.
-   */
-  const execute = () => executeSelect(options)
-
-  /**
-   * Executes the select and returns its first row when one exists.
-   *
-   * @example
-   *   const first = await executeTakeFirst()
-   *
-   * @returns The first mapped row, or undefined for an empty result.
-   */
-  const executeTakeFirst = async () => {
-    const rows = await execute()
-    return rows[0]
-  }
-
-  /**
-   * Executes the select and rejects an empty result.
-   *
-   * @example
-   *   const first = await executeTakeFirstOrThrow()
-   *
-   * @returns The first mapped row.
-   *
-   * @throws QueryError when no row exists.
-   */
-  const executeTakeFirstOrThrow = () => takeFirstSelectRow(execute)
-
-  const builder = {
-    ...selectCursorTerminals(options, () => buildSelectQuery(options)),
-    ...(createSetOperations(() => buildSelectQuery(options), options) as SetOperations<
-      unknown,
-      WildcardProjection<InferSelect<THandle>>
-    >),
-    ...createSelectSelection(state, next),
-    ...createSelectFilters(state, next),
-    ...createSelectBoundaries(state, next),
-    ...createSelectPagination(state, next),
-    ...createSelectGrouping(state, next),
-    ...createSelectJoins(handle, query, state, next),
-    compile,
-    execute: execute as never,
-    executeNested: (projection) => executeNestedSelect(options, projection) as never,
-    executeTakeFirst: executeTakeFirst as never,
-    executeTakeFirstOrThrow: executeTakeFirstOrThrow as never,
-  } satisfies SelectBuilder<THandle, unknown>
-
-  selectDefinitions.set(builder, {
-    owner: executor,
-    build: () => buildSelectQuery(options),
-  })
-
-  return builder
 }
 
 // ---------------------------------------------------------------------------
@@ -2206,67 +1750,6 @@ function emptySelectState(): SelectState {
   }
 }
 
-/**
- * Creates a table-scoped query builder (select + insert/update/delete).
- *
- * @example
- *   const builder = createTableBuilder({ handle: User, dialect, executor, mapper })
- *   const users = await builder.execute()
- *
- * @param options - Builder configuration including handle, dialect, executor, and
- *   optional mapper.
- *
- * @returns Query builder with `selectAll`, `select`, `where`, `compile`, and `execute`
- *   methods.
- */
-function createTableBuilder<THandle extends ReadSource>(
-  options: TableBuilderOptions<THandle>,
-): QueryBuilder<THandle> {
-  const { handle, dialect, executor, mapper } = options
-  const query =
-    options.query ?? dialect.query.resolve(isTableHandle(handle) ? [handle] : [])
-
-  /** Creates a select builder rooted at the table. */
-  const rootSelect = () =>
-    createSelectBuilder({
-      handle,
-      dialect,
-      query,
-      executor,
-      mapper,
-      state: emptySelectState(),
-    })
-
-  // Default path: select * with no filters (terminals on QueryBuilder)
-  const defaultSelect = rootSelect() as SelectBuilder<THandle, InferSelect<THandle>>
-
-  const builder = {
-    union: ((other: object) => defaultSelect.union(other as never)) as never,
-    unionAll: ((other: object) => defaultSelect.unionAll(other as never)) as never,
-    intersect: ((other: object) => defaultSelect.intersect(other as never)) as never,
-    except: ((other: object) => defaultSelect.except(other as never)) as never,
-    /** Compiles the default select query. */
-    compile: () => defaultSelect.compile(),
-    stream: defaultSelect.stream.bind(defaultSelect),
-    batches: defaultSelect.batches.bind(defaultSelect),
-    withCursor: defaultSelect.withCursor.bind(defaultSelect),
-    /** Executes the default select query. */
-    execute: () => defaultSelect.execute() as Promise<InferSelect<THandle>[]>,
-    executeNested: <const T extends NestedProjection>(projection: T) =>
-      defaultSelect.executeNested(projection),
-    /** Executes the default select and returns its first row. */
-    executeTakeFirst: () => defaultSelect.executeTakeFirst(),
-    /** Executes the default select and requires a row. */
-    executeTakeFirstOrThrow: () => defaultSelect.executeTakeFirstOrThrow(),
-    ...createTableSelection(rootSelect),
-    ...createTableJoins(rootSelect),
-    ...createTablePagination(rootSelect),
-  }
-
-  selectDefinitions.set(builder, selectDefinitions.get(defaultSelect)!)
-  return builder
-}
-
 type InsertBuilderOptions<THandle extends TableHandle> = {
   handle: THandle
   dialect: Dialect
@@ -2334,50 +1817,6 @@ type UpdateBuilderOptions<THandle extends TableHandle> = {
   returning?: ReturningAst
 }
 
-/**
- * Builds an update AST after enforcing explicit full-table permission or a filter.
- *
- * @param options - Configuration and dependencies for this operation.
- * @param query - Resolved query compilation and relation-member lookup operations.
- *
- * @returns An update AST after enforcing explicit full-table permission or a filter.
- */
-function buildUpdateAst<THandle extends TableHandle>(
-  options: UpdateBuilderOptions<THandle>,
-  query: DialectQueryResolution,
-): UpdateAst {
-  const { handle, mapper, patch, where, allowAll, returning } = options
-  const info = handle.getTableMetadata()
-  recordQueryRelation(info.relation, handle)
-
-  if (where && allowAll) {
-    throw new QueryError({
-      message: `update on "${info.name}" cannot combine where(...) and .all()`,
-    })
-  }
-
-  if (!where && !allowAll) {
-    throw new QueryError({
-      message: `update on "${info.name}" requires where(...) or .all()`,
-    })
-  }
-
-  const set: UpdateAst['set'] = Object.entries(patch).map(([column, value]) =>
-    isAddition(value)
-      ? { column, addition: { source: value.column.column, delta: value.delta } }
-      : { column, value: mapper ? mapper.mapParam(handle, column, value) : value },
-  )
-
-  return {
-    kind: 'update',
-    relation: info.relation,
-    set,
-    ...(where ? prepareWriteScope(query, handle, mapper, options.executor, where) : {}),
-    allowAll,
-    ...(returning ? { returning } : {}),
-  }
-}
-
 type DeleteBuilderOptions<THandle extends TableHandle> = {
   handle: THandle
   dialect: Dialect
@@ -2387,43 +1826,6 @@ type DeleteBuilderOptions<THandle extends TableHandle> = {
   where?: PredicateAst
   allowAll: boolean
   returning?: ReturningAst
-}
-
-/**
- * Builds a delete AST after enforcing explicit full-table permission or a filter.
- *
- * @param options - Configuration and dependencies for this operation.
- * @param query - Resolved query compilation and relation-member lookup operations.
- *
- * @returns A delete AST after enforcing explicit full-table permission or a filter.
- */
-function buildDeleteAst<THandle extends TableHandle>(
-  options: DeleteBuilderOptions<THandle>,
-  query: DialectQueryResolution,
-): DeleteAst {
-  const { handle, mapper, where, allowAll, returning } = options
-  const info = handle.getTableMetadata()
-  recordQueryRelation(info.relation, handle)
-
-  if (where && allowAll) {
-    throw new QueryError({
-      message: `delete from "${info.name}" cannot combine where(...) and .all()`,
-    })
-  }
-
-  if (!where && !allowAll) {
-    throw new QueryError({
-      message: `delete from "${info.name}" requires where(...) or .all()`,
-    })
-  }
-
-  return {
-    kind: 'delete',
-    relation: info.relation,
-    ...(where ? prepareWriteScope(query, handle, mapper, options.executor, where) : {}),
-    allowAll,
-    ...(returning ? { returning } : {}),
-  }
 }
 
 type SelectBuilderOptions<THandle extends ReadSource> = {
@@ -2718,48 +2120,6 @@ function createTableJoins<THandle extends ReadSource>(
 }
 
 /**
- * Starts table queries with ordering, row limits, or row offsets.
- *
- * @param rootSelect - Factory for a select builder rooted at the table handle.
- *
- * @returns Root-table ordering, limit, and offset entry points.
- */
-function createTablePagination<THandle extends ReadSource>(
-  rootSelect: () => SelectBuilder<THandle, unknown>,
-): Pick<QueryBuilder<THandle>, 'orderBy' | 'limit' | 'offset' | 'groupBy' | 'having'> {
-  return {
-    /**
-     * Starts an ordered select query.
-     *
-     * @param column - Column to order by.
-     * @param direction - Optional sort direction.
-     */
-    orderBy(column, direction, nulls) {
-      return rootSelect().orderBy(column, direction, nulls) as never
-    },
-
-    /**
-     * Starts a limited select query.
-     *
-     * @param count - Maximum rows to return.
-     */
-    limit(count) {
-      return rootSelect().limit(count) as never
-    },
-
-    /**
-     * Starts an offset select query.
-     *
-     * @param count - Rows to skip.
-     */
-    offset(count) {
-      return rootSelect().offset(count) as never
-    },
-    ...createTableGrouping(rootSelect),
-  }
-}
-
-/**
  * Adds returning clauses without mutating the current write builder.
  *
  * @param next - Factory for a fresh builder with the supplied state changes.
@@ -2789,6 +2149,80 @@ function createWriteReturning(
         returning: { kind: 'columns', columns: resolveReturningColumns(columns) },
       }) as never
     },
+  }
+}
+
+/**
+ * Creates an insert builder for inserting rows into a table.
+ *
+ * @example
+ *   const builder = createInsertBuilder({
+ *     handle: User,
+ *     dialect,
+ *     executor,
+ *     rows: [{ name: 'Alice' }],
+ *     returning: { kind: 'all' },
+ *   })
+ *   const result = await builder.execute()
+ *
+ * @param options - Builder configuration including handle, dialect, executor, rows, and
+ *   returning.
+ *
+ * @returns Insert builder with `returning`, `compile`, and `execute` methods
+ */
+function createInsertBuilder<THandle extends TableHandle>(
+  options: InsertBuilderOptions<THandle>,
+): InsertBuilder<THandle, unknown> {
+  const { handle, dialect, executor, mapper, rows, returning, conflict } = options
+  const captured = { handle, dialect, executor, mapper, rows, returning, conflict }
+
+  const query = options.query ?? dialect.query.resolve([handle])
+
+  const buildAst = () =>
+    buildInsertAst({ handle, dialect, executor, mapper, rows, returning, conflict })
+
+  /** Compiles the current insert query. */
+  const compile = () => markCompiledQuery(query.compile(buildAst()))
+
+  /** Executes the current insert query. */
+  const execute = async () => runWrite(query, executor, handle, mapper, buildAst())
+  const { executeTakeFirst, executeTakeFirstOrThrow } = writeResultTerminals(
+    execute,
+    returning,
+    'insert',
+  )
+
+  return {
+    onConflict(columns) {
+      const target = resolveConflictTarget(handle, columns)
+      return {
+        doNothing: () =>
+          createInsertBuilder({
+            ...captured,
+            query,
+            conflict: { target, action: { kind: 'doNothing' } },
+          }),
+        doUpdate: (patch) =>
+          createInsertBuilder({
+            ...captured,
+            query,
+            conflict: {
+              target,
+              action: {
+                kind: 'doUpdate',
+                set: resolveConflictUpdate(handle, patch),
+              },
+            },
+          }),
+      }
+    },
+    ...createWriteReturning((changes) =>
+      createInsertBuilder({ ...captured, query, ...changes }),
+    ),
+    compile,
+    execute: execute as never,
+    executeTakeFirst: executeTakeFirst,
+    executeTakeFirstOrThrow: executeTakeFirstOrThrow,
   }
 }
 
@@ -2865,6 +2299,48 @@ function createTableGrouping<THandle extends ReadSource>(
     having(input: PredicateAst | ((builder: ExpressionBuilder) => PredicateAst)) {
       return rootSelect().having(input) as never
     },
+  }
+}
+
+/**
+ * Starts table queries with ordering, row limits, or row offsets.
+ *
+ * @param rootSelect - Factory for a select builder rooted at the table handle.
+ *
+ * @returns Root-table ordering, limit, and offset entry points.
+ */
+function createTablePagination<THandle extends ReadSource>(
+  rootSelect: () => SelectBuilder<THandle, unknown>,
+): Pick<QueryBuilder<THandle>, 'orderBy' | 'limit' | 'offset' | 'groupBy' | 'having'> {
+  return {
+    /**
+     * Starts an ordered select query.
+     *
+     * @param column - Column to order by.
+     * @param direction - Optional sort direction.
+     */
+    orderBy(column, direction, nulls) {
+      return rootSelect().orderBy(column, direction, nulls) as never
+    },
+
+    /**
+     * Starts a limited select query.
+     *
+     * @param count - Maximum rows to return.
+     */
+    limit(count) {
+      return rootSelect().limit(count) as never
+    },
+
+    /**
+     * Starts an offset select query.
+     *
+     * @param count - Rows to skip.
+     */
+    offset(count) {
+      return rootSelect().offset(count) as never
+    },
+    ...createTableGrouping(rootSelect),
   }
 }
 
@@ -2954,216 +2430,48 @@ const authoredSelects = new WeakMap<
   { handles: readonly ReadSource[]; query: DialectQueryResolution; mapper?: ValueMapper }
 >()
 
-type PreparedRelation = RelationIdentityInput & { queryAlias?: string }
-type ScopeEntry = { handle: ReadSource; relation: PreparedRelation }
-
 /**
- * Resolves a complete select under its owning client and enclosing query scopes.
+ * Builds the authored select AST and registers its client mapping context.
  *
  * @example
- *   const prepared = prepareStatement(buildSelectQuery(options), options.executor)
+ *   const ast = buildSelectQuery(options)
  *
- * @param root - Authored select AST registered with its table and mapping context.
- * @param owner - Executor identity used to reject subqueries from another client scope.
+ * @param options - Table, resolved query operations, mapper, and immutable select state.
  *
- * @returns A scope-resolved select with shared projection decisions.
+ * @returns An authored AST whose projection has not yet been prepared.
  */
-function prepareStatement(root: SelectAst, owner: object): SelectAst {
-  const preparation = new StatementPreparation(owner)
-  const prepared = preparation.prepare(root, [])
-  return preparation.definitions.length
-    ? { ...prepared, with: preparation.definitions }
-    : prepared
+function buildSelectQuery(options: {
+  handle: ReadSource
+  query: DialectQueryResolution
+  mapper?: ValueMapper
+  state: SelectState
+}) {
+  const { handle, query, state } = options
+  const info = handle.getTableMetadata()
+  recordQueryRelation(info.relation, handle)
+  const handles = [handle, ...state.joinedHandles]
+  const selection =
+    state.selection.length === 0 ? [{ kind: 'all' } as const] : state.selection
+
+  const ast: SelectAst = {
+    kind: 'select',
+    relation: info.relation,
+    selection,
+    ...(state.joins.length > 0 ? { joins: state.joins } : {}),
+    ...(state.where ? { where: state.where } : {}),
+    ...(state.orderBy.length > 0 ? { orderBy: state.orderBy } : {}),
+    ...(state.limit !== undefined ? { limit: state.limit } : {}),
+    ...(state.offset !== undefined ? { offset: state.offset } : {}),
+    ...(state.groupBy.length > 0 ? { groupBy: state.groupBy } : {}),
+    ...(state.having ? { having: state.having } : {}),
+  }
+
+  authoredSelects.set(ast, { handles, query, mapper: options.mapper })
+  return ast
 }
 
-class StatementPreparation {
-  readonly definitions: SelectCteAst[] = []
-  readonly included = new Set<ReadSource>()
-  private readonly visiting = new Set<ReadSource>()
-  private readonly names = new Map<string, ReadSource>()
-  private activeSelf: ReadSource | undefined
-  private inDefinition = false
-  include(source: ReadSource): void {
-    source = cteBase(source)
-
-    if (recursiveSelfHandles.has(source))
-      throw new QueryError({ message: 'Recursive self escaped its definition' })
-
-    if (this.included.has(source)) return
-
-    if (this.visiting.has(source))
-      throw new QueryError({ message: 'Invalid CTE dependency cycle' })
-
-    const definition = cteDefinitions.get(source)
-
-    if (!definition || definition.owner !== this.owner)
-      throw new QueryError({ message: 'CTEs must share the same client scope' })
-
-    const key = definition.name.replace(/[A-Z]/g, (character) => character.toLowerCase())
-    const existing = this.names.get(key)
-
-    if (existing && existing !== source)
-      throw new QueryError({ message: 'Duplicate CTE definition name' })
-
-    this.names.set(key, source)
-    this.visiting.add(source)
-    const previous = this.inDefinition
-    const enclosingSelf = this.activeSelf
-    this.activeSelf = undefined
-    this.inDefinition = true
-    const initialNode = authoredSelect(definition.initial, this.owner)
-    const context = authoredSelects.get(initialNode) ?? authoredCompounds.get(initialNode)
-    const initial = this.prepare(initialNode, [])
-
-    if (!context) throw new InvariantError('Missing CTE SELECT context')
-
-    const left = prepareSelectProjection(initial, context.query)
-    let recursive: SelectCteAst['recursive']
-
-    if (definition.recursive) {
-      const previousSelf = this.activeSelf
-      this.activeSelf = definition.self
-      const rightNode = this.prepare(authoredSelect(definition.recursive, this.owner), [])
-      this.activeSelf = previousSelf
-      const right = prepareSelectProjection(rightNode, context.query)
-
-      if (left.outputs.length !== right.outputs.length)
-        throw new QueryError({ message: 'Recursive CTE output count must match' })
-
-      left.outputs.forEach((output, index) =>
-        validateSetOutput(context, left, right, index, output.outputName),
-      )
-
-      recursive = { query: rightNode, union: definition.union ?? 'all' }
-    }
-
-    this.inDefinition = previous
-    this.activeSelf = enclosingSelf
-    this.visiting.delete(source)
-    this.included.add(source)
-
-    this.definitions.push({
-      name: definition.name,
-      columns: left.outputs.map((o) => o.sqlName),
-      initial,
-      ...(recursive ? { recursive } : {}),
-    })
-  }
-  source(handle: ReadSource): void {
-    const source = cteBase(handle)
-
-    if (!cteDefinitions.has(source)) return
-    if (source === this.activeSelf) return
-
-    if (recursiveSelfHandles.has(source))
-      throw new QueryError({ message: 'Recursive self escaped its definition' })
-
-    if (this.inDefinition) this.include(source)
-    else if (!this.included.has(source))
-      throw new QueryError({
-        message: 'CTE source is unavailable; attach it with db.with()',
-      })
-  }
-  private sequence = 0
-  /**
-   * Starts statement-wide relation aliases for one client scope.
-   *
-   * @example
-   *   const statement = new StatementPreparation(executor)
-   *
-   * @param owner - Executor identity that every nested select must share.
-   */
-  constructor(readonly owner: object) {}
-  /**
-   * Assigns a unique SQL occurrence alias and records its source handle.
-   *
-   * @example
-   *   statement.relation(users)
-   *
-   * @param handle - Table occurrence that needs an alias within this statement.
-   *
-   * @returns A relation occurrence with source provenance and a fresh query alias.
-   */
-  relation(handle: ReadSource): PreparedRelation {
-    const relation = {
-      ...handle.getTableMetadata().relation,
-      queryAlias: `__stratom_q${this.sequence++}`,
-    }
-
-    recordQueryRelation(relation, handle)
-    return relation
-  }
-  /**
-   * Prepares one select with statement-wide aliases and its visible enclosing scopes.
-   *
-   * @example
-   *   statement.prepare(node, [], 'rows')
-   *
-   * @param node - Select AST with application column names.
-   * @param enclosing - Nearest enclosing scope first, used to resolve outer references.
-   * @param use - Rows require unique names, single requires one output, and discarded
-   *   permits duplicates.
-   *
-   * @returns A scope-resolved select with a prepared projection.
-   */
-  prepare(
-    node: SelectAst,
-    enclosing: readonly (readonly ScopeEntry[])[],
-    use: ProjectionUse = 'rows',
-  ): SelectAst {
-    const context = authoredSelects.get(node) ?? authoredCompounds.get(node)
-    for (const source of (context && cteAttachments.get(context.query)) || [])
-      this.include(source)
-    const compound = authoredCompounds.get(node)
-
-    if (compound) return this.prepareCompound(node, compound, enclosing, use)
-
-    return new SelectPreparation(this, node, enclosing).prepare(use)
-  }
-  /** Prepares sibling operands with the same permitted enclosing scopes. */
-  prepareCompound(
-    node: SelectAst,
-    compound: CompoundContext & {
-      operator: SetOperator
-      left: SelectAst
-      right: SelectAst
-    },
-    enclosing: readonly (readonly ScopeEntry[])[],
-    use: ProjectionUse,
-  ): SelectAst {
-    const left = this.prepare(compound.left, enclosing)
-    const right = this.prepare(compound.right, enclosing)
-    const leftProjection = prepareSelectProjection(left, compound.query)
-    const rightProjection = prepareSelectProjection(right, compound.query)
-    const names = leftProjection.outputs.map((output) => output.outputName)
-
-    if (!names.length || names.length !== rightProjection.outputs.length)
-      throw new QueryError({
-        message: 'Set operands require the same nonzero output count',
-      })
-
-    for (const [index, name] of names.entries())
-      validateSetOutput(compound, leftProjection, rightProjection, index, name)
-
-    for (const term of node.orderBy ?? []) {
-      if (typeof term.column !== 'string' || !names.includes(term.column))
-        throw new QueryError({
-          message: `Set orderBy requires a selected output name: ${term.column}`,
-        })
-    }
-
-    return prepareSelectProjection(
-      {
-        ...node,
-        relation: left.relation,
-        selection: left.selection,
-        compound: { operator: compound.operator, left, right },
-      },
-      compound.query,
-      use,
-    ).node
-  }
-}
+type PreparedRelation = RelationIdentityInput & { queryAlias?: string }
+type ScopeEntry = { handle: ReadSource; relation: PreparedRelation }
 
 /** Rejects an incompatible output before compilation or native execution. */
 function validateSetOutput(
@@ -3199,6 +2507,33 @@ function validateSetOutput(
       message: `Set output ${index + 1} "${name}": ${error.message}`,
     })
   }
+}
+
+/**
+ * Detects query-scope expressions without inspecting authored parameter values.
+ *
+ * @example
+ *   hasNested({ kind: 'scalar', query: innerAst }) // true
+ *
+ * @param node - AST fragment to inspect recursively.
+ *
+ * @returns True when the fragment contains a scalar, IN, EXISTS, or outer expression.
+ */
+function hasNested(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false
+
+  if (
+    'kind' in node &&
+    ['scalar', 'inQuery', 'exists', 'outer'].includes(String(node.kind))
+  )
+    return true
+
+  return Object.entries(node).some(
+    ([key, value]) =>
+      key !== 'value' &&
+      key !== 'values' &&
+      (Array.isArray(value) ? value.some(hasNested) : hasNested(value)),
+  )
 }
 
 class SelectPreparation {
@@ -3561,31 +2896,226 @@ class SelectPreparation {
   }
 }
 
+class StatementPreparation {
+  readonly definitions: SelectCteAst[] = []
+  readonly included = new Set<ReadSource>()
+  private readonly visiting = new Set<ReadSource>()
+  private readonly names = new Map<string, ReadSource>()
+  private activeSelf: ReadSource | undefined
+  private inDefinition = false
+  include(source: ReadSource): void {
+    source = cteBase(source)
+
+    if (recursiveSelfHandles.has(source))
+      throw new QueryError({ message: 'Recursive self escaped its definition' })
+
+    if (this.included.has(source)) return
+
+    if (this.visiting.has(source))
+      throw new QueryError({ message: 'Invalid CTE dependency cycle' })
+
+    const definition = cteDefinitions.get(source)
+
+    if (!definition || definition.owner !== this.owner)
+      throw new QueryError({ message: 'CTEs must share the same client scope' })
+
+    const key = definition.name.replace(/[A-Z]/g, (character) => character.toLowerCase())
+    const existing = this.names.get(key)
+
+    if (existing && existing !== source)
+      throw new QueryError({ message: 'Duplicate CTE definition name' })
+
+    this.names.set(key, source)
+    this.visiting.add(source)
+    const previous = this.inDefinition
+    const enclosingSelf = this.activeSelf
+    this.activeSelf = undefined
+    this.inDefinition = true
+    const initialNode = authoredSelect(definition.initial, this.owner)
+    const context = authoredSelects.get(initialNode) ?? authoredCompounds.get(initialNode)
+    const initial = this.prepare(initialNode, [])
+
+    if (!context) throw new InvariantError('Missing CTE SELECT context')
+
+    const left = prepareSelectProjection(initial, context.query)
+    let recursive: SelectCteAst['recursive']
+
+    if (definition.recursive) {
+      const previousSelf = this.activeSelf
+      this.activeSelf = definition.self
+      const rightNode = this.prepare(authoredSelect(definition.recursive, this.owner), [])
+      this.activeSelf = previousSelf
+      const right = prepareSelectProjection(rightNode, context.query)
+
+      if (left.outputs.length !== right.outputs.length)
+        throw new QueryError({ message: 'Recursive CTE output count must match' })
+
+      left.outputs.forEach((output, index) =>
+        validateSetOutput(context, left, right, index, output.outputName),
+      )
+
+      recursive = { query: rightNode, union: definition.union ?? 'all' }
+    }
+
+    this.inDefinition = previous
+    this.activeSelf = enclosingSelf
+    this.visiting.delete(source)
+    this.included.add(source)
+
+    this.definitions.push({
+      name: definition.name,
+      columns: left.outputs.map((o) => o.sqlName),
+      initial,
+      ...(recursive ? { recursive } : {}),
+    })
+  }
+  source(handle: ReadSource): void {
+    const source = cteBase(handle)
+
+    if (!cteDefinitions.has(source)) return
+    if (source === this.activeSelf) return
+
+    if (recursiveSelfHandles.has(source))
+      throw new QueryError({ message: 'Recursive self escaped its definition' })
+
+    if (this.inDefinition) this.include(source)
+    else if (!this.included.has(source))
+      throw new QueryError({
+        message: 'CTE source is unavailable; attach it with db.with()',
+      })
+  }
+  private sequence = 0
+  /**
+   * Starts statement-wide relation aliases for one client scope.
+   *
+   * @example
+   *   const statement = new StatementPreparation(executor)
+   *
+   * @param owner - Executor identity that every nested select must share.
+   */
+  constructor(readonly owner: object) {}
+  /**
+   * Assigns a unique SQL occurrence alias and records its source handle.
+   *
+   * @example
+   *   statement.relation(users)
+   *
+   * @param handle - Table occurrence that needs an alias within this statement.
+   *
+   * @returns A relation occurrence with source provenance and a fresh query alias.
+   */
+  relation(handle: ReadSource): PreparedRelation {
+    const relation = {
+      ...handle.getTableMetadata().relation,
+      queryAlias: `__stratom_q${this.sequence++}`,
+    }
+
+    recordQueryRelation(relation, handle)
+    return relation
+  }
+  /**
+   * Prepares one select with statement-wide aliases and its visible enclosing scopes.
+   *
+   * @example
+   *   statement.prepare(node, [], 'rows')
+   *
+   * @param node - Select AST with application column names.
+   * @param enclosing - Nearest enclosing scope first, used to resolve outer references.
+   * @param use - Rows require unique names, single requires one output, and discarded
+   *   permits duplicates.
+   *
+   * @returns A scope-resolved select with a prepared projection.
+   */
+  prepare(
+    node: SelectAst,
+    enclosing: readonly (readonly ScopeEntry[])[],
+    use: ProjectionUse = 'rows',
+  ): SelectAst {
+    const context = authoredSelects.get(node) ?? authoredCompounds.get(node)
+    for (const source of (context && cteAttachments.get(context.query)) || [])
+      this.include(source)
+    const compound = authoredCompounds.get(node)
+
+    if (compound) return this.prepareCompound(node, compound, enclosing, use)
+
+    return new SelectPreparation(this, node, enclosing).prepare(use)
+  }
+  /** Prepares sibling operands with the same permitted enclosing scopes. */
+  prepareCompound(
+    node: SelectAst,
+    compound: CompoundContext & {
+      operator: SetOperator
+      left: SelectAst
+      right: SelectAst
+    },
+    enclosing: readonly (readonly ScopeEntry[])[],
+    use: ProjectionUse,
+  ): SelectAst {
+    const left = this.prepare(compound.left, enclosing)
+    const right = this.prepare(compound.right, enclosing)
+    const leftProjection = prepareSelectProjection(left, compound.query)
+    const rightProjection = prepareSelectProjection(right, compound.query)
+    const names = leftProjection.outputs.map((output) => output.outputName)
+
+    if (!names.length || names.length !== rightProjection.outputs.length)
+      throw new QueryError({
+        message: 'Set operands require the same nonzero output count',
+      })
+
+    for (const [index, name] of names.entries())
+      validateSetOutput(compound, leftProjection, rightProjection, index, name)
+
+    for (const term of node.orderBy ?? []) {
+      if (typeof term.column !== 'string' || !names.includes(term.column))
+        throw new QueryError({
+          message: `Set orderBy requires a selected output name: ${term.column}`,
+        })
+    }
+
+    return prepareSelectProjection(
+      {
+        ...node,
+        relation: left.relation,
+        selection: left.selection,
+        compound: { operator: compound.operator, left, right },
+      },
+      compound.query,
+      use,
+    ).node
+  }
+}
+
 /**
- * Detects query-scope expressions without inspecting authored parameter values.
+ * Resolves a complete select under its owning client and enclosing query scopes.
  *
  * @example
- *   hasNested({ kind: 'scalar', query: innerAst }) // true
+ *   const prepared = prepareStatement(buildSelectQuery(options), options.executor)
  *
- * @param node - AST fragment to inspect recursively.
+ * @param root - Authored select AST registered with its table and mapping context.
+ * @param owner - Executor identity used to reject subqueries from another client scope.
  *
- * @returns True when the fragment contains a scalar, IN, EXISTS, or outer expression.
+ * @returns A scope-resolved select with shared projection decisions.
  */
-function hasNested(node: unknown): boolean {
-  if (!node || typeof node !== 'object') return false
+function prepareStatement(root: SelectAst, owner: object): SelectAst {
+  const preparation = new StatementPreparation(owner)
+  const prepared = preparation.prepare(root, [])
+  return preparation.definitions.length
+    ? { ...prepared, with: preparation.definitions }
+    : prepared
+}
 
-  if (
-    'kind' in node &&
-    ['scalar', 'inQuery', 'exists', 'outer'].includes(String(node.kind))
+/** Executes one compound through the same owning operation path as ordinary selects. */
+async function executeCompound(context: CompoundContext, node: SelectAst) {
+  const prepared = prepareStatement(node, context.executor)
+  const compiled = context.query.compile(prepared)
+  const rows = restoreResultNames(
+    compiled,
+    await executeQueryOperation(prepared, () => context.executor.execute(compiled)),
   )
-    return true
 
-  return Object.entries(node).some(
-    ([key, value]) =>
-      key !== 'value' &&
-      key !== 'values' &&
-      (Array.isArray(value) ? value.some(hasNested) : hasNested(value)),
-  )
+  return context.mapper
+    ? prepareSelectProjection(prepared, context.query).mapRows(context.mapper, rows)
+    : rows
 }
 
 /**
@@ -3624,6 +3154,225 @@ function prepareWriteScope(
     throw new QueryError({ message: 'CTE-consuming writes are not supported' })
 
   return { relation: prepared.relation, where: prepared.where! }
+}
+
+/**
+ * Builds an update AST after enforcing explicit full-table permission or a filter.
+ *
+ * @param options - Configuration and dependencies for this operation.
+ * @param query - Resolved query compilation and relation-member lookup operations.
+ *
+ * @returns An update AST after enforcing explicit full-table permission or a filter.
+ */
+function buildUpdateAst<THandle extends TableHandle>(
+  options: UpdateBuilderOptions<THandle>,
+  query: DialectQueryResolution,
+): UpdateAst {
+  const { handle, mapper, patch, where, allowAll, returning } = options
+  const info = handle.getTableMetadata()
+  recordQueryRelation(info.relation, handle)
+
+  if (where && allowAll) {
+    throw new QueryError({
+      message: `update on "${info.name}" cannot combine where(...) and .all()`,
+    })
+  }
+
+  if (!where && !allowAll) {
+    throw new QueryError({
+      message: `update on "${info.name}" requires where(...) or .all()`,
+    })
+  }
+
+  const set: UpdateAst['set'] = Object.entries(patch).map(([column, value]) =>
+    isAddition(value)
+      ? { column, addition: { source: value.column.column, delta: value.delta } }
+      : { column, value: mapper ? mapper.mapParam(handle, column, value) : value },
+  )
+
+  return {
+    kind: 'update',
+    relation: info.relation,
+    set,
+    ...(where ? prepareWriteScope(query, handle, mapper, options.executor, where) : {}),
+    allowAll,
+    ...(returning ? { returning } : {}),
+  }
+}
+
+/**
+ * Creates an update builder for modifying rows in a table.
+ *
+ * @example
+ *   const builder = createUpdateBuilder({
+ *     handle: User,
+ *     dialect,
+ *     executor,
+ *     patch: { name: 'Bob' },
+ *     where: cmp('id', 'eq', 1),
+ *     allowAll: false,
+ *     returning: { kind: 'all' },
+ *   })
+ *   const result = await builder.execute()
+ *
+ * @param options - Builder configuration including handle, dialect, executor, patch,
+ *   where, and returning.
+ *
+ * @returns Update builder with `where`, `all`, `returning`, `compile`, and `execute`
+ *   methods.
+ */
+function createUpdateBuilder<THandle extends TableHandle>(
+  options: UpdateBuilderOptions<THandle>,
+): UpdateBuilder<THandle, unknown> {
+  const { handle, dialect, executor, mapper, patch, where, allowAll, returning } = options
+  const query = options.query ?? dialect.query.resolve([handle])
+  const captured = {
+    handle,
+    dialect,
+    query,
+    executor,
+    mapper,
+    patch,
+    where,
+    allowAll,
+    returning,
+  }
+
+  /** Builds the update AST. */
+  const buildAst = () =>
+    buildUpdateAst(
+      { handle, dialect, executor, mapper, patch, where, allowAll, returning },
+      query,
+    )
+
+  /** Compiles the current update query. */
+  const compile = () => markCompiledQuery(query.compile(buildAst()))
+
+  /** Executes the current update query. */
+  const execute = async () => runWrite(query, executor, handle, mapper, buildAst())
+  const { executeTakeFirst, executeTakeFirstOrThrow } = writeResultTerminals(
+    execute,
+    returning,
+    'update',
+  )
+
+  /** Creates a new builder with patched query state while preserving unchanged clauses. */
+  const next = (changes: Partial<Parameters<typeof createUpdateBuilder<THandle>>[0]>) =>
+    createUpdateBuilder({ ...captured, ...changes })
+
+  return {
+    ...createWriteFilters(where, next),
+    ...createWriteReturning(next),
+    compile,
+    execute: execute as never,
+    executeTakeFirst: executeTakeFirst,
+    executeTakeFirstOrThrow: executeTakeFirstOrThrow,
+  }
+}
+
+/**
+ * Builds a delete AST after enforcing explicit full-table permission or a filter.
+ *
+ * @param options - Configuration and dependencies for this operation.
+ * @param query - Resolved query compilation and relation-member lookup operations.
+ *
+ * @returns A delete AST after enforcing explicit full-table permission or a filter.
+ */
+function buildDeleteAst<THandle extends TableHandle>(
+  options: DeleteBuilderOptions<THandle>,
+  query: DialectQueryResolution,
+): DeleteAst {
+  const { handle, mapper, where, allowAll, returning } = options
+  const info = handle.getTableMetadata()
+  recordQueryRelation(info.relation, handle)
+
+  if (where && allowAll) {
+    throw new QueryError({
+      message: `delete from "${info.name}" cannot combine where(...) and .all()`,
+    })
+  }
+
+  if (!where && !allowAll) {
+    throw new QueryError({
+      message: `delete from "${info.name}" requires where(...) or .all()`,
+    })
+  }
+
+  return {
+    kind: 'delete',
+    relation: info.relation,
+    ...(where ? prepareWriteScope(query, handle, mapper, options.executor, where) : {}),
+    allowAll,
+    ...(returning ? { returning } : {}),
+  }
+}
+
+/**
+ * Creates a delete builder for removing rows from a table.
+ *
+ * @example
+ *   const builder = createDeleteBuilder({
+ *     handle: User,
+ *     dialect,
+ *     executor,
+ *     where: cmp('id', 'eq', 1),
+ *     allowAll: false,
+ *     returning: { kind: 'all' },
+ *   })
+ *   const deleted = await builder.execute()
+ *
+ * @param options - Builder configuration including handle, dialect, executor, where, and
+ *   returning.
+ *
+ * @returns Delete builder with `where`, `all`, `returning`, `compile`, and `execute`
+ *   methods.
+ */
+function createDeleteBuilder<THandle extends TableHandle>(
+  options: DeleteBuilderOptions<THandle>,
+): DeleteBuilder<THandle, unknown> {
+  const { handle, dialect, executor, mapper, where, allowAll, returning } = options
+  const query = options.query ?? dialect.query.resolve([handle])
+  const captured = {
+    handle,
+    dialect,
+    query,
+    executor,
+    mapper,
+    where,
+    allowAll,
+    returning,
+  }
+
+  /** Builds the delete AST. */
+  const buildAst = () =>
+    buildDeleteAst(
+      { handle, dialect, executor, mapper, where, allowAll, returning },
+      query,
+    )
+
+  /** Compiles the current delete query. */
+  const compile = () => markCompiledQuery(query.compile(buildAst()))
+
+  /** Executes the current delete query. */
+  const execute = async () => runWrite(query, executor, handle, mapper, buildAst())
+  const { executeTakeFirst, executeTakeFirstOrThrow } = writeResultTerminals(
+    execute,
+    returning,
+    'delete',
+  )
+
+  /** Creates a new builder with patched query state while preserving unchanged clauses. */
+  const next = (changes: Partial<Parameters<typeof createDeleteBuilder<THandle>>[0]>) =>
+    createDeleteBuilder({ ...captured, ...changes })
+
+  return {
+    ...createWriteFilters(where, next),
+    ...createWriteReturning(next),
+    compile,
+    execute: execute as never,
+    executeTakeFirst: executeTakeFirst,
+    executeTakeFirstOrThrow: executeTakeFirstOrThrow,
+  }
 }
 
 /**
@@ -3753,6 +3502,267 @@ function selectCursorTerminals(context: CompoundContext, build: () => SelectAst)
     (signal) => open(signal),
     (signal) => open(signal, true),
   )
+}
+
+/** Retains operand clauses while assigning subsequent clauses to the new compound. */
+function createCompoundBuilder(
+  setOperations: typeof createSetOperations,
+  context: CompoundContext,
+  operator: SetOperator,
+  left: SelectAst,
+  right: SelectAst,
+  clauses: Pick<SelectAst, 'orderBy' | 'limit' | 'offset'> = {},
+): CompoundSelectBuilder<unknown> {
+  const build = (): SelectAst => {
+    const node: SelectAst = {
+      kind: 'select',
+      relation: left.relation,
+      selection: left.selection,
+      // Preserve the output scope when a consumer expands authored wildcards.
+      ...(left.joins?.length ? { joins: left.joins } : {}),
+      ...clauses,
+    }
+
+    authoredCompounds.set(node, { ...context, operator, left, right })
+    return node
+  }
+
+  const next = (patch: typeof clauses) =>
+    createCompoundBuilder(setOperations, context, operator, left, right, {
+      ...clauses,
+      ...patch,
+    })
+
+  const compile = () =>
+    markCompiledQuery(context.query.compile(prepareStatement(build(), context.executor)))
+
+  const execute = () => executeCompound(context, build())
+
+  const builder: CompoundSelectBuilder<unknown> = {
+    ...setOperations(build, context),
+    ...selectCursorTerminals(context, build),
+    orderBy(column, direction = 'asc', nulls) {
+      return next({
+        orderBy: [
+          ...(clauses.orderBy ?? []),
+          { column, direction, ...(nulls === undefined ? {} : { nulls }) },
+        ],
+      })
+    },
+    limit: (limit) => next({ limit }),
+    offset: (offset) => next({ offset }),
+    compile,
+    execute: execute as never,
+    executeTakeFirst: async () => (await execute())[0],
+    executeTakeFirstOrThrow: () => takeFirstSelectRow(execute),
+  }
+
+  selectDefinitions.set(builder, { owner: context.executor, build })
+  return builder
+}
+
+/** Creates immutable set methods using the operands' private owner registrations. */
+function createSetOperations(
+  build: () => SelectAst,
+  context: CompoundContext,
+): SetOperations<unknown, readonly unknown[]> {
+  const combine = (operator: SetOperator, other: object) => {
+    const definition = selectDefinitions.get(other)
+
+    if (!definition)
+      throw new QueryError({ message: 'Set operand requires a select builder' })
+
+    if (definition.owner !== context.executor)
+      throw new QueryError({ message: 'Set operands must share the same client scope' })
+
+    return createCompoundBuilder(
+      createSetOperations,
+      context,
+      operator,
+      build(),
+      definition.build(),
+    )
+  }
+
+  return {
+    union: (other) => combine('union', other) as never,
+    unionAll: (other) => combine('union all', other) as never,
+    intersect: (other) => combine('intersect', other) as never,
+    except: (other) => combine('except', other),
+  }
+}
+
+/**
+ * Creates a select builder from an initial state.
+ *
+ * @example
+ *   const builder = createSelectBuilder({ ...options, state: emptySelectState() })
+ *
+ * @param options - Table, resolved query operations, dialect, executor, mapper, and
+ *   select state.
+ *
+ * @returns Select builder with chaining methods and execution
+ */
+// oxlint-disable-next-line max-lines-per-function -- JSDoc examples increase the line count without adding executable statements.
+function createSelectBuilder<THandle extends ReadSource>(
+  options: SelectBuilderOptions<THandle>,
+): SelectBuilder<THandle, unknown> {
+  const { handle, dialect, query, executor, mapper, state } = options
+
+  /**
+   * Returns a select builder with patched state.
+   *
+   * @example
+   *   next({ limit: 10 })
+   *
+   * @param patch - State values to replace.
+   *
+   * @returns A fresh builder with the requested state changes.
+   */
+  const next = (patch: Partial<SelectState>) =>
+    createSelectBuilder({
+      handle,
+      dialect,
+      query,
+      executor,
+      mapper,
+      state: patchSelectState(state, patch),
+    })
+
+  /**
+   * Compiles a fresh prepared select without executing it.
+   *
+   * @example
+   *   const compiled = compile()
+   *
+   * @returns An immutable SQL and parameter snapshot with output-name metadata.
+   */
+  const compile = () =>
+    markCompiledQuery(
+      query.compile(prepareStatement(buildSelectQuery(options), options.executor)),
+    )
+
+  /**
+   * Executes the select with output-name restoration and source value mapping.
+   *
+   * @example
+   *   const rows = await execute()
+   *
+   * @returns The selected application rows.
+   */
+  const execute = () => executeSelect(options)
+
+  /**
+   * Executes the select and returns its first row when one exists.
+   *
+   * @example
+   *   const first = await executeTakeFirst()
+   *
+   * @returns The first mapped row, or undefined for an empty result.
+   */
+  const executeTakeFirst = async () => {
+    const rows = await execute()
+    return rows[0]
+  }
+
+  /**
+   * Executes the select and rejects an empty result.
+   *
+   * @example
+   *   const first = await executeTakeFirstOrThrow()
+   *
+   * @returns The first mapped row.
+   *
+   * @throws QueryError when no row exists.
+   */
+  const executeTakeFirstOrThrow = () => takeFirstSelectRow(execute)
+
+  const builder = {
+    ...selectCursorTerminals(options, () => buildSelectQuery(options)),
+    ...(createSetOperations(() => buildSelectQuery(options), options) as SetOperations<
+      unknown,
+      WildcardProjection<InferSelect<THandle>>
+    >),
+    ...createSelectSelection(state, next),
+    ...createSelectFilters(state, next),
+    ...createSelectBoundaries(state, next),
+    ...createSelectPagination(state, next),
+    ...createSelectGrouping(state, next),
+    ...createSelectJoins(handle, query, state, next),
+    compile,
+    execute: execute as never,
+    executeNested: (projection) => executeNestedSelect(options, projection) as never,
+    executeTakeFirst: executeTakeFirst as never,
+    executeTakeFirstOrThrow: executeTakeFirstOrThrow as never,
+  } satisfies SelectBuilder<THandle, unknown>
+
+  selectDefinitions.set(builder, {
+    owner: executor,
+    build: () => buildSelectQuery(options),
+  })
+
+  return builder
+}
+
+/**
+ * Creates a table-scoped query builder (select + insert/update/delete).
+ *
+ * @example
+ *   const builder = createTableBuilder({ handle: User, dialect, executor, mapper })
+ *   const users = await builder.execute()
+ *
+ * @param options - Builder configuration including handle, dialect, executor, and
+ *   optional mapper.
+ *
+ * @returns Query builder with `selectAll`, `select`, `where`, `compile`, and `execute`
+ *   methods.
+ */
+function createTableBuilder<THandle extends ReadSource>(
+  options: TableBuilderOptions<THandle>,
+): QueryBuilder<THandle> {
+  const { handle, dialect, executor, mapper } = options
+  const query =
+    options.query ?? dialect.query.resolve(isTableHandle(handle) ? [handle] : [])
+
+  /** Creates a select builder rooted at the table. */
+  const rootSelect = () =>
+    createSelectBuilder({
+      handle,
+      dialect,
+      query,
+      executor,
+      mapper,
+      state: emptySelectState(),
+    })
+
+  // Default path: select * with no filters (terminals on QueryBuilder)
+  const defaultSelect = rootSelect() as SelectBuilder<THandle, InferSelect<THandle>>
+
+  const builder = {
+    union: ((other: object) => defaultSelect.union(other as never)) as never,
+    unionAll: ((other: object) => defaultSelect.unionAll(other as never)) as never,
+    intersect: ((other: object) => defaultSelect.intersect(other as never)) as never,
+    except: ((other: object) => defaultSelect.except(other as never)) as never,
+    /** Compiles the default select query. */
+    compile: () => defaultSelect.compile(),
+    stream: defaultSelect.stream.bind(defaultSelect),
+    batches: defaultSelect.batches.bind(defaultSelect),
+    withCursor: defaultSelect.withCursor.bind(defaultSelect),
+    /** Executes the default select query. */
+    execute: () => defaultSelect.execute() as Promise<InferSelect<THandle>[]>,
+    executeNested: <const T extends NestedProjection>(projection: T) =>
+      defaultSelect.executeNested(projection),
+    /** Executes the default select and returns its first row. */
+    executeTakeFirst: () => defaultSelect.executeTakeFirst(),
+    /** Executes the default select and requires a row. */
+    executeTakeFirstOrThrow: () => defaultSelect.executeTakeFirstOrThrow(),
+    ...createTableSelection(rootSelect),
+    ...createTableJoins(rootSelect),
+    ...createTablePagination(rootSelect),
+  }
+
+  selectDefinitions.set(builder, selectDefinitions.get(defaultSelect)!)
+  return builder
 }
 
 export type { CompiledQuery } from './compiled'

@@ -100,45 +100,6 @@ function findPostgresQueryColumnMatches(
   )
 }
 
-/** Creates one coherent PostgreSQL Query resolution for a client registry. */
-function resolvePostgresQuery(
-  handles: readonly TableHandle[],
-  options?: DialectQueryResolveOptions,
-): DialectQueryResolution {
-  const registered = [...handles]
-  const requirements = new Map<string, SessionRequirement>()
-  const resolveRelation = createPostgresQueryRelationResolver(
-    options?.registrationDefault,
-  )
-
-  return Object.freeze({
-    /** Compiles the current query or command into SQL and ordered bound parameters. */
-    compile: (node: Parameters<typeof compilePostgresQuery>[0]) =>
-      compileResolvedPostgresQuery(node, resolveRelation, requirements),
-    /** Finds handles matching the authored relation under query rules. */
-    findRelationMatches(
-      relation: RelationIdentityInput,
-      candidates?: readonly TableHandle[],
-    ) {
-      return findPostgresQueryRelationMatches(
-        candidates ?? registered,
-        relation,
-        resolveRelation,
-      ).map(({ handle, requirement }) => {
-        if (
-          candidates === undefined &&
-          (requirement.database !== undefined || requirement.schema !== undefined)
-        ) {
-          requirements.set(JSON.stringify(requirement), requirement)
-        }
-
-        return handle
-      })
-    },
-    findColumnMatches: findPostgresQueryColumnMatches,
-  })
-}
-
 /**
  * Compiles a query and attaches identity requirements collected during relation
  * resolution.
@@ -189,6 +150,45 @@ function compileResolvedPostgresQuery(
       }
     },
   }
+}
+
+/** Creates one coherent PostgreSQL Query resolution for a client registry. */
+function resolvePostgresQuery(
+  handles: readonly TableHandle[],
+  options?: DialectQueryResolveOptions,
+): DialectQueryResolution {
+  const registered = [...handles]
+  const requirements = new Map<string, SessionRequirement>()
+  const resolveRelation = createPostgresQueryRelationResolver(
+    options?.registrationDefault,
+  )
+
+  return Object.freeze({
+    /** Compiles the current query or command into SQL and ordered bound parameters. */
+    compile: (node: Parameters<typeof compilePostgresQuery>[0]) =>
+      compileResolvedPostgresQuery(node, resolveRelation, requirements),
+    /** Finds handles matching the authored relation under query rules. */
+    findRelationMatches(
+      relation: RelationIdentityInput,
+      candidates?: readonly TableHandle[],
+    ) {
+      return findPostgresQueryRelationMatches(
+        candidates ?? registered,
+        relation,
+        resolveRelation,
+      ).map(({ handle, requirement }) => {
+        if (
+          candidates === undefined &&
+          (requirement.database !== undefined || requirement.schema !== undefined)
+        ) {
+          requirements.set(JSON.stringify(requirement), requirement)
+        }
+
+        return handle
+      })
+    },
+    findColumnMatches: findPostgresQueryColumnMatches,
+  })
 }
 
 export { resolvePostgresQuery }

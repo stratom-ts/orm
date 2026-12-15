@@ -248,9 +248,14 @@ function compilePostgresAlteration(node: PostgresAlteration): CompiledQuery {
       }
     }
     case 'set_not_null':
-      return compileNullabilityAlteration(node)
-    case 'drop_not_null':
-      return compileNullabilityAlteration(node)
+    case 'drop_not_null': {
+      const tableSql = qualifyPostgresTable(node.schema, node.table)
+      const action = node.kind === 'set_not_null' ? 'set' : 'drop'
+      return {
+        sql: `alter table ${tableSql} alter column ${quoteIdentifier(node.column)} ${action} not null`,
+        params: [],
+      }
+    }
     case 'drop_column': {
       const tableSql = qualifyPostgresTable(node.schema, node.table)
       return {
@@ -333,38 +338,5 @@ type PostgresAlteration = Extract<
       | 'drop_index'
   }
 >
-
-/**
- * Compiles the requested SET NOT NULL or DROP NOT NULL alteration.
- *
- * @param node - AST node or dependency-graph node being processed.
- *
- * @returns Compiled SQL and bound values in emitted order.
- */
-function compileNullabilityAlteration(
-  node: Extract<
-    PostgresAlteration,
-    { kind: 'set_not_null' | 'drop_not_null' | 'drop_column' }
-  >,
-): CompiledQuery {
-  if (node.kind === 'drop_column') return compilePostgresAlteration(node)
-
-  switch (node.kind) {
-    case 'set_not_null': {
-      const tableSql = qualifyPostgresTable(node.schema, node.table)
-      return {
-        sql: `alter table ${tableSql} alter column ${quoteIdentifier(node.column)} set not null`,
-        params: [],
-      }
-    }
-    case 'drop_not_null': {
-      const tableSql = qualifyPostgresTable(node.schema, node.table)
-      return {
-        sql: `alter table ${tableSql} alter column ${quoteIdentifier(node.column)} drop not null`,
-        params: [],
-      }
-    }
-  }
-}
 
 export { compilePostgresDdl }

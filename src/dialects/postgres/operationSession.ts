@@ -151,6 +151,20 @@ function asNativePostgresClient(value: unknown): NativePostgresClient {
   return client
 }
 
+/** Classifies a native provider command without enclosing identity checks. */
+async function queryNativeSql(
+  client: NativePostgresClient,
+  sql: string,
+  dialectId: string,
+  operation = 'database session SQL execution',
+): Promise<NativePostgresResult> {
+  try {
+    return await client.query(sql)
+  } catch (cause) {
+    throw driverError(cause, dialectId, sql, postgresClassifyDriverError, operation)
+  }
+}
+
 /**
  * Reads and verifies a native PostgreSQL session identity.
  *
@@ -200,20 +214,6 @@ async function readIdentity(
       ]),
     }),
   })
-}
-
-/** Classifies a native provider command without enclosing identity checks. */
-async function queryNativeSql(
-  client: NativePostgresClient,
-  sql: string,
-  dialectId: string,
-  operation = 'database session SQL execution',
-): Promise<NativePostgresResult> {
-  try {
-    return await client.query(sql)
-  } catch (cause) {
-    throw driverError(cause, dialectId, sql, postgresClassifyDriverError, operation)
-  }
 }
 
 /**
@@ -525,40 +525,6 @@ function createNativeOperationSession(
 }
 
 /**
- * Creates the exact operation-session provider for db0 0.4.0's PostgreSQL
- * connector, whose `getInstance()` is one lazily connected native `pg.Client`.
- *
- * @example
- *   const provider = createDb0PostgresOperationSessionProvider(connector)
- *
- * @param connector - Db0 PostgreSQL connector.
- */
-function createDb0PostgresOperationSessionProvider(
-  connector: Connector,
-  dialectId = 'postgresql',
-): OperationSessionProvider {
-  assertDb0PostgresConnector(connector)
-
-  /** Disposes the connector while normalizing synchronous failures to rejections. */
-  const dispose = () => disposeConnector(connector)
-
-  const state: NativeProviderState = {
-    leased: false,
-    closed: false,
-    closePromise: undefined,
-    activeLease: undefined,
-  }
-
-  return {
-    nativeTransactions: true,
-    /** Opens an exclusive physical-session lease. */
-    open: () => openNativeLease(state, connector, dispose, dialectId),
-    /** Closes owned resources after active work has settled. */
-    close: () => closeNativeProvider(state, dispose),
-  }
-}
-
-/**
  * Requires the connector capabilities needed for exact native PostgreSQL session
  * ownership.
  *
@@ -608,6 +574,50 @@ type NativeProviderState = {
   closed: boolean
   closePromise: Promise<void> | undefined
   activeLease: Promise<void> | undefined
+}
+
+/**
+ * Captures native session identity and disposes leases whose identity cannot be verified.
+ *
+ * @param connector - Connector that owns native connection resources.
+ * @param dispose - Callback that closes the connector and retains disposal failures.
+ * @param state - Shared mutable state that preserves progress and cleanup outcomes across
+ *   calls.
+ * @param finishLease - Callback that resolves the active lease after release completes.
+ *
+ * @returns Verified native identity, with unverifiable leases disposed before rejection.
+ */
+async function readNativeLeaseIdentity(
+  connector: Connector,
+  dispose: () => Promise<void>,
+  state: NativeProviderState,
+  finishLease: () => void,
+  dialectId: string,
+) {
+  let client: NativePostgresClient
+  let identity: OperationSessionIdentity
+
+  try {
+    const instance: unknown = await connector.getInstance()
+    client = asNativePostgresClient(instance)
+    assertReusableNativeClient(client)
+    identity = await readIdentity(client, dialectId)
+  } catch (cause) {
+    let failure = cause
+    try {
+      await dispose()
+    } catch (cleanup) {
+      failure = withOperationCleanupFailure(cause, cleanup)
+    } finally {
+      state.leased = false
+      state.activeLease = undefined
+      finishLease()
+    }
+
+    throw failure
+  }
+
+  return { client, identity }
 }
 
 /**
@@ -661,50 +671,6 @@ async function openNativeLease(
 }
 
 /**
- * Captures native session identity and disposes leases whose identity cannot be verified.
- *
- * @param connector - Connector that owns native connection resources.
- * @param dispose - Callback that closes the connector and retains disposal failures.
- * @param state - Shared mutable state that preserves progress and cleanup outcomes across
- *   calls.
- * @param finishLease - Callback that resolves the active lease after release completes.
- *
- * @returns Verified native identity, with unverifiable leases disposed before rejection.
- */
-async function readNativeLeaseIdentity(
-  connector: Connector,
-  dispose: () => Promise<void>,
-  state: NativeProviderState,
-  finishLease: () => void,
-  dialectId: string,
-) {
-  let client: NativePostgresClient
-  let identity: OperationSessionIdentity
-
-  try {
-    const instance: unknown = await connector.getInstance()
-    client = asNativePostgresClient(instance)
-    assertReusableNativeClient(client)
-    identity = await readIdentity(client, dialectId)
-  } catch (cause) {
-    let failure = cause
-    try {
-      await dispose()
-    } catch (cleanup) {
-      failure = withOperationCleanupFailure(cause, cleanup)
-    } finally {
-      state.leased = false
-      state.activeLease = undefined
-      finishLease()
-    }
-
-    throw failure
-  }
-
-  return { client, identity }
-}
-
-/**
  * Closes the provider after any active lease finishes.
  *
  * @example
@@ -723,6 +689,40 @@ function closeNativeProvider(
     throw cause
   })
   return state.closePromise
+}
+
+/**
+ * Creates the exact operation-session provider for db0 0.4.0's PostgreSQL
+ * connector, whose `getInstance()` is one lazily connected native `pg.Client`.
+ *
+ * @example
+ *   const provider = createDb0PostgresOperationSessionProvider(connector)
+ *
+ * @param connector - Db0 PostgreSQL connector.
+ */
+function createDb0PostgresOperationSessionProvider(
+  connector: Connector,
+  dialectId = 'postgresql',
+): OperationSessionProvider {
+  assertDb0PostgresConnector(connector)
+
+  /** Disposes the connector while normalizing synchronous failures to rejections. */
+  const dispose = () => disposeConnector(connector)
+
+  const state: NativeProviderState = {
+    leased: false,
+    closed: false,
+    closePromise: undefined,
+    activeLease: undefined,
+  }
+
+  return {
+    nativeTransactions: true,
+    /** Opens an exclusive physical-session lease. */
+    open: () => openNativeLease(state, connector, dispose, dialectId),
+    /** Closes owned resources after active work has settled. */
+    close: () => closeNativeProvider(state, dispose),
+  }
 }
 
 export {

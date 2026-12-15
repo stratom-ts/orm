@@ -79,31 +79,20 @@ function inferSqliteLiteralType(literal: unknown): SqlDataType {
   throw new SchemaError({ message: 'cannot infer a SQLite column type for this literal' })
 }
 
-/** Infers a SQLite declared type from semantic storage evidence. */
-function inferSqliteColumnTypeFromFacts(facts: StorageFacts): SqlDataType {
-  const inferred = inferEffectiveSqliteType(facts)
+function inferSqliteNumberOutputType(facts: StorageFacts): SqlDataType {
+  const { minValue, maxValue, isInteger, isSafeInteger } = facts.numberConstraints
 
-  if (inferred) return inferred
+  if (isSafeInteger || isInteger) return 'INTEGER'
 
-  const detail =
-    facts.outputState === 'unresolved'
-      ? 'an unresolved transformation'
-      : 'the registered schema'
+  if (
+    (minValue !== undefined && !Number.isFinite(minValue)) ||
+    (maxValue !== undefined && !Number.isFinite(maxValue))
+  )
+    throw new SchemaError({
+      message: 'cannot infer a SQLite column type for non-finite number bounds',
+    })
 
-  throw new SchemaError({
-    message: `cannot infer a SQLite column type for ${detail}; specify it explicitly with column({ physicalType: { sqlite: ... } })`,
-  })
-}
-
-function inferEffectiveSqliteType(facts: StorageFacts): SqlDataType | undefined {
-  if (facts.composite) return inferSqliteCompositeType(facts)
-
-  if (facts.finiteEvidence === 'singleton')
-    return inferSqliteLiteralType(facts.singletonValue)
-
-  if (facts.finiteEvidence === 'choice') return inferSqliteChoiceType(facts)
-
-  return selectOutputType(facts, 'storage')
+  return 'REAL'
 }
 
 /**
@@ -135,23 +124,43 @@ function selectOutputType(
   }
 }
 
-function inferSqliteNumberOutputType(facts: StorageFacts): SqlDataType {
-  const { minValue, maxValue, isInteger, isSafeInteger } = facts.numberConstraints
-
-  if (isSafeInteger || isInteger) return 'INTEGER'
-
-  if (
-    (minValue !== undefined && !Number.isFinite(minValue)) ||
-    (maxValue !== undefined && !Number.isFinite(maxValue))
-  )
-    throw new SchemaError({
-      message: 'cannot infer a SQLite column type for non-finite number bounds',
-    })
-
-  return 'REAL'
+function unsupportedCompositeType(type: string): never {
+  throw new SchemaError({
+    message: `cannot infer SQLite storage for incompatible ${type} branches; provide explicit physical type and parameter and result mappings`,
+  })
 }
 
-function inferSqliteCompositeType(facts: StorageFacts): SqlDataType {
+function withNumberFacts(branch: StorageFacts, facts: StorageFacts): StorageFacts {
+  return {
+    ...branch,
+    numberConstraints: {
+      ...branch.numberConstraints,
+      ...(facts.numberConstraints.minValue === undefined
+        ? {}
+        : {
+            minValue: Math.max(
+              branch.numberConstraints.minValue ?? -Infinity,
+              facts.numberConstraints.minValue,
+            ),
+          }),
+      ...(facts.numberConstraints.maxValue === undefined
+        ? {}
+        : {
+            maxValue: Math.min(
+              branch.numberConstraints.maxValue ?? Infinity,
+              facts.numberConstraints.maxValue,
+            ),
+          }),
+      ...(facts.numberConstraints.isInteger ? { isInteger: true } : {}),
+      ...(facts.numberConstraints.isSafeInteger ? { isSafeInteger: true } : {}),
+    },
+  }
+}
+
+function inferSqliteCompositeType(
+  facts: StorageFacts,
+  inferBranch: (branch: StorageFacts) => SqlDataType | undefined,
+): SqlDataType {
   const composite = facts.composite!
   const branches = composite.branches.filter((branch) => !branch.nullOnly)
   const kind = facts.outputKind
@@ -171,33 +180,10 @@ function inferSqliteCompositeType(facts: StorageFacts): SqlDataType {
 
   const numericBranches =
     kind === 'number'
-      ? branches.map((branch) => ({
-          ...branch,
-          numberConstraints: {
-            ...branch.numberConstraints,
-            ...(facts.numberConstraints.minValue === undefined
-              ? {}
-              : {
-                  minValue: Math.max(
-                    branch.numberConstraints.minValue ?? -Infinity,
-                    facts.numberConstraints.minValue,
-                  ),
-                }),
-            ...(facts.numberConstraints.maxValue === undefined
-              ? {}
-              : {
-                  maxValue: Math.min(
-                    branch.numberConstraints.maxValue ?? Infinity,
-                    facts.numberConstraints.maxValue,
-                  ),
-                }),
-            ...(facts.numberConstraints.isInteger ? { isInteger: true } : {}),
-            ...(facts.numberConstraints.isSafeInteger ? { isSafeInteger: true } : {}),
-          },
-        }))
+      ? branches.map((branch) => withNumberFacts(branch, facts))
       : branches
 
-  const types = numericBranches.map((branch) => inferEffectiveSqliteType(branch))
+  const types = numericBranches.map(inferBranch)
 
   if (types.some((type) => !type)) return unsupportedCompositeType(composite.kind)
   if (types.every((type) => type === types[0])) return types[0]!
@@ -208,9 +194,30 @@ function inferSqliteCompositeType(facts: StorageFacts): SqlDataType {
   return unsupportedCompositeType(composite.kind)
 }
 
-function unsupportedCompositeType(type: string): never {
+function inferEffectiveSqliteType(facts: StorageFacts): SqlDataType | undefined {
+  if (facts.composite) return inferSqliteCompositeType(facts, inferEffectiveSqliteType)
+
+  if (facts.finiteEvidence === 'singleton')
+    return inferSqliteLiteralType(facts.singletonValue)
+
+  if (facts.finiteEvidence === 'choice') return inferSqliteChoiceType(facts)
+
+  return selectOutputType(facts, 'storage')
+}
+
+/** Infers a SQLite declared type from semantic storage evidence. */
+function inferSqliteColumnTypeFromFacts(facts: StorageFacts): SqlDataType {
+  const inferred = inferEffectiveSqliteType(facts)
+
+  if (inferred) return inferred
+
+  const detail =
+    facts.outputState === 'unresolved'
+      ? 'an unresolved transformation'
+      : 'the registered schema'
+
   throw new SchemaError({
-    message: `cannot infer SQLite storage for incompatible ${type} branches; provide explicit physical type and parameter and result mappings`,
+    message: `cannot infer a SQLite column type for ${detail}; specify it explicitly with column({ physicalType: { sqlite: ... } })`,
   })
 }
 

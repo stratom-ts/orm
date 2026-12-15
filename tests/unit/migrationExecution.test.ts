@@ -126,6 +126,55 @@ describe('public migration execution and session cleanup', () => {
   })
 })
 
+/**
+ * Checks discarded sessions and retained rollback and advisory-lock cleanup evidence.
+ *
+ * @param error - Primary operation rejection, including primitive or undefined values.
+ * @param primary - Primary operation rejection that cleanup must preserve.
+ * @param rollbackFailure - Rejection injected into transaction rollback.
+ * @param unlockFailure - Rejection injected into advisory-lock release.
+ * @param controls - Mutable test observations and synchronization controls.
+ */
+function assertMigrationCleanupFailures(
+  error: unknown,
+  primary: Error,
+  rollbackFailure: Error,
+  unlockFailure: Error,
+  controls: {
+    provider: OperationSessionProvider
+    events: string[]
+    calls: { session: number; sql: string }[]
+    readonly openCount: number
+    readonly maxActiveCalls: number
+    readonly closeCount: number
+  },
+) {
+  expect(error).toMatchObject({
+    _tag: 'MigrationError',
+    cause: primary,
+    defect: true,
+    stage: 'ddl',
+    outcome: 'unknown',
+    cleanupFailures: [
+      { stage: 'rollback', cause: rollbackFailure },
+      { stage: 'unlock', cause: unlockFailure },
+    ],
+  })
+
+  expect(
+    controls.calls
+      .map(({ sql }) => {
+        if (/^rollback$/i.test(sql)) return 'rollback'
+        if (/pg_advisory_unlock/i.test(sql)) return 'unlock'
+
+        return undefined
+      })
+      .filter((phase) => phase !== undefined),
+  ).toEqual(['rollback', 'unlock'])
+
+  expect(controls.events).toContain('release-started:1:discard')
+}
+
 describe('public migration execution and session cleanup: discards a migration session when rollback and unlock cleanup fail', () => {
   it('should discard a migration session when rollback and unlock cleanup fail', async () => {
     const primary = new Error('primary DDL failure')
@@ -168,6 +217,48 @@ describe('public migration execution and session cleanup: discards a migration s
     await db.close()
   })
 })
+
+/**
+ * Checks that DDL failure remains primary when rollback cancellation also fails.
+ *
+ * @param error - Primary operation rejection, including primitive or undefined values.
+ * @param primary - Primary operation rejection that cleanup must preserve.
+ * @param cancellationFailure - Rejection injected into physical-query cancellation.
+ * @param controls - Mutable test observations and synchronization controls.
+ */
+function assertRollbackCancellationFailure(
+  error: unknown,
+  primary: Error,
+  cancellationFailure: Error,
+  controls: {
+    provider: OperationSessionProvider
+    events: string[]
+    calls: { session: number; sql: string }[]
+    readonly openCount: number
+    readonly maxActiveCalls: number
+    readonly closeCount: number
+  },
+) {
+  expect(error).toMatchObject({
+    _tag: 'MigrationError',
+    cause: primary,
+    defect: true,
+    stage: 'ddl',
+    outcome: 'unknown',
+    cleanupFailures: [
+      {
+        stage: 'rollback',
+        cause: expect.objectContaining({
+          message: 'Migration execution was aborted',
+        }) as unknown,
+      },
+      { stage: 'sessionCleanup', cause: cancellationFailure },
+    ],
+  })
+
+  expect(controls.events).toContain('cancel-requested:1')
+  expect(controls.events).toContain('release-started:1:discard')
+}
 
 describe('public migration execution and session cleanup: keeps a DDL failure primary when rollback cancellation also fails', () => {
   it('should forward runMigrations cancellation and keep a DDL failure primary when rollback cancellation also fails', async () => {
@@ -501,94 +592,3 @@ describe('public migration coordination failures: cancels the physical session w
     await db.close()
   })
 })
-
-/**
- * Checks that DDL failure remains primary when rollback cancellation also fails.
- *
- * @param error - Primary operation rejection, including primitive or undefined values.
- * @param primary - Primary operation rejection that cleanup must preserve.
- * @param cancellationFailure - Rejection injected into physical-query cancellation.
- * @param controls - Mutable test observations and synchronization controls.
- */
-function assertRollbackCancellationFailure(
-  error: unknown,
-  primary: Error,
-  cancellationFailure: Error,
-  controls: {
-    provider: OperationSessionProvider
-    events: string[]
-    calls: { session: number; sql: string }[]
-    readonly openCount: number
-    readonly maxActiveCalls: number
-    readonly closeCount: number
-  },
-) {
-  expect(error).toMatchObject({
-    _tag: 'MigrationError',
-    cause: primary,
-    defect: true,
-    stage: 'ddl',
-    outcome: 'unknown',
-    cleanupFailures: [
-      {
-        stage: 'rollback',
-        cause: expect.objectContaining({
-          message: 'Migration execution was aborted',
-        }) as unknown,
-      },
-      { stage: 'sessionCleanup', cause: cancellationFailure },
-    ],
-  })
-
-  expect(controls.events).toContain('cancel-requested:1')
-  expect(controls.events).toContain('release-started:1:discard')
-}
-
-/**
- * Checks discarded sessions and retained rollback and advisory-lock cleanup evidence.
- *
- * @param error - Primary operation rejection, including primitive or undefined values.
- * @param primary - Primary operation rejection that cleanup must preserve.
- * @param rollbackFailure - Rejection injected into transaction rollback.
- * @param unlockFailure - Rejection injected into advisory-lock release.
- * @param controls - Mutable test observations and synchronization controls.
- */
-function assertMigrationCleanupFailures(
-  error: unknown,
-  primary: Error,
-  rollbackFailure: Error,
-  unlockFailure: Error,
-  controls: {
-    provider: OperationSessionProvider
-    events: string[]
-    calls: { session: number; sql: string }[]
-    readonly openCount: number
-    readonly maxActiveCalls: number
-    readonly closeCount: number
-  },
-) {
-  expect(error).toMatchObject({
-    _tag: 'MigrationError',
-    cause: primary,
-    defect: true,
-    stage: 'ddl',
-    outcome: 'unknown',
-    cleanupFailures: [
-      { stage: 'rollback', cause: rollbackFailure },
-      { stage: 'unlock', cause: unlockFailure },
-    ],
-  })
-
-  expect(
-    controls.calls
-      .map(({ sql }) => {
-        if (/^rollback$/i.test(sql)) return 'rollback'
-        if (/pg_advisory_unlock/i.test(sql)) return 'unlock'
-
-        return undefined
-      })
-      .filter((phase) => phase !== undefined),
-  ).toEqual(['rollback', 'unlock'])
-
-  expect(controls.events).toContain('release-started:1:discard')
-}

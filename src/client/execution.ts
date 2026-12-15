@@ -12,43 +12,6 @@ import { openTransactionCursor } from './transactionCursor'
 import type { TransactionScope } from './transactionScope'
 import { runCursorScopeSql, scheduleTransactionScope } from './transactionScope'
 
-/** Owns root client execution and shutdown through the operation coordinator. */
-function createDatabaseLifecycle(
-  coordinator: OperationCoordinator,
-  dialect: Dialect,
-): { ensureOpen: () => void; rootExecutor: Executor; close: () => Promise<void> } {
-  let closed = false
-  let closePromise: Promise<void> | undefined
-
-  /** Asserts that the root database client remains open. */
-  const ensureOpen = () => {
-    if (closed) {
-      throw new QueryError({ message: 'Database has been closed' })
-    }
-  }
-
-  const rootExecutor = createRootExecutor(coordinator, ensureOpen, dialect)
-
-  /** Closes the root database client and its operation coordinator. */
-  const close = (): Promise<void> => {
-    if (coordinator.currentToken()) {
-      return Promise.reject(
-        new QueryError({
-          message:
-            'Cannot close the root database client inside an active operation callback',
-        }),
-      )
-    }
-
-    if (closePromise) return closePromise
-
-    closed = true
-    return (closePromise = coordinator.close())
-  }
-
-  return { ensureOpen, rootExecutor, close }
-}
-
 /** Rejects work after client closure or transaction-scope expiration. */
 function assertClientOpen(
   ensureOpen: () => void,
@@ -140,6 +103,43 @@ function createRootExecutor(
       }, options?.tracing)
     },
   }
+}
+
+/** Owns root client execution and shutdown through the operation coordinator. */
+function createDatabaseLifecycle(
+  coordinator: OperationCoordinator,
+  dialect: Dialect,
+): { ensureOpen: () => void; rootExecutor: Executor; close: () => Promise<void> } {
+  let closed = false
+  let closePromise: Promise<void> | undefined
+
+  /** Asserts that the root database client remains open. */
+  const ensureOpen = () => {
+    if (closed) {
+      throw new QueryError({ message: 'Database has been closed' })
+    }
+  }
+
+  const rootExecutor = createRootExecutor(coordinator, ensureOpen, dialect)
+
+  /** Closes the root database client and its operation coordinator. */
+  const close = (): Promise<void> => {
+    if (coordinator.currentToken()) {
+      return Promise.reject(
+        new QueryError({
+          message:
+            'Cannot close the root database client inside an active operation callback',
+        }),
+      )
+    }
+
+    if (closePromise) return closePromise
+
+    closed = true
+    return (closePromise = coordinator.close())
+  }
+
+  return { ensureOpen, rootExecutor, close }
 }
 
 /** Binds executor calls to the transaction queue when the client owns a scope. */

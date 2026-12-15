@@ -25,35 +25,6 @@ type TransactionClientContext = {
   ensureClientOpen: () => void
 }
 
-/** Runs the callback in a root transaction or a savepoint of the current scope. */
-async function runClientTransaction<T>(
-  context: TransactionClientContext,
-  transactionScope: TransactionScope | undefined,
-  fn: (scope: TransactionScope) => Promise<T>,
-  options?: TransactionOptions,
-): Promise<T> {
-  context.ensureClientOpen()
-
-  if (transactionScope) {
-    const ownershipError = transactionScopeOwnershipError(transactionScope)
-
-    if (ownershipError) throw ownershipError
-
-    if (options !== undefined) {
-      throw new QueryError({
-        message: 'Transaction options cannot be set inside a nested transaction',
-      })
-    }
-  }
-
-  const resolvedOptions = resolveTransactionOptions(options)
-  const callback = bindTransactionCallback(fn)
-
-  return transactionScope
-    ? runNestedTransaction(context, transactionScope, callback)
-    : runRootTransaction(context, callback, resolvedOptions)
-}
-
 /** Validates and copies caller-owned transaction options before work enters the queue. */
 function resolveTransactionOptions(options: unknown): TransactionOptions | undefined {
   if (options === undefined) return undefined
@@ -83,6 +54,35 @@ function resolveTransactionOptions(options: unknown): TransactionOptions | undef
     message:
       'Unsupported transaction options; use isolationLevel: serializable or behavior: immediate',
   })
+}
+
+/** Drains queued work and finalizes cursors before commit or savepoint release. */
+async function runTransactionCallback<T>(
+  scope: TransactionScope,
+  fn: (scope: TransactionScope) => Promise<T>,
+): Promise<T> {
+  const callback = await attempt(() => fn(scope))
+  return finishTransactionScope(scope, callback)
+}
+
+/** Runs a known session lifecycle command with context from its structured command. */
+async function runOperationCommand(
+  executor: Executor,
+  operations: DialectOperations,
+  command: OperationCommand,
+  dialectId: string,
+  tracing?: QueryTracing,
+): Promise<void> {
+  const compiled = operations.compile(command)
+
+  try {
+    await executor.run(compiled, { source: 'lifecycle', tracing })
+  } catch (cause) {
+    throw contextualOperationError(
+      cause,
+      operationCommandErrorMessage(dialectId, command),
+    )
+  }
 }
 
 /** Runs a root transaction and retains the callback failure during rollback. */
@@ -135,13 +135,46 @@ async function runRootTransaction<T>(
   }, tracing)
 }
 
-/** Drains queued work and finalizes cursors before commit or savepoint release. */
-async function runTransactionCallback<T>(
-  scope: TransactionScope,
-  fn: (scope: TransactionScope) => Promise<T>,
-): Promise<T> {
-  const callback = await attempt(() => fn(scope))
-  return finishTransactionScope(scope, callback)
+/** A failed savepoint command leaves the session unsafe for subsequent work. */
+async function executeSavepoint(
+  context: TransactionClientContext,
+  parent: TransactionScope,
+  kind: 'createSavepoint' | 'rollbackToSavepoint' | 'releaseSavepoint',
+  id: number,
+): Promise<void> {
+  const { dialect, tracing } = context
+  try {
+    await runOperationCommand(
+      parent.operation.executor,
+      dialect.operations,
+      { kind, id },
+      dialect.id,
+      tracing,
+    )
+  } catch (error) {
+    parent.context.poisoned = true
+    parent.operation.discard()
+    throw error
+  }
+}
+
+/** Preserve the callback failure even when savepoint cleanup fails. */
+async function rollbackNestedTransaction(
+  context: TransactionClientContext,
+  parent: TransactionScope,
+  savepointId: number,
+  callbackError: unknown,
+): Promise<never> {
+  if (parent.context.poisoned) throw callbackError
+
+  try {
+    await executeSavepoint(context, parent, 'rollbackToSavepoint', savepointId)
+    await executeSavepoint(context, parent, 'releaseSavepoint', savepointId)
+  } catch {
+    // executeSavepoint has already discarded the unusable session.
+  }
+
+  throw callbackError
 }
 
 /** Holds the parent queue slot until the savepoint is released or rolled back. */
@@ -166,66 +199,33 @@ async function runNestedTransaction<T>(
   })
 }
 
-/** Preserve the callback failure even when savepoint cleanup fails. */
-async function rollbackNestedTransaction(
+/** Runs the callback in a root transaction or a savepoint of the current scope. */
+async function runClientTransaction<T>(
   context: TransactionClientContext,
-  parent: TransactionScope,
-  savepointId: number,
-  callbackError: unknown,
-): Promise<never> {
-  if (parent.context.poisoned) throw callbackError
+  transactionScope: TransactionScope | undefined,
+  fn: (scope: TransactionScope) => Promise<T>,
+  options?: TransactionOptions,
+): Promise<T> {
+  context.ensureClientOpen()
 
-  try {
-    await executeSavepoint(context, parent, 'rollbackToSavepoint', savepointId)
-    await executeSavepoint(context, parent, 'releaseSavepoint', savepointId)
-  } catch {
-    // executeSavepoint has already discarded the unusable session.
+  if (transactionScope) {
+    const ownershipError = transactionScopeOwnershipError(transactionScope)
+
+    if (ownershipError) throw ownershipError
+
+    if (options !== undefined) {
+      throw new QueryError({
+        message: 'Transaction options cannot be set inside a nested transaction',
+      })
+    }
   }
 
-  throw callbackError
-}
+  const resolvedOptions = resolveTransactionOptions(options)
+  const callback = bindTransactionCallback(fn)
 
-/** A failed savepoint command leaves the session unsafe for subsequent work. */
-async function executeSavepoint(
-  context: TransactionClientContext,
-  parent: TransactionScope,
-  kind: 'createSavepoint' | 'rollbackToSavepoint' | 'releaseSavepoint',
-  id: number,
-): Promise<void> {
-  const { dialect, tracing } = context
-  try {
-    await runOperationCommand(
-      parent.operation.executor,
-      dialect.operations,
-      { kind, id },
-      dialect.id,
-      tracing,
-    )
-  } catch (error) {
-    parent.context.poisoned = true
-    parent.operation.discard()
-    throw error
-  }
-}
-
-/** Runs a known session lifecycle command with context from its structured command. */
-async function runOperationCommand(
-  executor: Executor,
-  operations: DialectOperations,
-  command: OperationCommand,
-  dialectId: string,
-  tracing?: QueryTracing,
-): Promise<void> {
-  const compiled = operations.compile(command)
-
-  try {
-    await executor.run(compiled, { source: 'lifecycle', tracing })
-  } catch (cause) {
-    throw contextualOperationError(
-      cause,
-      operationCommandErrorMessage(dialectId, command),
-    )
-  }
+  return transactionScope
+    ? runNestedTransaction(context, transactionScope, callback)
+    : runRootTransaction(context, callback, resolvedOptions)
 }
 
 export { runClientTransaction, runOperationCommand }

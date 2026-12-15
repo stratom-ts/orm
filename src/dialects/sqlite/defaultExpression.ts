@@ -47,25 +47,61 @@ const binaryOperator = /^(?:\|\||<<|>>|<=|>=|<>|!=|==|[=<>+*/%&|-])$/
 const token =
   /[ \t\r\n\f]*(x'(?:[\da-f]{2})*'|'(?:[^'\0]|'')*'|0x[\da-f]{1,16}(?![\w\u0080-\uffff])|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?![\w\u0080-\uffff])|[a-z_][a-z_\d]*|\|\||<<|>>|<=|>=|<>|!=|==|[(),=<>+*/%&|~-])/iy
 
-/** Proves the syntax and call signatures of a bounded constant-expression subset. */
-function isSqliteDefaultExpression(value: string): boolean {
-  const tokens: string[] = []
-  let offset = 0
+/** Bounds integer addition/subtraction by the sum of each literal's absolute magnitude. */
+function safeAdditiveIntegers(tokens: readonly string[]): boolean {
+  let magnitude = 0n
 
-  while (offset < value.length) {
-    if (/^[ \t\r\n\f]*(?:--|\/\*|\*\/)/.test(value.slice(offset))) return false
+  for (const value of tokens) {
+    if (/^[()+-]$/.test(value)) continue
+    if (!/^(?:\d+|0x[\da-f]+)$/i.test(value)) return false
 
-    token.lastIndex = offset
-    const match = token.exec(value)
-
-    if (!match || tokens.length === 256) return false
-
-    tokens.push(match[1])
-    offset = token.lastIndex
+    magnitude += BigInt(value)
   }
 
-  const parser = new DefaultParser(tokens)
-  return parser.expression(0) && parser.position === tokens.length
+  return magnitude < 9223372036854775808n
+}
+
+/** Checks that the first parentheses enclose the entire operand, rather than a prefix. */
+function enclosingParens(tokens: readonly string[]): boolean {
+  if (tokens[0] !== '(' || tokens.at(-1) !== ')') return false
+
+  let depth = 0
+
+  for (let index = 0; index < tokens.length; index++) {
+    if (tokens[index] === '(') depth++
+    if (tokens[index] === ')') depth--
+    if (depth === 0 && index < tokens.length - 1) return false
+  }
+
+  return depth === 0
+}
+
+/** Proves ABS cannot receive the overflowing minimum integer for a small operand subset. */
+function safeAbsOperand(tokens: readonly string[]): boolean {
+  if (safeAdditiveIntegers(tokens)) return true
+
+  let operand = tokens
+
+  while (operand.length > 1) {
+    if (/^[+-]$/.test(operand[0])) operand = operand.slice(1)
+    else if (enclosingParens(operand)) operand = operand.slice(1, -1)
+    else break
+  }
+
+  if (operand.length === 1) {
+    const literal = operand[0]
+    return isSqliteDefaultLiteral(literal) && !/^(?:\d+|0x[\da-f]+)$/i.test(literal)
+  }
+
+  if (!enclosingParens(operand.slice(1))) return false
+
+  const name = operand[0].toLowerCase()
+
+  if (name === 'cast') return /^(?:real|text|blob)$/i.test(operand.at(-2)!)
+
+  return /^(?:abs|char|date|datetime|hex|instr|julianday|length|lower|ltrim|printf|quote|replace|round|rtrim|sign|strftime|substr|substring|time|trim|unicode|upper)$/.test(
+    name,
+  )
 }
 
 /** Parses constant SQL without executing the database or accepting identifiers. */
@@ -149,61 +185,25 @@ class DefaultParser {
   }
 }
 
-/** Proves ABS cannot receive the overflowing minimum integer for a small operand subset. */
-function safeAbsOperand(tokens: readonly string[]): boolean {
-  if (safeAdditiveIntegers(tokens)) return true
+/** Proves the syntax and call signatures of a bounded constant-expression subset. */
+function isSqliteDefaultExpression(value: string): boolean {
+  const tokens: string[] = []
+  let offset = 0
 
-  let operand = tokens
+  while (offset < value.length) {
+    if (/^[ \t\r\n\f]*(?:--|\/\*|\*\/)/.test(value.slice(offset))) return false
 
-  while (operand.length > 1) {
-    if (/^[+-]$/.test(operand[0])) operand = operand.slice(1)
-    else if (enclosingParens(operand)) operand = operand.slice(1, -1)
-    else break
+    token.lastIndex = offset
+    const match = token.exec(value)
+
+    if (!match || tokens.length === 256) return false
+
+    tokens.push(match[1])
+    offset = token.lastIndex
   }
 
-  if (operand.length === 1) {
-    const literal = operand[0]
-    return isSqliteDefaultLiteral(literal) && !/^(?:\d+|0x[\da-f]+)$/i.test(literal)
-  }
-
-  if (!enclosingParens(operand.slice(1))) return false
-
-  const name = operand[0].toLowerCase()
-
-  if (name === 'cast') return /^(?:real|text|blob)$/i.test(operand.at(-2)!)
-
-  return /^(?:abs|char|date|datetime|hex|instr|julianday|length|lower|ltrim|printf|quote|replace|round|rtrim|sign|strftime|substr|substring|time|trim|unicode|upper)$/.test(
-    name,
-  )
-}
-
-/** Bounds integer addition/subtraction by the sum of each literal's absolute magnitude. */
-function safeAdditiveIntegers(tokens: readonly string[]): boolean {
-  let magnitude = 0n
-
-  for (const value of tokens) {
-    if (/^[()+-]$/.test(value)) continue
-    if (!/^(?:\d+|0x[\da-f]+)$/i.test(value)) return false
-
-    magnitude += BigInt(value)
-  }
-
-  return magnitude < 9223372036854775808n
-}
-
-/** Checks that the first parentheses enclose the entire operand, rather than a prefix. */
-function enclosingParens(tokens: readonly string[]): boolean {
-  if (tokens[0] !== '(' || tokens.at(-1) !== ')') return false
-
-  let depth = 0
-
-  for (let index = 0; index < tokens.length; index++) {
-    if (tokens[index] === '(') depth++
-    if (tokens[index] === ')') depth--
-    if (depth === 0 && index < tokens.length - 1) return false
-  }
-
-  return depth === 0
+  const parser = new DefaultParser(tokens)
+  return parser.expression(0) && parser.position === tokens.length
 }
 
 export { trimSqliteWhitespace, isSqliteDefaultLiteral, isSqliteDefaultExpression }

@@ -781,6 +781,31 @@ type RequestedTable = Readonly<{
 
 type RequireTable = (row: Row, query: string, index: number) => RequestedTable | undefined
 
+/**
+ * Decodes native relation options that affect catalog management.
+ *
+ * @param row - Current native catalog row, insert row, or result object.
+ * @param index - Zero-based row, column, or graph position used for ordering and
+ *   diagnostics.
+ *
+ * @returns Native relation options that affect catalog management.
+ */
+function readPostgresTableOptions(row: Row, index: number) {
+  const partitionKey = nullableStringAt(row, 'partition_key', 'relation', index)
+  const accessMethod = nullableStringAt(row, 'access_method', 'relation', index)
+  const tablespace = nullableStringAt(row, 'tablespace', 'relation', index)
+  const isPartition = booleanAt(row, 'is_partition', 'relation', index)
+  const partitionBound = nullableStringAt(row, 'partition_bound', 'relation', index)
+
+  if (isPartition && partitionBound === null) {
+    throw new InvariantError(
+      `Malformed PostgreSQL relation row ${index}: partition is missing its bound`,
+    )
+  }
+
+  return { partitionKey, accessMethod, tablespace, partitionBound }
+}
+
 /** Builds the mutable table shape used while catalog member rows are assembled. */
 function mutableTableForRelation(
   kind: CatalogRelation['kind'],
@@ -829,31 +854,6 @@ function mutableTableForRelation(
     ],
     opaqueObjects: [],
   }
-}
-
-/**
- * Decodes native relation options that affect catalog management.
- *
- * @param row - Current native catalog row, insert row, or result object.
- * @param index - Zero-based row, column, or graph position used for ordering and
- *   diagnostics.
- *
- * @returns Native relation options that affect catalog management.
- */
-function readPostgresTableOptions(row: Row, index: number) {
-  const partitionKey = nullableStringAt(row, 'partition_key', 'relation', index)
-  const accessMethod = nullableStringAt(row, 'access_method', 'relation', index)
-  const tablespace = nullableStringAt(row, 'tablespace', 'relation', index)
-  const isPartition = booleanAt(row, 'is_partition', 'relation', index)
-  const partitionBound = nullableStringAt(row, 'partition_bound', 'relation', index)
-
-  if (isPartition && partitionBound === null) {
-    throw new InvariantError(
-      `Malformed PostgreSQL relation row ${index}: partition is missing its bound`,
-    )
-  }
-
-  return { partitionKey, accessMethod, tablespace, partitionBound }
 }
 
 /** Creates the requested relation registry before member rows are attached. */
@@ -928,85 +928,6 @@ function constraintIsValid(row: Row, type: string, index: number): boolean {
   if (type !== 'p' && type !== 'u') return true
 
   return booleanAt(row, 'backing_index_is_valid', 'constraint', index)
-}
-
-/** Attaches primary, unique, foreign, and opaque constraints to requested tables. */
-function appendConstraints(
-  rows: unknown[],
-  requireTable: RequireTable,
-  identities: CanonicalRelationIdentityModule,
-  reservations: CatalogConstraintNameReservation[],
-): void {
-  for (let index = 0; index < rows.length; index++) {
-    const row = rowAt(rows[index], 'constraint', index)
-    const target = requireTable(row, 'constraint', index)
-
-    if (!target) continue
-
-    const type = stringAt(row, 'constraint_type', 'constraint', index)
-    const name = stringAt(row, 'constraint_name', 'constraint', index)
-    reservations.push({ relation: target.identity, name })
-    // PostgreSQL 18 records column NOT NULL declarations in pg_constraint too.
-    // Validated column nullability already carries this portable evidence, so
-    // retain the name reservation without duplicating the constraint as opaque.
-
-    if (type === 'n' && booleanAt(row, 'is_valid', 'constraint', index)) continue
-
-    appendDecodedConstraint(row, index, type, name, target, identities)
-  }
-}
-
-/**
- * Attaches a decoded primary, unique, foreign, or opaque constraint to its table.
- *
- * @param row - Current native catalog row, insert row, or result object.
- * @param index - Zero-based row, column, or graph position used for ordering and
- *   diagnostics.
- * @param type - Physical type spelling used to build storage evidence.
- * @param name - Physical identifier or dialect label used by this operation.
- * @param target - Identity or evidence required by the current reference or diagnostic.
- * @param identities - Canonical identity operations for the resolved namespace context.
- */
-function appendDecodedConstraint(
-  row: Row,
-  index: number,
-  type: string,
-  name: string,
-  target: Readonly<{ identity: CanonicalRelationIdentity; table: MutableTable }>,
-  identities: CanonicalRelationIdentityModule,
-) {
-  const { key, nativeDefinition } = decodeConstraintKey(row, index, type, name)
-
-  if (type === 'p' && target.table.primaryKey.state !== 'absent') {
-    throw new InvariantError(
-      `Duplicate PostgreSQL primary key for ${identities.format(target.identity)}`,
-    )
-  }
-
-  if (
-    type === 'f' &&
-    (typeof row.referenced_schema !== 'string' ||
-      typeof row.referenced_table !== 'string')
-  ) {
-    throw new InvariantError(
-      `PostgreSQL foreign key ${JSON.stringify(name)} on ${identities.format(target.identity)} is missing referenced relation metadata`,
-    )
-  }
-
-  if (type === 'p') {
-    target.table.primaryKey = present(key)
-  } else if (type === 'u') {
-    target.table.uniqueConstraints.push(key)
-  } else if (type === 'f') {
-    target.table.foreignKeys.push(decodePostgresForeignKey(row, index, identities, key))
-  } else {
-    target.table.opaqueObjects.push({
-      kind: 'constraint',
-      name: present(name),
-      nativeDefinition: present(nativeDefinition),
-      reason: `PostgreSQL constraint type ${JSON.stringify(type)} is not portable`,
-    })
-  }
 }
 
 /**
@@ -1115,22 +1036,6 @@ function columnGeneration(
   return absent
 }
 
-/** Attaches ordered column observations to requested tables. */
-function appendColumns(
-  rows: unknown[],
-  requireTable: RequireTable,
-  identities: CanonicalRelationIdentityModule,
-): void {
-  for (let index = 0; index < rows.length; index++) {
-    const row = rowAt(rows[index], 'column', index)
-    const target = requireTable(row, 'column', index)
-
-    if (!target) continue
-
-    target.table.columns.push(decodePostgresColumn(row, index, identities))
-  }
-}
-
 /** Builds the PostgreSQL constraint evidence query for the requested schemas. */
 function createConstraintQuery(scopeSchemas: readonly string[], version: number) {
   const constraintQuery = {
@@ -1139,51 +1044,6 @@ function createConstraintQuery(scopeSchemas: readonly string[], version: number)
   }
 
   return constraintQuery
-}
-
-/** Builds the queries for the requested PostgreSQL schemas. */
-function createCatalogQueries(scopeSchemas: readonly string[], version: number) {
-  const namespaceQuery = {
-    sql: POSTGRES_NAMESPACE_CATALOG_SQL,
-    params: [scopeSchemas],
-  }
-
-  const relationQuery = {
-    sql: POSTGRES_RELATION_CATALOG_SQL,
-    params: [scopeSchemas],
-  }
-
-  const columnQuery = {
-    sql: POSTGRES_COLUMN_CATALOG_SQL,
-    params: [scopeSchemas],
-  }
-
-  const constraintQuery = createConstraintQuery(scopeSchemas, version)
-
-  const indexQuery = {
-    sql: postgresIndexCatalogSql(version),
-    params: [scopeSchemas],
-  }
-
-  const opaqueQuery = {
-    sql: POSTGRES_OPAQUE_CATALOG_SQL,
-    params: [scopeSchemas],
-  }
-
-  const reservationQuery = {
-    sql: POSTGRES_RESERVATION_CATALOG_SQL,
-    params: [scopeSchemas],
-  }
-
-  return {
-    namespaceQuery,
-    relationQuery,
-    columnQuery,
-    constraintQuery,
-    indexQuery,
-    opaqueQuery,
-    reservationQuery,
-  }
 }
 
 /** Resolves the PostgreSQL session namespace, version, and catalog request. */
@@ -1231,123 +1091,6 @@ async function readCatalogContext(executor: CatalogExecutor, request: CatalogReq
 
   const resolvedRequest = resolveRequest(request, identities)
   return { version, versionNumber, namespaceContext, identities, resolvedRequest }
-}
-
-/** Reads catalog evidence twice and rejects changes in the requested scope. */
-async function readCatalogEvidence(
-  executor: CatalogExecutor,
-  queries: ReturnType<typeof createCatalogQueries>,
-  scopeNamespaces: readonly (readonly CanonicalNamespaceSegment[])[],
-  relationRequested: (identity: CanonicalRelationIdentity) => boolean,
-  identities: CanonicalRelationIdentityModule,
-) {
-  const rows = await readRawCatalogEvidence(executor, queries)
-  await verifyCatalogObservations({
-    executor,
-    queries,
-    rows,
-    identities,
-    scopeNamespaces,
-    relationRequested,
-  })
-
-  await assertRelationIdentityUnchanged(
-    executor,
-    queries.relationQuery,
-    rows.relationRows,
-    identities,
-    relationRequested,
-  )
-
-  return rows
-}
-
-/**
- * Rejects changes in requested namespaces and relation-member evidence between reads.
- *
- * @param input - Catalog observation verification inputs and shared accumulators.
- */
-async function verifyCatalogObservations(input: CatalogObservationVerification) {
-  const { executor, queries, rows, identities, scopeNamespaces, relationRequested } =
-    input
-
-  /** Filters and orders requested namespace observations for consistency comparison. */
-  const namespaceObservations = (rows: unknown[], query: string) =>
-    filterNamespaceObservations(rows, query, identities, scopeNamespaces)
-
-  /** Filters and orders requested relation observations for consistency comparison. */
-  const relationObservations = (rows: unknown[], query: string) =>
-    filterRelationObservations(rows, query, identities, relationRequested)
-
-  const checks: [
-    string,
-    unknown[],
-    ReturnType<typeof createCatalogQueries>['namespaceQuery'],
-    (rows: unknown[], query: string) => unknown[],
-  ][] = [
-    ['namespace', rows.namespaceRows, queries.namespaceQuery, namespaceObservations],
-    ['column', rows.columnRows, queries.columnQuery, relationObservations],
-    ['constraint', rows.constraintRows, queries.constraintQuery, relationObservations],
-    ['index', rows.indexRows, queries.indexQuery, relationObservations],
-    ['opaque object', rows.opaqueRows, queries.opaqueQuery, relationObservations],
-    [
-      'name reservation',
-      rows.reservationRows,
-      queries.reservationQuery,
-      namespaceObservations,
-    ],
-  ]
-
-  for (const [name, initial, query, filter] of checks)
-    assertObservationUnchanged(
-      name,
-      filter(initial, name),
-      filter(await executor.execute(query), name),
-    )
-}
-
-/** Builds ordered namespaces and relations from decoded catalog evidence. */
-function buildCatalogNamespaces(
-  namespaceRows: unknown[],
-  relationRows: unknown[],
-  relationRegistry: ReturnType<typeof createRelationRegistry>,
-  scopeNamespaces: readonly (readonly CanonicalNamespaceSegment[])[],
-  resolvedRequest: ResolvedCatalogRequest,
-  identities: CanonicalRelationIdentityModule,
-): CatalogNamespace[] {
-  const namespaces: CatalogNamespace[] = decodeCatalogNamespaces(
-    namespaceRows,
-    identities,
-    scopeNamespaces,
-    resolvedRequest,
-  )
-
-  const relationEntries: CatalogRelation[] = buildCatalogRelations(
-    relationRows,
-    identities,
-    relationRegistry,
-  )
-
-  for (const relation of relationEntries) {
-    const namespace = namespaces.find((candidate) =>
-      sameNamespace(candidate.identity, relation.identity.namespace),
-    )
-
-    if (!namespace) {
-      throw new MigrationError({
-        message: `PostgreSQL catalog changed during introspection: relation ${identities.format(relation.identity)} references a missing namespace`,
-        stage: 'introspection',
-        outcome: 'unchanged',
-        retryable: true,
-      })
-    }
-
-    ;(namespace.relations.items as CatalogRelation[]).push(relation)
-  }
-
-  namespaces.sort((left, right) => compareNamespaces(left.identity, right.identity))
-
-  return namespaces
 }
 
 /**
@@ -1402,51 +1145,6 @@ function decodeCatalogNamespaces(
   }
 
   return namespaces
-}
-
-/**
- * Orders decoded relations by canonical identity before namespace assembly.
- *
- * @param relationRows - Native relation observations before catalog assembly.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param relationRegistry - Decoded relations indexed by canonical identity.
- *
- * @returns Decoded relations by canonical identity before namespace assembly.
- */
-function buildCatalogRelations(
-  relationRows: unknown[],
-  identities: CanonicalRelationIdentityModule,
-  relationRegistry: CanonicalRelationRegistry<MutableRelation>,
-) {
-  const relationEntries: CatalogRelation[] = []
-
-  for (let index = 0; index < relationRows.length; index++) {
-    const row = rowAt(relationRows[index], 'relation', index)
-    const identity = identities.resolve(
-      relationInput(
-        stringAt(row, 'schema', 'relation', index),
-        stringAt(row, 'name', 'relation', index),
-      ),
-    )
-
-    const entry = relationRegistry.get(identity)
-
-    if (!entry) continue
-
-    let table: CatalogTable | undefined
-
-    if (entry.table) {
-      table = orderedCatalogTable(entry.table)
-    }
-
-    relationEntries.push({
-      ...entry.relation,
-      table: table === undefined ? absent : present(table),
-    })
-  }
-
-  relationEntries.sort((left, right) => identities.compare(left.identity, right.identity))
-  return relationEntries
 }
 
 /** Collects ordered physical names in the requested namespaces. */
@@ -1550,6 +1248,24 @@ function reserveHistoryNames(
   }
 }
 
+function excludeHistoryRelation(
+  snapshot: CatalogSnapshot,
+  target: CanonicalRelationIdentity,
+  identities: CanonicalRelationIdentityModule,
+): CatalogSnapshot {
+  const namespaces = snapshot.namespaces.items.map((entry) => ({
+    ...entry,
+    relations: {
+      ...entry.relations,
+      items: entry.relations.items.filter(
+        ({ identity }) => !identities.equals(identity, target),
+      ),
+    },
+  }))
+
+  return { ...snapshot, namespaces: { ...snapshot.namespaces, items: namespaces } }
+}
+
 /** Preserve full catalog evidence and exclude only the proven storage relation. */
 async function protectPostgresHistory(
   executor: CatalogExecutor,
@@ -1612,142 +1328,6 @@ async function protectPostgresHistory(
   if (!namespace) return reserveHistoryNames(snapshot, target.namespace, names)
 
   return excludeHistoryRelation(snapshot, target, identities)
-}
-
-function excludeHistoryRelation(
-  snapshot: CatalogSnapshot,
-  target: CanonicalRelationIdentity,
-  identities: CanonicalRelationIdentityModule,
-): CatalogSnapshot {
-  const namespaces = snapshot.namespaces.items.map((entry) => ({
-    ...entry,
-    relations: {
-      ...entry.relations,
-      items: entry.relations.items.filter(
-        ({ identity }) => !identities.equals(identity, target),
-      ),
-    },
-  }))
-
-  return { ...snapshot, namespaces: { ...snapshot.namespaces, items: namespaces } }
-}
-
-/**
- * Strictly observes the exact migration ownership scope on one PostgreSQL session.
- *
- * @example
- *   const snapshot = await postgresCatalog.introspectCatalog(executor, request)
- *
- * @param executor - Session-bound catalog query executor.
- * @param request - Catalog ownership scope to observe.
- */
-async function introspectPostgresCatalog(
-  executor: CatalogExecutor,
-  request: CatalogRequest,
-): Promise<CatalogSnapshot> {
-  const { version, versionNumber, namespaceContext, identities, resolvedRequest } =
-    await readCatalogContext(executor, request)
-
-  const { scopeSchemas, scopeNamespaces, relationRequested } = resolveCatalogScope(
-    resolvedRequest,
-    identities,
-  )
-
-  const diagnostics: CatalogDiagnostic[] = []
-
-  if (versionNumber < 120000)
-    return versionLimitedCatalog(
-      { version, versionNumber, namespaceContext, identities, resolvedRequest },
-      diagnostics,
-    )
-
-  const rows = await readCatalogEvidence(
-    executor,
-    createCatalogQueries(scopeSchemas, versionNumber),
-    scopeNamespaces,
-    relationRequested,
-    identities,
-  )
-
-  const { namespaces, nameReservations, constraintReservations } =
-    assemblePostgresCatalog(
-      rows,
-      { scopeNamespaces, relationRequested },
-      { resolvedRequest, identities },
-    )
-
-  const observed = createPostgresSnapshot(
-    { version, namespaceContext, resolvedRequest },
-    { namespaces, nameReservations, constraintReservations },
-    diagnostics,
-  )
-
-  const snapshot = await protectPostgresHistory(
-    executor,
-    observed,
-    identities,
-    request.historyEnabled,
-  )
-
-  const observeDependencies =
-    typeof request.observeRenameDependencies === 'function'
-      ? request.observeRenameDependencies(snapshot)
-      : request.observeRenameDependencies
-
-  return observeDependencies
-    ? observePostgresRenameDependencies(executor, snapshot, identities)
-    : snapshot
-}
-
-/** Observes all inbound sources without broadening migration ownership. */
-async function observePostgresRenameDependencies(
-  executor: CatalogExecutor,
-  snapshot: CatalogSnapshot,
-  identities: CanonicalRelationIdentityModule,
-): Promise<CatalogSnapshot> {
-  const inboundQuery = renameInboundQuery(snapshot)
-  const inbound = await executor.execute(inboundQuery)
-  const sources = inbound.map((row, index) => renameDependencyInput(row, index))
-  const targets = renameObservedTargets(snapshot)
-
-  const dependency = await introspectPostgresCatalog(executor, {
-    relations: [...targets, ...sources].map((relation) => ({
-      relation,
-      shape: 'additive',
-    })),
-    absentRelations: [],
-    completeNamespaces: [],
-  })
-
-  const unsafeIdentities = await unsafeRenameRelations(executor, identities)
-
-  assertObservationUnchanged(
-    'rename inbound dependencies',
-    inbound,
-    await executor.execute(inboundQuery),
-  )
-
-  return {
-    ...snapshot,
-    renameDependencies: {
-      items: dependency.namespaces.items
-        .flatMap((namespace) => namespace.relations.items)
-        .map((relation) =>
-          unsafeIdentities.some((identity) =>
-            identities.equals(identity, relation.identity),
-          )
-            ? { ...relation, management: 'unmanaged' as const }
-            : relation,
-        ),
-      coverage:
-        dependency.namespaces.coverage.state === 'complete'
-          ? complete
-          : {
-              state: 'unknown',
-              reason: 'Incomplete PostgreSQL rename dependency coverage',
-            },
-    },
-  }
 }
 
 function renameObservedTargets(snapshot: CatalogSnapshot) {
@@ -1829,6 +1409,58 @@ async function unsafeRenameRelations(
   )
 }
 
+/** Observes all inbound sources without broadening migration ownership. */
+async function observeRenameDependencies(
+  introspect: typeof introspectCatalog,
+  executor: CatalogExecutor,
+  snapshot: CatalogSnapshot,
+  identities: CanonicalRelationIdentityModule,
+): Promise<CatalogSnapshot> {
+  const inboundQuery = renameInboundQuery(snapshot)
+  const inbound = await executor.execute(inboundQuery)
+  const sources = inbound.map((row, index) => renameDependencyInput(row, index))
+  const targets = renameObservedTargets(snapshot)
+
+  const dependency = await introspect(executor, {
+    relations: [...targets, ...sources].map((relation) => ({
+      relation,
+      shape: 'additive',
+    })),
+    absentRelations: [],
+    completeNamespaces: [],
+  })
+
+  const unsafeIdentities = await unsafeRenameRelations(executor, identities)
+
+  assertObservationUnchanged(
+    'rename inbound dependencies',
+    inbound,
+    await executor.execute(inboundQuery),
+  )
+
+  return {
+    ...snapshot,
+    renameDependencies: {
+      items: dependency.namespaces.items
+        .flatMap((namespace) => namespace.relations.items)
+        .map((relation) =>
+          unsafeIdentities.some((identity) =>
+            identities.equals(identity, relation.identity),
+          )
+            ? { ...relation, management: 'unmanaged' as const }
+            : relation,
+        ),
+      coverage:
+        dependency.namespaces.coverage.state === 'complete'
+          ? complete
+          : {
+              state: 'unknown',
+              reason: 'Incomplete PostgreSQL rename dependency coverage',
+            },
+    },
+  }
+}
+
 /**
  * Resolves requested namespaces and binds relation membership checks.
  *
@@ -1869,53 +1501,6 @@ function resolveCatalogScope(
     )
 
   return { scopeSchemas, scopeNamespaces, relationRequested }
-}
-
-/**
- * Attaches native columns, indexes, constraints, and opaque objects to registered
- * relations.
- *
- * @param input - Catalog relation decoding inputs and shared accumulators.
- *
- * @returns Relations with decoded columns, keys, indexes, and opaque native evidence
- *   attached.
- */
-function decodeCatalogRelations(input: CatalogRelationDecoding) {
-  const {
-    relationRows,
-    relationRequested,
-    identities,
-    columnRows,
-    constraintRows,
-    indexRows,
-    opaqueRows,
-  } = input
-
-  const relationRegistry = createRelationRegistry(
-    relationRows,
-    relationRequested,
-    identities,
-  )
-
-  /** Requires a decoded table for a requested catalog member row. */
-  const requireTable = (row: Row, query: string, index: number) =>
-    resolveRequestedTable(
-      row,
-      query,
-      index,
-      identities,
-      relationRequested,
-      relationRegistry,
-    )
-
-  appendColumns(columnRows, requireTable, identities)
-
-  const constraintReservations: CatalogConstraintNameReservation[] = []
-  appendConstraints(constraintRows, requireTable, identities, constraintReservations)
-
-  appendIndexes(indexRows, requireTable)
-  appendOpaqueObjects(opaqueRows, requireTable)
-  return { relationRegistry, constraintReservations }
 }
 
 /**
@@ -2051,6 +1636,51 @@ const POSTGRES_RESERVATION_CATALOG_SQL = `
         and n.nspname = any($1::text[])
       order by n.nspname, c.relname
     `
+
+/** Builds the queries for the requested PostgreSQL schemas. */
+function createCatalogQueries(scopeSchemas: readonly string[], version: number) {
+  const namespaceQuery = {
+    sql: POSTGRES_NAMESPACE_CATALOG_SQL,
+    params: [scopeSchemas],
+  }
+
+  const relationQuery = {
+    sql: POSTGRES_RELATION_CATALOG_SQL,
+    params: [scopeSchemas],
+  }
+
+  const columnQuery = {
+    sql: POSTGRES_COLUMN_CATALOG_SQL,
+    params: [scopeSchemas],
+  }
+
+  const constraintQuery = createConstraintQuery(scopeSchemas, version)
+
+  const indexQuery = {
+    sql: postgresIndexCatalogSql(version),
+    params: [scopeSchemas],
+  }
+
+  const opaqueQuery = {
+    sql: POSTGRES_OPAQUE_CATALOG_SQL,
+    params: [scopeSchemas],
+  }
+
+  const reservationQuery = {
+    sql: POSTGRES_RESERVATION_CATALOG_SQL,
+    params: [scopeSchemas],
+  }
+
+  return {
+    namespaceQuery,
+    relationQuery,
+    columnQuery,
+    constraintQuery,
+    indexQuery,
+    opaqueQuery,
+    reservationQuery,
+  }
+}
 
 type PostgresCatalogEvidence = Record<
   | 'namespaceRows'
@@ -2221,6 +1851,79 @@ function filterRelationObservations(
 }
 
 /**
+ * Rejects changes in requested namespaces and relation-member evidence between reads.
+ *
+ * @param input - Catalog observation verification inputs and shared accumulators.
+ */
+async function verifyCatalogObservations(input: CatalogObservationVerification) {
+  const { executor, queries, rows, identities, scopeNamespaces, relationRequested } =
+    input
+
+  /** Filters and orders requested namespace observations for consistency comparison. */
+  const namespaceObservations = (rows: unknown[], query: string) =>
+    filterNamespaceObservations(rows, query, identities, scopeNamespaces)
+
+  /** Filters and orders requested relation observations for consistency comparison. */
+  const relationObservations = (rows: unknown[], query: string) =>
+    filterRelationObservations(rows, query, identities, relationRequested)
+
+  const checks: [
+    string,
+    unknown[],
+    ReturnType<typeof createCatalogQueries>['namespaceQuery'],
+    (rows: unknown[], query: string) => unknown[],
+  ][] = [
+    ['namespace', rows.namespaceRows, queries.namespaceQuery, namespaceObservations],
+    ['column', rows.columnRows, queries.columnQuery, relationObservations],
+    ['constraint', rows.constraintRows, queries.constraintQuery, relationObservations],
+    ['index', rows.indexRows, queries.indexQuery, relationObservations],
+    ['opaque object', rows.opaqueRows, queries.opaqueQuery, relationObservations],
+    [
+      'name reservation',
+      rows.reservationRows,
+      queries.reservationQuery,
+      namespaceObservations,
+    ],
+  ]
+
+  for (const [name, initial, query, filter] of checks)
+    assertObservationUnchanged(
+      name,
+      filter(initial, name),
+      filter(await executor.execute(query), name),
+    )
+}
+
+/** Reads catalog evidence twice and rejects changes in the requested scope. */
+async function readCatalogEvidence(
+  executor: CatalogExecutor,
+  queries: ReturnType<typeof createCatalogQueries>,
+  scopeNamespaces: readonly (readonly CanonicalNamespaceSegment[])[],
+  relationRequested: (identity: CanonicalRelationIdentity) => boolean,
+  identities: CanonicalRelationIdentityModule,
+) {
+  const rows = await readRawCatalogEvidence(executor, queries)
+  await verifyCatalogObservations({
+    executor,
+    queries,
+    rows,
+    identities,
+    scopeNamespaces,
+    relationRequested,
+  })
+
+  await assertRelationIdentityUnchanged(
+    executor,
+    queries.relationQuery,
+    rows.relationRows,
+    identities,
+    relationRequested,
+  )
+
+  return rows
+}
+
+/**
  * Copies and canonically orders a relation's decoded member evidence.
  *
  * @param table - Table metadata or evidence used to resolve its members.
@@ -2268,6 +1971,95 @@ function orderedCatalogTable(table: NonNullable<MutableRelation['table']>): Cata
       coverage: complete,
     },
   }
+}
+
+/**
+ * Orders decoded relations by canonical identity before namespace assembly.
+ *
+ * @param relationRows - Native relation observations before catalog assembly.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param relationRegistry - Decoded relations indexed by canonical identity.
+ *
+ * @returns Decoded relations by canonical identity before namespace assembly.
+ */
+function buildCatalogRelations(
+  relationRows: unknown[],
+  identities: CanonicalRelationIdentityModule,
+  relationRegistry: CanonicalRelationRegistry<MutableRelation>,
+) {
+  const relationEntries: CatalogRelation[] = []
+
+  for (let index = 0; index < relationRows.length; index++) {
+    const row = rowAt(relationRows[index], 'relation', index)
+    const identity = identities.resolve(
+      relationInput(
+        stringAt(row, 'schema', 'relation', index),
+        stringAt(row, 'name', 'relation', index),
+      ),
+    )
+
+    const entry = relationRegistry.get(identity)
+
+    if (!entry) continue
+
+    let table: CatalogTable | undefined
+
+    if (entry.table) {
+      table = orderedCatalogTable(entry.table)
+    }
+
+    relationEntries.push({
+      ...entry.relation,
+      table: table === undefined ? absent : present(table),
+    })
+  }
+
+  relationEntries.sort((left, right) => identities.compare(left.identity, right.identity))
+  return relationEntries
+}
+
+/** Builds ordered namespaces and relations from decoded catalog evidence. */
+function buildCatalogNamespaces(
+  namespaceRows: unknown[],
+  relationRows: unknown[],
+  relationRegistry: ReturnType<typeof createRelationRegistry>,
+  scopeNamespaces: readonly (readonly CanonicalNamespaceSegment[])[],
+  resolvedRequest: ResolvedCatalogRequest,
+  identities: CanonicalRelationIdentityModule,
+): CatalogNamespace[] {
+  const namespaces: CatalogNamespace[] = decodeCatalogNamespaces(
+    namespaceRows,
+    identities,
+    scopeNamespaces,
+    resolvedRequest,
+  )
+
+  const relationEntries: CatalogRelation[] = buildCatalogRelations(
+    relationRows,
+    identities,
+    relationRegistry,
+  )
+
+  for (const relation of relationEntries) {
+    const namespace = namespaces.find((candidate) =>
+      sameNamespace(candidate.identity, relation.identity.namespace),
+    )
+
+    if (!namespace) {
+      throw new MigrationError({
+        message: `PostgreSQL catalog changed during introspection: relation ${identities.format(relation.identity)} references a missing namespace`,
+        stage: 'introspection',
+        outcome: 'unchanged',
+        retryable: true,
+      })
+    }
+
+    ;(namespace.relations.items as CatalogRelation[]).push(relation)
+  }
+
+  namespaces.sort((left, right) => compareNamespaces(left.identity, right.identity))
+
+  return namespaces
 }
 
 /**
@@ -2371,6 +2163,22 @@ function decodePostgresColumn(
   }
 }
 
+/** Attaches ordered column observations to requested tables. */
+function appendColumns(
+  rows: unknown[],
+  requireTable: RequireTable,
+  identities: CanonicalRelationIdentityModule,
+): void {
+  for (let index = 0; index < rows.length; index++) {
+    const row = rowAt(rows[index], 'column', index)
+    const target = requireTable(row, 'column', index)
+
+    if (!target) continue
+
+    target.table.columns.push(decodePostgresColumn(row, index, identities))
+  }
+}
+
 /**
  * Resolves a requested row to its mutable table entry.
  *
@@ -2409,60 +2217,6 @@ function resolveRequestedTable(
   if (!entry.table) return undefined
 
   return { identity, table: entry.table }
-}
-
-/**
- * Builds requested namespaces and physical-name reservations from decoded catalog rows.
- *
- * @param rows - Ordered native observations or result rows to process.
- * @param scope - Requested catalog or coordination scope for this scenario.
- * @param context - Resolved namespace, client, or session dependencies used by this
- *   operation.
- *
- * @returns Requested namespaces and physical-name reservations from decoded catalog rows.
- */
-function assemblePostgresCatalog(
-  rows: PostgresCatalogEvidence,
-  scope: Pick<
-    ReturnType<typeof resolveCatalogScope>,
-    'scopeNamespaces' | 'relationRequested'
-  >,
-  context: Pick<
-    Awaited<ReturnType<typeof readCatalogContext>>,
-    'resolvedRequest' | 'identities'
-  >,
-) {
-  const { namespaceRows, relationRows, reservationRows } = rows
-  const { scopeNamespaces, relationRequested } = scope
-  const { resolvedRequest, identities } = context
-  const { relationRegistry, constraintReservations } = decodeCatalogRelations({
-    ...rows,
-    relationRequested,
-    identities,
-  })
-
-  const namespaces = buildCatalogNamespaces(
-    namespaceRows,
-    relationRows,
-    relationRegistry,
-    scopeNamespaces,
-    resolvedRequest,
-    identities,
-  )
-
-  const nameReservations = catalogNameReservations(
-    reservationRows,
-    scopeNamespaces,
-    identities,
-  )
-
-  constraintReservations.sort(
-    (left, right) =>
-      identities.compare(left.relation, right.relation) ||
-      compareCodeUnits(left.name, right.name),
-  )
-
-  return { namespaces, nameReservations, constraintReservations }
 }
 
 /**
@@ -2537,5 +2291,252 @@ function decodePostgresForeignKey(
   }
 }
 
+/**
+ * Attaches a decoded primary, unique, foreign, or opaque constraint to its table.
+ *
+ * @param row - Current native catalog row, insert row, or result object.
+ * @param index - Zero-based row, column, or graph position used for ordering and
+ *   diagnostics.
+ * @param type - Physical type spelling used to build storage evidence.
+ * @param name - Physical identifier or dialect label used by this operation.
+ * @param target - Identity or evidence required by the current reference or diagnostic.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ */
+function appendDecodedConstraint(
+  row: Row,
+  index: number,
+  type: string,
+  name: string,
+  target: Readonly<{ identity: CanonicalRelationIdentity; table: MutableTable }>,
+  identities: CanonicalRelationIdentityModule,
+) {
+  const { key, nativeDefinition } = decodeConstraintKey(row, index, type, name)
+
+  if (type === 'p' && target.table.primaryKey.state !== 'absent') {
+    throw new InvariantError(
+      `Duplicate PostgreSQL primary key for ${identities.format(target.identity)}`,
+    )
+  }
+
+  if (
+    type === 'f' &&
+    (typeof row.referenced_schema !== 'string' ||
+      typeof row.referenced_table !== 'string')
+  ) {
+    throw new InvariantError(
+      `PostgreSQL foreign key ${JSON.stringify(name)} on ${identities.format(target.identity)} is missing referenced relation metadata`,
+    )
+  }
+
+  if (type === 'p') {
+    target.table.primaryKey = present(key)
+  } else if (type === 'u') {
+    target.table.uniqueConstraints.push(key)
+  } else if (type === 'f') {
+    target.table.foreignKeys.push(decodePostgresForeignKey(row, index, identities, key))
+  } else {
+    target.table.opaqueObjects.push({
+      kind: 'constraint',
+      name: present(name),
+      nativeDefinition: present(nativeDefinition),
+      reason: `PostgreSQL constraint type ${JSON.stringify(type)} is not portable`,
+    })
+  }
+}
+
+/** Attaches primary, unique, foreign, and opaque constraints to requested tables. */
+function appendConstraints(
+  rows: unknown[],
+  requireTable: RequireTable,
+  identities: CanonicalRelationIdentityModule,
+  reservations: CatalogConstraintNameReservation[],
+): void {
+  for (let index = 0; index < rows.length; index++) {
+    const row = rowAt(rows[index], 'constraint', index)
+    const target = requireTable(row, 'constraint', index)
+
+    if (!target) continue
+
+    const type = stringAt(row, 'constraint_type', 'constraint', index)
+    const name = stringAt(row, 'constraint_name', 'constraint', index)
+    reservations.push({ relation: target.identity, name })
+    // PostgreSQL 18 records column NOT NULL declarations in pg_constraint too.
+    // Validated column nullability already carries this portable evidence, so
+    // retain the name reservation without duplicating the constraint as opaque.
+
+    if (type === 'n' && booleanAt(row, 'is_valid', 'constraint', index)) continue
+
+    appendDecodedConstraint(row, index, type, name, target, identities)
+  }
+}
+
+/**
+ * Attaches native columns, indexes, constraints, and opaque objects to registered
+ * relations.
+ *
+ * @param input - Catalog relation decoding inputs and shared accumulators.
+ *
+ * @returns Relations with decoded columns, keys, indexes, and opaque native evidence
+ *   attached.
+ */
+function decodeCatalogRelations(input: CatalogRelationDecoding) {
+  const {
+    relationRows,
+    relationRequested,
+    identities,
+    columnRows,
+    constraintRows,
+    indexRows,
+    opaqueRows,
+  } = input
+
+  const relationRegistry = createRelationRegistry(
+    relationRows,
+    relationRequested,
+    identities,
+  )
+
+  /** Requires a decoded table for a requested catalog member row. */
+  const requireTable = (row: Row, query: string, index: number) =>
+    resolveRequestedTable(
+      row,
+      query,
+      index,
+      identities,
+      relationRequested,
+      relationRegistry,
+    )
+
+  appendColumns(columnRows, requireTable, identities)
+
+  const constraintReservations: CatalogConstraintNameReservation[] = []
+  appendConstraints(constraintRows, requireTable, identities, constraintReservations)
+
+  appendIndexes(indexRows, requireTable)
+  appendOpaqueObjects(opaqueRows, requireTable)
+  return { relationRegistry, constraintReservations }
+}
+
+/**
+ * Builds requested namespaces and physical-name reservations from decoded catalog rows.
+ *
+ * @param rows - Ordered native observations or result rows to process.
+ * @param scope - Requested catalog or coordination scope for this scenario.
+ * @param context - Resolved namespace, client, or session dependencies used by this
+ *   operation.
+ *
+ * @returns Requested namespaces and physical-name reservations from decoded catalog rows.
+ */
+function assemblePostgresCatalog(
+  rows: PostgresCatalogEvidence,
+  scope: Pick<
+    ReturnType<typeof resolveCatalogScope>,
+    'scopeNamespaces' | 'relationRequested'
+  >,
+  context: Pick<
+    Awaited<ReturnType<typeof readCatalogContext>>,
+    'resolvedRequest' | 'identities'
+  >,
+) {
+  const { namespaceRows, relationRows, reservationRows } = rows
+  const { scopeNamespaces, relationRequested } = scope
+  const { resolvedRequest, identities } = context
+  const { relationRegistry, constraintReservations } = decodeCatalogRelations({
+    ...rows,
+    relationRequested,
+    identities,
+  })
+
+  const namespaces = buildCatalogNamespaces(
+    namespaceRows,
+    relationRows,
+    relationRegistry,
+    scopeNamespaces,
+    resolvedRequest,
+    identities,
+  )
+
+  const nameReservations = catalogNameReservations(
+    reservationRows,
+    scopeNamespaces,
+    identities,
+  )
+
+  constraintReservations.sort(
+    (left, right) =>
+      identities.compare(left.relation, right.relation) ||
+      compareCodeUnits(left.name, right.name),
+  )
+
+  return { namespaces, nameReservations, constraintReservations }
+}
+
+/**
+ * Strictly observes the exact migration ownership scope on one PostgreSQL session.
+ *
+ * @example
+ *   const snapshot = await postgresCatalog.introspectCatalog(executor, request)
+ *
+ * @param executor - Session-bound catalog query executor.
+ * @param request - Catalog ownership scope to observe.
+ */
+async function introspectCatalog(
+  executor: CatalogExecutor,
+  request: CatalogRequest,
+): Promise<CatalogSnapshot> {
+  const { version, versionNumber, namespaceContext, identities, resolvedRequest } =
+    await readCatalogContext(executor, request)
+
+  const { scopeSchemas, scopeNamespaces, relationRequested } = resolveCatalogScope(
+    resolvedRequest,
+    identities,
+  )
+
+  const diagnostics: CatalogDiagnostic[] = []
+
+  if (versionNumber < 120000)
+    return versionLimitedCatalog(
+      { version, versionNumber, namespaceContext, identities, resolvedRequest },
+      diagnostics,
+    )
+
+  const rows = await readCatalogEvidence(
+    executor,
+    createCatalogQueries(scopeSchemas, versionNumber),
+    scopeNamespaces,
+    relationRequested,
+    identities,
+  )
+
+  const { namespaces, nameReservations, constraintReservations } =
+    assemblePostgresCatalog(
+      rows,
+      { scopeNamespaces, relationRequested },
+      { resolvedRequest, identities },
+    )
+
+  const observed = createPostgresSnapshot(
+    { version, namespaceContext, resolvedRequest },
+    { namespaces, nameReservations, constraintReservations },
+    diagnostics,
+  )
+
+  const snapshot = await protectPostgresHistory(
+    executor,
+    observed,
+    identities,
+    request.historyEnabled,
+  )
+
+  const observeDependencies =
+    typeof request.observeRenameDependencies === 'function'
+      ? request.observeRenameDependencies(snapshot)
+      : request.observeRenameDependencies
+
+  return observeDependencies
+    ? observeRenameDependencies(introspectCatalog, executor, snapshot, identities)
+    : snapshot
+}
+
 /** PostgreSQL scoped catalog observation. */
-export const postgresCatalog = { introspectCatalog: introspectPostgresCatalog }
+export const postgresCatalog = { introspectCatalog }

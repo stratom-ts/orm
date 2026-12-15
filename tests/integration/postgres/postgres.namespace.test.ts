@@ -136,26 +136,6 @@ describe('PostgreSQL namespace and value integration: lets an explicit registrat
   })
 })
 
-describe('PostgreSQL namespace and value integration: round-trips defaults, identity, references, indexes, and mapped values', () => {
-  it('should round-trip defaults, identity, references, indexes, and mapped values', async () => {
-    await withPostgresDatabase([Accounts, Events], async ({ db, schema, admin }) => {
-      await db.migrate().execute()
-      const accountId = randomUUID()
-      await db
-        .insert(Accounts)
-        .values({ id: accountId, email: 'owner@example.com' })
-        .execute()
-
-      await assertDefaultedEvent(admin, db, accountId)
-
-      const explicitDate = new Date('2026-09-10T03:04:05.000Z')
-      await assertExplicitEventValues(db, accountId, explicitDate)
-
-      await assertConstraintsAndIndexes(db, admin, schema)
-    })
-  })
-})
-
 /**
  * Checks authored timestamps and mapped values through insertion, joined reads, and
  * filtered reads.
@@ -252,6 +232,43 @@ async function assertDefaultedEvent(admin: Client, db: Db, accountId: string) {
 }
 
 /**
+ * Checks the real database's physical index definitions for the managed tables.
+ *
+ * @param admin - Administrative PostgreSQL client that owns isolated namespace setup and
+ *   cleanup.
+ * @param schema - Isolated or resolved SQL schema spelling used for physical relation
+ *   access.
+ */
+async function assertPhysicalIndexes(admin: Client, schema: string) {
+  const indexes = await admin.query<{ indexname: string }>(
+    'select indexname from pg_indexes where schemaname = $1 order by indexname',
+    [schema],
+  )
+
+  expect(indexes.rows.map(({ indexname }) => indexname)).toEqual(
+    expect.arrayContaining(['accounts_email_uidx', 'events_created_at_idx']),
+  )
+
+  const ordinaryIndex = await admin.query<{
+    indexName: string
+    isUnique: boolean
+  }>(
+    `select idx.relname as "indexName", i.indisunique as "isUnique"
+         from pg_index i
+         join pg_class idx on idx.oid = i.indexrelid
+         join pg_class tbl on tbl.oid = i.indrelid
+         join pg_namespace n on n.oid = tbl.relnamespace
+         where n.nspname = $1 and tbl.relname = 'events'
+           and idx.relname = 'events_created_at_idx'`,
+    [schema],
+  )
+
+  expect(ordinaryIndex.rows).toEqual([
+    { indexName: 'events_created_at_idx', isUnique: false },
+  ])
+}
+
+/**
  * Checks real foreign-key enforcement, unique keys, and physical index creation.
  *
  * @param db - Database client exercised by this test scenario.
@@ -298,42 +315,25 @@ async function assertConstraintsAndIndexes(
   await assertPhysicalIndexes(admin, schema)
 }
 
-/**
- * Checks the real database's physical index definitions for the managed tables.
- *
- * @param admin - Administrative PostgreSQL client that owns isolated namespace setup and
- *   cleanup.
- * @param schema - Isolated or resolved SQL schema spelling used for physical relation
- *   access.
- */
-async function assertPhysicalIndexes(admin: Client, schema: string) {
-  const indexes = await admin.query<{ indexname: string }>(
-    'select indexname from pg_indexes where schemaname = $1 order by indexname',
-    [schema],
-  )
+describe('PostgreSQL namespace and value integration: round-trips defaults, identity, references, indexes, and mapped values', () => {
+  it('should round-trip defaults, identity, references, indexes, and mapped values', async () => {
+    await withPostgresDatabase([Accounts, Events], async ({ db, schema, admin }) => {
+      await db.migrate().execute()
+      const accountId = randomUUID()
+      await db
+        .insert(Accounts)
+        .values({ id: accountId, email: 'owner@example.com' })
+        .execute()
 
-  expect(indexes.rows.map(({ indexname }) => indexname)).toEqual(
-    expect.arrayContaining(['accounts_email_uidx', 'events_created_at_idx']),
-  )
+      await assertDefaultedEvent(admin, db, accountId)
 
-  const ordinaryIndex = await admin.query<{
-    indexName: string
-    isUnique: boolean
-  }>(
-    `select idx.relname as "indexName", i.indisunique as "isUnique"
-         from pg_index i
-         join pg_class idx on idx.oid = i.indexrelid
-         join pg_class tbl on tbl.oid = i.indrelid
-         join pg_namespace n on n.oid = tbl.relnamespace
-         where n.nspname = $1 and tbl.relname = 'events'
-           and idx.relname = 'events_created_at_idx'`,
-    [schema],
-  )
+      const explicitDate = new Date('2026-09-10T03:04:05.000Z')
+      await assertExplicitEventValues(db, accountId, explicitDate)
 
-  expect(ordinaryIndex.rows).toEqual([
-    { indexName: 'events_created_at_idx', isUnique: false },
-  ])
-}
+      await assertConstraintsAndIndexes(db, admin, schema)
+    })
+  })
+})
 
 it('should keep qualified outer occurrence guards separate from an unqualified inner namesake', async () => {
   await withPostgresDatabase(

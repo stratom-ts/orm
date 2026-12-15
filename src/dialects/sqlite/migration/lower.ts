@@ -186,6 +186,14 @@ function tableGroups(planned: PlannedMigration): TableGroup[] {
   return ordered
 }
 
+/** Produces a stable identifier-sized seed without relying on process state. */
+function hashName(value: string): string {
+  let hash = 2166136261
+  for (let index = 0; index < value.length; index++)
+    hash = Math.imul(hash ^ value.charCodeAt(index), 16777619)
+  return (hash >>> 0).toString(16)
+}
+
 /**
  * Reserves deterministic replacement names against both live objects and all planned
  * targets.
@@ -216,12 +224,23 @@ function replacementNames(
   return names
 }
 
-/** Produces a stable identifier-sized seed without relying on process state. */
-function hashName(value: string): string {
-  let hash = 2166136261
-  for (let index = 0; index < value.length; index++)
-    hash = Math.imul(hash ^ value.charCodeAt(index), 16777619)
-  return (hash >>> 0).toString(16)
+/** Uses native DROP COLUMN only when no retained local constraint depends on the column. */
+function directDrop(
+  planned: PlannedMigration,
+  group: TableGroup,
+  step: Extract<MigrationStep, { kind: 'drop_column' }>,
+): boolean {
+  const definition = observedDefinition(observedTable(planned, group.identity))
+  const name = step.target.column.spelling
+  const touches = (columns: readonly string[]) =>
+    columns.some((column) => sameName(column, name))
+
+  return (
+    !touches(definition.primaryKey) &&
+    !definition.unique.some(touches) &&
+    !definition.foreignKeys.some((key) => touches(key.columns)) &&
+    !definition.indexes.some((index) => touches(index.columns))
+  )
 }
 
 /**
@@ -244,25 +263,6 @@ function directGroup(planned: PlannedMigration, group: TableGroup): boolean {
           !/^null$/i.test(step.databaseDefault.sql)))
     )
   })
-}
-
-/** Uses native DROP COLUMN only when no retained local constraint depends on the column. */
-function directDrop(
-  planned: PlannedMigration,
-  group: TableGroup,
-  step: Extract<MigrationStep, { kind: 'drop_column' }>,
-): boolean {
-  const definition = observedDefinition(observedTable(planned, group.identity))
-  const name = step.target.column.spelling
-  const touches = (columns: readonly string[]) =>
-    columns.some((column) => sameName(column, name))
-
-  return (
-    !touches(definition.primaryKey) &&
-    !definition.unique.some(touches) &&
-    !definition.foreignKeys.some((key) => touches(key.columns)) &&
-    !definition.indexes.some((index) => touches(index.columns))
-  )
 }
 
 /** Compiles a newly created table and all of its plan-owned simple indexes. */
@@ -350,32 +350,43 @@ function directAction(planned: PlannedMigration, group: TableGroup): MigrationAc
   }
 }
 
-/** Lowers one complete table group into a legal direct action or an atomic rebuild. */
-function lowerGroup(planned: PlannedMigration, group: TableGroup, replacement: string) {
-  checkDestructiveDependencies(planned, group)
-  checkUniqueIndexDrops(planned, group)
+/** Requires exhaustive namespace coverage before discarding potential FK candidate keys. */
+function requireDependencyEvidence(planned: PlannedMigration): void {
+  const namespace = planned.catalogSnapshot.namespaces.items.find(
+    (entry) => entry.identity[0]?.identifier.comparisonKey === 'main',
+  )
 
-  if (group.steps.some(({ step }) => step.kind === 'create_table'))
-    return { action: createAction(planned, group), preconditions: [] }
+  if (
+    namespace?.relations.coverage.state !== 'complete' ||
+    namespace.relations.items.some((relation) => relation.management !== 'managed')
+  )
+    throw new SqliteMigrationCapabilityError(
+      'compile_failure',
+      'SQLite destructive drops require complete main namespace dependency evidence',
+    )
+}
 
-  if (group.steps.some(({ step }) => step.kind === 'drop_table')) {
-    observedTable(planned, group.identity)
-    return {
-      action: {
-        sourceStepIndexes: group.steps.map(({ index }) => index),
-        transaction: 'required' as const,
-        statements: [
-          statement(`drop table ${address(group.identity.relation.spelling)}`),
-        ] as const,
-      },
-      preconditions: [],
-    }
-  }
+/** Reads final incoming FKs after applying this plan's source-table changes. */
+function retainedIncomingKeys(
+  planned: PlannedMigration,
+  source: TableGroup['identity'],
+  target: TableGroup['identity'],
+) {
+  const group = tableGroups(planned).find((item) =>
+    planned.identities.equals(item.identity, source),
+  )
 
-  if (directGroup(planned, group))
-    return { action: directAction(planned, group), preconditions: [] }
+  if (group?.steps.some(({ step }) => step.kind === 'drop_table')) return []
 
-  return rebuild(planned, group, replacement)
+  const definition = group?.steps.some(({ step }) => step.kind === 'create_table')
+    ? desiredDefinition(planned.desiredTables.get(source)!)
+    : group
+      ? finalDefinition(planned, group)
+      : observedDefinition(observedTable(planned, source))
+
+  return definition.foreignKeys.filter((key) =>
+    planned.identities.equals(key.relation, target),
+  )
 }
 
 /** Requires complete incoming FK evidence for destructive table or column drops. */
@@ -414,42 +425,11 @@ function checkDestructiveDependencies(
   }
 }
 
-/** Requires exhaustive namespace coverage before discarding potential FK candidate keys. */
-function requireDependencyEvidence(planned: PlannedMigration): void {
-  const namespace = planned.catalogSnapshot.namespaces.items.find(
-    (entry) => entry.identity[0]?.identifier.comparisonKey === 'main',
-  )
-
-  if (
-    namespace?.relations.coverage.state !== 'complete' ||
-    namespace.relations.items.some((relation) => relation.management !== 'managed')
-  )
-    throw new SqliteMigrationCapabilityError(
-      'compile_failure',
-      'SQLite destructive drops require complete main namespace dependency evidence',
-    )
-}
-
-/** Reads final incoming FKs after applying this plan's source-table changes. */
-function retainedIncomingKeys(
-  planned: PlannedMigration,
-  source: TableGroup['identity'],
-  target: TableGroup['identity'],
-) {
-  const group = tableGroups(planned).find((item) =>
-    planned.identities.equals(item.identity, source),
-  )
-
-  if (group?.steps.some(({ step }) => step.kind === 'drop_table')) return []
-
-  const definition = group?.steps.some(({ step }) => step.kind === 'create_table')
-    ? desiredDefinition(planned.desiredTables.get(source)!)
-    : group
-      ? finalDefinition(planned, group)
-      : observedDefinition(observedTable(planned, source))
-
-  return definition.foreignKeys.filter((key) =>
-    planned.identities.equals(key.relation, target),
+/** Compares key column membership under SQLite identifier semantics. */
+function sameColumns(left: readonly string[], right: readonly string[]): boolean {
+  return (
+    JSON.stringify(left.map(asciiFoldSqliteIdentifier).sort()) ===
+    JSON.stringify(right.map(asciiFoldSqliteIdentifier).sort())
   )
 }
 
@@ -497,35 +477,32 @@ function checkUniqueIndexDrops(planned: PlannedMigration, group: TableGroup): vo
     )
 }
 
-/** Compares key column membership under SQLite identifier semantics. */
-function sameColumns(left: readonly string[], right: readonly string[]): boolean {
-  return (
-    JSON.stringify(left.map(asciiFoldSqliteIdentifier).sort()) ===
-    JSON.stringify(right.map(asciiFoldSqliteIdentifier).sort())
-  )
-}
+/** Lowers one complete table group into a legal direct action or an atomic rebuild. */
+function lowerGroup(planned: PlannedMigration, group: TableGroup, replacement: string) {
+  checkDestructiveDependencies(planned, group)
+  checkUniqueIndexDrops(planned, group)
 
-/**
- * Orders table actions by semantic dependencies, with stable ordering for legal FK
- * cycles.
- */
-function orderGroups(planned: PlannedMigration, groups: TableGroup[]): TableGroup[] {
-  const ordered: TableGroup[] = []
-  const pending = [...groups].sort((left, right) =>
-    planned.identities.compare(left.identity, right.identity),
-  )
+  if (group.steps.some(({ step }) => step.kind === 'create_table'))
+    return { action: createAction(planned, group), preconditions: [] }
 
-  while (pending.length) {
-    const ready = pending.findIndex(
-      (group) =>
-        !pending.some((other) => other !== group && dependsOn(planned, group, other)),
-    )
-
-    // FK enforcement is off; cyclic groups are legal and checked together before commit.
-    ordered.push(pending.splice(ready < 0 ? 0 : ready, 1)[0])
+  if (group.steps.some(({ step }) => step.kind === 'drop_table')) {
+    observedTable(planned, group.identity)
+    return {
+      action: {
+        sourceStepIndexes: group.steps.map(({ index }) => index),
+        transaction: 'required' as const,
+        statements: [
+          statement(`drop table ${address(group.identity.relation.spelling)}`),
+        ] as const,
+      },
+      preconditions: [],
+    }
   }
 
-  return ordered
+  if (directGroup(planned, group))
+    return { action: directAction(planned, group), preconditions: [] }
+
+  return rebuild(planned, group, replacement)
 }
 
 /**
@@ -562,66 +539,27 @@ function dependsOn(
   )
 }
 
-/** Lowers an entire SQLite Migration Plan; any issue suppresses the complete program. */
-function lowerSqliteMigrationPlan(
-  planned: PlannedMigration,
-  expected: MigrationSemanticProfile,
-  policy: MigrationLoweringPolicy = { columnDrop: 'guarded' },
-): MigrationLoweringResult {
-  const issues = profileIssues(planned, expected, policy)
-
-  if (issues.length) return { issues }
-
-  issues.push(...rowidIssues(planned))
-
-  for (const [index, step] of planned.plan.steps.entries()) {
-    issues.push(...stepIssues(planned, step, index))
-  }
-
-  if (issues.length) return { issues }
-
-  const groups = tableGroups(planned)
-  const names = replacementNames(planned, groups)
-  const actions: MigrationAction[] = []
-  const preconditions: MigrationPrecondition[] = []
-  const renameActions: MigrationAction[] = []
-  appendRenameActions(planned, renameActions, preconditions, issues)
-
-  for (const group of orderGroups(planned, groups)) {
-    const result = attemptSync(() => lowerGroup(planned, group, names.get(group)!))
-
-    if (result.ok) {
-      actions.push(result.value.action)
-      preconditions.push(...result.value.preconditions)
-      continue
-    }
-
-    if (!(result.error instanceof SqliteMigrationCapabilityError)) throw result.error
-
-    issues.push(
-      issue(
-        result.error,
-        group.steps.map(({ index }) => index),
-      ),
-    )
-  }
-
-  if (issues.length)
-    return {
-      issues: issues.sort(
-        (left, right) =>
-          (left.sourceStepIndexes[0] ?? -1) - (right.sourceStepIndexes[0] ?? -1),
-      ),
-    }
-
-  preconditions.push(
-    ...guardedDropPreconditions(
-      planned,
-      (target) => !isDangerousColumnDrop(policy, target),
-    ),
+/**
+ * Orders table actions by semantic dependencies, with stable ordering for legal FK
+ * cycles.
+ */
+function orderGroups(planned: PlannedMigration, groups: TableGroup[]): TableGroup[] {
+  const ordered: TableGroup[] = []
+  const pending = [...groups].sort((left, right) =>
+    planned.identities.compare(left.identity, right.identity),
   )
 
-  return { program: buildSqliteProgram(planned, actions, renameActions, preconditions) }
+  while (pending.length) {
+    const ready = pending.findIndex(
+      (group) =>
+        !pending.some((other) => other !== group && dependsOn(planned, group, other)),
+    )
+
+    // FK enforcement is off; cyclic groups are legal and checked together before commit.
+    ordered.push(pending.splice(ready < 0 ? 0 : ready, 1)[0])
+  }
+
+  return ordered
 }
 
 function buildSqliteProgram(
@@ -649,6 +587,25 @@ function buildSqliteProgram(
         : condition,
     ),
   }
+}
+
+/** Retains deterministic capability diagnostics and original semantic provenance. */
+function issue(
+  cause: SqliteMigrationCapabilityError,
+  sourceStepIndexes: readonly number[],
+): MigrationCapabilityIssue {
+  return {
+    code: cause.code,
+    message: cause.message,
+    sourceStepIndexes,
+  }
+}
+
+/** Rejects implicit rowid-alias changes even when affinity comparison produces no steps. */
+function renameCapabilityIssue(cause: unknown, index: number): MigrationCapabilityIssue {
+  if (!(cause instanceof SqliteMigrationCapabilityError)) throw cause
+
+  return issue(cause, [index])
 }
 
 /** Native renames precede every residual action, including projected-address rebuilds. */
@@ -703,13 +660,6 @@ function guardedDropPreconditions(
         ]
       : [],
   )
-}
-
-/** Rejects implicit rowid-alias changes even when affinity comparison produces no steps. */
-function renameCapabilityIssue(cause: unknown, index: number): MigrationCapabilityIssue {
-  if (!(cause instanceof SqliteMigrationCapabilityError)) throw cause
-
-  return issue(cause, [index])
 }
 
 function rowidIssues(planned: PlannedMigration): MigrationCapabilityIssue[] {
@@ -801,16 +751,66 @@ function profileIssues(
   }
 }
 
-/** Retains deterministic capability diagnostics and original semantic provenance. */
-function issue(
-  cause: SqliteMigrationCapabilityError,
-  sourceStepIndexes: readonly number[],
-): MigrationCapabilityIssue {
-  return {
-    code: cause.code,
-    message: cause.message,
-    sourceStepIndexes,
+/** Lowers an entire SQLite Migration Plan; any issue suppresses the complete program. */
+function lowerSqliteMigrationPlan(
+  planned: PlannedMigration,
+  expected: MigrationSemanticProfile,
+  policy: MigrationLoweringPolicy = { columnDrop: 'guarded' },
+): MigrationLoweringResult {
+  const issues = profileIssues(planned, expected, policy)
+
+  if (issues.length) return { issues }
+
+  issues.push(...rowidIssues(planned))
+
+  for (const [index, step] of planned.plan.steps.entries()) {
+    issues.push(...stepIssues(planned, step, index))
   }
+
+  if (issues.length) return { issues }
+
+  const groups = tableGroups(planned)
+  const names = replacementNames(planned, groups)
+  const actions: MigrationAction[] = []
+  const preconditions: MigrationPrecondition[] = []
+  const renameActions: MigrationAction[] = []
+  appendRenameActions(planned, renameActions, preconditions, issues)
+
+  for (const group of orderGroups(planned, groups)) {
+    const result = attemptSync(() => lowerGroup(planned, group, names.get(group)!))
+
+    if (result.ok) {
+      actions.push(result.value.action)
+      preconditions.push(...result.value.preconditions)
+      continue
+    }
+
+    if (!(result.error instanceof SqliteMigrationCapabilityError)) throw result.error
+
+    issues.push(
+      issue(
+        result.error,
+        group.steps.map(({ index }) => index),
+      ),
+    )
+  }
+
+  if (issues.length)
+    return {
+      issues: issues.sort(
+        (left, right) =>
+          (left.sourceStepIndexes[0] ?? -1) - (right.sourceStepIndexes[0] ?? -1),
+      ),
+    }
+
+  preconditions.push(
+    ...guardedDropPreconditions(
+      planned,
+      (target) => !isDangerousColumnDrop(policy, target),
+    ),
+  )
+
+  return { program: buildSqliteProgram(planned, actions, renameActions, preconditions) }
 }
 
 export { lowerSqliteMigrationPlan }

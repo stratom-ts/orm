@@ -75,6 +75,50 @@ function authoredSelect(builder: object, owner: object): SelectAst {
   return definition.build()
 }
 
+/** Builds an output source without physical-table authority. */
+function outputHandle(
+  name: string,
+  projection: ReturnType<typeof prepareSelectProjection>,
+  recursive: boolean,
+): CteHandle {
+  const names = projection.outputs.map((o) => o.outputName)
+  const relation = { relation: name, cte: true as const }
+  const entries = Object.fromEntries(names.map((n) => [n, unknown()]))
+  const handle = {
+    getSchema: () => ({ entries }),
+    getTableMetadata: () => ({ name, relation }),
+  }
+
+  for (const column of names) {
+    if (Object.hasOwn(handle, column))
+      throw new QueryError({ message: 'Reserved CTE output name' })
+
+    Object.defineProperty(handle, column, {
+      value: { relation, column, __type: undefined },
+      enumerable: true,
+    })
+  }
+
+  cteOutputSources.set(
+    handle,
+    new Map(
+      projection.outputs.map((output, index) => {
+        const source = projection.sources[index]
+        return [
+          output.outputName,
+          source && (recursive || projection.node.compound)
+            ? { ...source, bypassNull: true }
+            : source,
+        ]
+      }),
+    ),
+  )
+
+  cteOutputNames.set(relation, projection.outputs)
+  cteHandles.add(handle)
+  return handle as unknown as CteHandle
+}
+
 function createCteMethods(
   owner: object,
   query: DialectQueryResolution,
@@ -129,50 +173,6 @@ function createCteMethods(
   }
 
   return { cte: cte }
-}
-
-/** Builds an output source without physical-table authority. */
-function outputHandle(
-  name: string,
-  projection: ReturnType<typeof prepareSelectProjection>,
-  recursive: boolean,
-): CteHandle {
-  const names = projection.outputs.map((o) => o.outputName)
-  const relation = { relation: name, cte: true as const }
-  const entries = Object.fromEntries(names.map((n) => [n, unknown()]))
-  const handle = {
-    getSchema: () => ({ entries }),
-    getTableMetadata: () => ({ name, relation }),
-  }
-
-  for (const column of names) {
-    if (Object.hasOwn(handle, column))
-      throw new QueryError({ message: 'Reserved CTE output name' })
-
-    Object.defineProperty(handle, column, {
-      value: { relation, column, __type: undefined },
-      enumerable: true,
-    })
-  }
-
-  cteOutputSources.set(
-    handle,
-    new Map(
-      projection.outputs.map((output, index) => {
-        const source = projection.sources[index]
-        return [
-          output.outputName,
-          source && (recursive || projection.node.compound)
-            ? { ...source, bypassNull: true }
-            : source,
-        ]
-      }),
-    ),
-  )
-
-  cteOutputNames.set(relation, projection.outputs)
-  cteHandles.add(handle)
-  return handle as unknown as CteHandle
 }
 
 export type { CteMethods, CteOptions }

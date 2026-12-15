@@ -280,6 +280,37 @@ describe('dialect-neutral migration adapter contract: validates the Semantic Pro
   })
 })
 
+/**
+ * Checks ordered, redacted physical actions without executing migration statements.
+ *
+ * @param preview - Physical migration preview inspected without executing its statements.
+ * @param member - Optional relation-member identity or contract adapter under evaluation.
+ */
+function assertMigrationPreview(
+  preview: Readonly<{
+    atomicity: 'plan-atomic' | 'statement-atomic' | 'non-atomic'
+    preconditions: MigrationProgram['preconditions']
+    actions: readonly MigrationDryRunAction[]
+  }>,
+  member: ReturnType<typeof createMigrationMember>,
+) {
+  expect(preview).toEqual(
+    structuredClone(returnsGroupedPhysicalActionsWithStableRedactionAndNoExecutionData),
+  )
+
+  expect('assertSession' in preview.actions[0].statements[0]).toBe(false)
+  expect('assertSession' in preview.actions[1].statements[0]).toBe(false)
+  expect(member.execute).not.toHaveBeenCalled()
+
+  expect(member.lower).toHaveBeenCalledWith(
+    expect.objectContaining({
+      profile: expect.objectContaining({ identityAdapter: 'postgresql' }) as unknown,
+    }),
+    expect.objectContaining({ identityAdapter: 'postgresql' }),
+    { columnDrop: 'guarded' },
+  )
+}
+
 describe('dialect-neutral migration program preview and issues', () => {
   it('should return grouped physical actions with stable redaction and no execution', async () => {
     const member = createMigrationMember()
@@ -664,37 +695,6 @@ describe('dialect-neutral migration program preview and issues: rejects lowering
     expect(member.execute).not.toHaveBeenCalled()
   })
 })
-
-/**
- * Checks ordered, redacted physical actions without executing migration statements.
- *
- * @param preview - Physical migration preview inspected without executing its statements.
- * @param member - Optional relation-member identity or contract adapter under evaluation.
- */
-function assertMigrationPreview(
-  preview: Readonly<{
-    atomicity: 'plan-atomic' | 'statement-atomic' | 'non-atomic'
-    preconditions: MigrationProgram['preconditions']
-    actions: readonly MigrationDryRunAction[]
-  }>,
-  member: ReturnType<typeof createMigrationMember>,
-) {
-  expect(preview).toEqual(
-    structuredClone(returnsGroupedPhysicalActionsWithStableRedactionAndNoExecutionData),
-  )
-
-  expect('assertSession' in preview.actions[0].statements[0]).toBe(false)
-  expect('assertSession' in preview.actions[1].statements[0]).toBe(false)
-  expect(member.execute).not.toHaveBeenCalled()
-
-  expect(member.lower).toHaveBeenCalledWith(
-    expect.objectContaining({
-      profile: expect.objectContaining({ identityAdapter: 'postgresql' }) as unknown,
-    }),
-    expect.objectContaining({ identityAdapter: 'postgresql' }),
-    { columnDrop: 'guarded' },
-  )
-}
 
 describe('migration execution policy contracts', () => {
   it('should snapshot concurrent policy before asynchronous observation', async () => {

@@ -26,28 +26,6 @@ import type {
   SqlExprAst,
 } from './types'
 
-/**
- * Lowers application columns and compiles SQL without changing the input AST.
- *
- * @example
- *   compileColumnQuery(resolved, selectAst)
- *
- * @param query - Resolved relation lookup and dialect compilation operations.
- * @param node - Query AST with logical column references.
- *
- * @returns Dialect SQL, parameters, and any output-name restoration metadata.
- */
-function compileColumnQuery(
-  query: DialectQueryResolution,
-  node: SqlAst,
-  columnNames?: ResolvedColumnNames,
-): CompiledQuery {
-  const projection: { sqlName: string; outputName: string }[] = []
-  const lowered = new ColumnQuery(query, columnNames).statement(node, projection)
-  const compiled = query.compile(lowered)
-  return projection.length ? { ...compiled, resultProjection: projection } : compiled
-}
-
 class ColumnQuery {
   /**
    * Binds physical column lowering to one resolved dialect context.
@@ -460,6 +438,28 @@ class ColumnQuery {
       })),
     }
   }
+}
+
+/**
+ * Lowers application columns and compiles SQL without changing the input AST.
+ *
+ * @example
+ *   compileColumnQuery(resolved, selectAst)
+ *
+ * @param query - Resolved relation lookup and dialect compilation operations.
+ * @param node - Query AST with logical column references.
+ *
+ * @returns Dialect SQL, parameters, and any output-name restoration metadata.
+ */
+function compileColumnQuery(
+  query: DialectQueryResolution,
+  node: SqlAst,
+  columnNames?: ResolvedColumnNames,
+): CompiledQuery {
+  const projection: { sqlName: string; outputName: string }[] = []
+  const lowered = new ColumnQuery(query, columnNames).statement(node, projection)
+  const compiled = query.compile(lowered)
+  return projection.length ? { ...compiled, resultProjection: projection } : compiled
 }
 
 export { compileColumnQuery }

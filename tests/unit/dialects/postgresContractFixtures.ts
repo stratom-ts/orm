@@ -610,6 +610,105 @@ const contractCatalogExecutor: CatalogExecutor = {
 }
 
 /**
+ * Builds expected mapped rows and parameter evidence for the lifecycle query.
+ *
+ * @returns Expected lifecycle query results and bindings.
+ */
+function createPostgresLifecycleExpectation() {
+  return {
+    queryRows: [{ id: 'lifecycle-1', label: 'connector-selected' }],
+    queryParam: 'connector-selected',
+  }
+}
+
+type PostgresLifecycleFixtureState = {
+  createdRelation: Readonly<{ schema: string; relation: string }> | undefined
+  selectedConnector: ReturnType<typeof createMockPostgresConnector> | undefined
+}
+
+/**
+ * Prepares lifecycle statement for the current fixture scenario.
+ *
+ * @param sql - Native SQL text being scanned, compiled, or observed.
+ * @param state - Mutable fixture state shared across observed calls and cleanup.
+ * @param connector - Connector that owns native connection resources.
+ * @param operationCommands - Recorded transaction and savepoint SQL commands.
+ *
+ * @returns The fixture statement with lifecycle observations attached where required.
+ */
+function prepareLifecycleStatement(
+  sql: string,
+  state: PostgresLifecycleFixtureState,
+  connector: ReturnType<typeof createMockPostgresConnector>,
+  operationCommands: OperationCommand[],
+) {
+  state.selectedConnector = connector
+
+  if (sql === 'select 1') operationCommands.push({ kind: 'ping' })
+  if (sql === 'begin') operationCommands.push({ kind: 'begin' })
+  if (sql === 'commit') operationCommands.push({ kind: 'commit' })
+
+  const statement = createMockStatement(
+    sql.includes('pg_try_advisory_lock')
+      ? [{ locked: true }]
+      : sql.includes('pg_advisory_unlock')
+        ? [{ unlocked: true }]
+        : sql.includes('current_database()')
+          ? [
+              {
+                database: 'contract_database',
+                schema: 'contract_schema',
+                version: '160000',
+              },
+            ]
+          : sql.includes('"lifecycle_records"')
+            ? [{ id: 'lifecycle-1', label: 'connector-selected' }]
+            : [],
+  )
+
+  if (!/^create table "contract_schema"\."lifecycle_records"/i.test(sql)) {
+    return statement
+  }
+
+  return {
+    ...statement,
+    /** Runs a fixture statement with configured outcomes. */
+    async run() {
+      state.createdRelation = {
+        schema: 'contract_schema',
+        relation: 'lifecycle_records',
+      }
+      return { success: true }
+    },
+  }
+}
+
+/** Keeps the lifecycle fixture catalog consistent with successful DDL. */
+function prepareObservedLifecycleStatement(
+  sql: string,
+  state: PostgresLifecycleFixtureState,
+  connector: ReturnType<typeof createMockPostgresConnector>,
+  operationCommands: OperationCommand[],
+  tables: Parameters<typeof applyPostgresFixtureDdl>[1],
+) {
+  const rows = postgresFixtureCatalogRows(sql, tables)
+
+  if (rows) return createMockStatement(rows)
+
+  const statement = prepareLifecycleStatement(sql, state, connector, operationCommands)
+
+  const run = statement.run.bind(statement)
+  return {
+    ...statement,
+    run: async () => {
+      const result = await run()
+      applyPostgresFixtureDdl(sql, tables)
+      return result
+    },
+  }
+}
+
+/**
  * Creates the postgres lifecycle runtime fixture used by the contract scenario.
  *
  * @returns The postgres lifecycle runtime fixture used by the contract scenario.
@@ -664,6 +763,110 @@ function createPostgresLifecycleRuntime(): DialectLifecycleContractRuntime {
         createPostgresLifecycleRuntimeData,
       ) satisfies MigrationPlan,
     },
+  }
+}
+
+/** Adds one valid step before a target rejected by PostgreSQL lowering. */
+function withInvalidPostgresTarget(base: PlannedMigration): PlannedMigration {
+  const relation = base.identities.resolve({ relation: 'records' })
+  const invalidRelation = {
+    ...relation,
+    namespace: relation.namespace.map((segment, index) =>
+      index === 0
+        ? {
+            ...segment,
+            identifier: {
+              ...segment.identifier,
+              spelling: 'other_database',
+              comparisonKey: 'other_database',
+            },
+          }
+        : segment,
+    ),
+  }
+
+  const column = base.identities.member('column', 'label')
+
+  return {
+    ...base,
+    plan: {
+      steps: [
+        { kind: 'set_not_null', target: { kind: 'column', relation, column } },
+        {
+          kind: 'set_not_null',
+          target: { kind: 'column', relation: invalidRelation, column },
+        },
+      ],
+    },
+  }
+}
+
+/** Creates the identity adapter mismatch fixture used by the contract scenario. */
+function createIdentityAdapterMismatch(
+  profile: MigrationContractCase['profile'],
+): MigrationContractCase['mismatchedProfiles']['identityAdapter'] {
+  return {
+    profile: {
+      ...profile,
+      identityAdapter: 'contract-other-identity',
+    },
+    issues: [
+      {
+        code: 'profile_mismatch',
+        message:
+          "Executing profile adapter 'contract-other-identity' does not match PostgreSQL",
+        sourceStepIndexes: [],
+      },
+      {
+        code: 'profile_mismatch',
+        message:
+          "Identity adapter 'postgresql' does not match executing adapter 'contract-other-identity'",
+        sourceStepIndexes: [],
+      },
+    ],
+  }
+}
+
+/** Creates the namespace context mismatch fixture used by the contract scenario. */
+function createNamespaceContextMismatch(
+  profile: MigrationContractCase['profile'],
+): MigrationContractCase['mismatchedProfiles']['namespaceContext'] {
+  return {
+    profile: {
+      ...profile,
+      namespaceContext: {
+        writableDefault: [
+          { role: 'database', spelling: 'contract_database' },
+          { role: 'schema', spelling: 'other_schema' },
+        ],
+      },
+    },
+    issues: [
+      {
+        code: 'profile_mismatch',
+        message: 'Writable namespace context does not match the executing session',
+        sourceStepIndexes: [],
+      },
+    ],
+  }
+}
+
+/** Creates the registration default mismatch fixture used by the contract scenario. */
+function createRegistrationDefaultMismatch(
+  profile: MigrationContractCase['profile'],
+): MigrationContractCase['mismatchedProfiles']['registrationDefault'] {
+  return {
+    profile: {
+      ...profile,
+      registrationDefault: [{ role: 'schema', spelling: 'other_schema' }],
+    },
+    issues: [
+      {
+        code: 'profile_mismatch',
+        message: 'Registration default does not match the executing configuration',
+        sourceStepIndexes: [],
+      },
+    ],
   }
 }
 
@@ -949,208 +1152,5 @@ const postgresSemanticContractInput = {
   },
   lifecycle: createPostgresLifecycleRuntime,
 } as const
-
-/** Adds one valid step before a target rejected by PostgreSQL lowering. */
-function withInvalidPostgresTarget(base: PlannedMigration): PlannedMigration {
-  const relation = base.identities.resolve({ relation: 'records' })
-  const invalidRelation = {
-    ...relation,
-    namespace: relation.namespace.map((segment, index) =>
-      index === 0
-        ? {
-            ...segment,
-            identifier: {
-              ...segment.identifier,
-              spelling: 'other_database',
-              comparisonKey: 'other_database',
-            },
-          }
-        : segment,
-    ),
-  }
-
-  const column = base.identities.member('column', 'label')
-
-  return {
-    ...base,
-    plan: {
-      steps: [
-        { kind: 'set_not_null', target: { kind: 'column', relation, column } },
-        {
-          kind: 'set_not_null',
-          target: { kind: 'column', relation: invalidRelation, column },
-        },
-      ],
-    },
-  }
-}
-
-/** Creates the identity adapter mismatch fixture used by the contract scenario. */
-function createIdentityAdapterMismatch(
-  profile: MigrationContractCase['profile'],
-): MigrationContractCase['mismatchedProfiles']['identityAdapter'] {
-  return {
-    profile: {
-      ...profile,
-      identityAdapter: 'contract-other-identity',
-    },
-    issues: [
-      {
-        code: 'profile_mismatch',
-        message:
-          "Executing profile adapter 'contract-other-identity' does not match PostgreSQL",
-        sourceStepIndexes: [],
-      },
-      {
-        code: 'profile_mismatch',
-        message:
-          "Identity adapter 'postgresql' does not match executing adapter 'contract-other-identity'",
-        sourceStepIndexes: [],
-      },
-    ],
-  }
-}
-
-/** Creates the namespace context mismatch fixture used by the contract scenario. */
-function createNamespaceContextMismatch(
-  profile: MigrationContractCase['profile'],
-): MigrationContractCase['mismatchedProfiles']['namespaceContext'] {
-  return {
-    profile: {
-      ...profile,
-      namespaceContext: {
-        writableDefault: [
-          { role: 'database', spelling: 'contract_database' },
-          { role: 'schema', spelling: 'other_schema' },
-        ],
-      },
-    },
-    issues: [
-      {
-        code: 'profile_mismatch',
-        message: 'Writable namespace context does not match the executing session',
-        sourceStepIndexes: [],
-      },
-    ],
-  }
-}
-
-/** Creates the registration default mismatch fixture used by the contract scenario. */
-function createRegistrationDefaultMismatch(
-  profile: MigrationContractCase['profile'],
-): MigrationContractCase['mismatchedProfiles']['registrationDefault'] {
-  return {
-    profile: {
-      ...profile,
-      registrationDefault: [{ role: 'schema', spelling: 'other_schema' }],
-    },
-    issues: [
-      {
-        code: 'profile_mismatch',
-        message: 'Registration default does not match the executing configuration',
-        sourceStepIndexes: [],
-      },
-    ],
-  }
-}
-
-type PostgresLifecycleFixtureState = {
-  createdRelation: Readonly<{ schema: string; relation: string }> | undefined
-  selectedConnector: ReturnType<typeof createMockPostgresConnector> | undefined
-}
-
-/**
- * Prepares lifecycle statement for the current fixture scenario.
- *
- * @param sql - Native SQL text being scanned, compiled, or observed.
- * @param state - Mutable fixture state shared across observed calls and cleanup.
- * @param connector - Connector that owns native connection resources.
- * @param operationCommands - Recorded transaction and savepoint SQL commands.
- *
- * @returns The fixture statement with lifecycle observations attached where required.
- */
-function prepareLifecycleStatement(
-  sql: string,
-  state: PostgresLifecycleFixtureState,
-  connector: ReturnType<typeof createMockPostgresConnector>,
-  operationCommands: OperationCommand[],
-) {
-  state.selectedConnector = connector
-
-  if (sql === 'select 1') operationCommands.push({ kind: 'ping' })
-  if (sql === 'begin') operationCommands.push({ kind: 'begin' })
-  if (sql === 'commit') operationCommands.push({ kind: 'commit' })
-
-  const statement = createMockStatement(
-    sql.includes('pg_try_advisory_lock')
-      ? [{ locked: true }]
-      : sql.includes('pg_advisory_unlock')
-        ? [{ unlocked: true }]
-        : sql.includes('current_database()')
-          ? [
-              {
-                database: 'contract_database',
-                schema: 'contract_schema',
-                version: '160000',
-              },
-            ]
-          : sql.includes('"lifecycle_records"')
-            ? [{ id: 'lifecycle-1', label: 'connector-selected' }]
-            : [],
-  )
-
-  if (!/^create table "contract_schema"\."lifecycle_records"/i.test(sql)) {
-    return statement
-  }
-
-  return {
-    ...statement,
-    /** Runs a fixture statement with configured outcomes. */
-    async run() {
-      state.createdRelation = {
-        schema: 'contract_schema',
-        relation: 'lifecycle_records',
-      }
-      return { success: true }
-    },
-  }
-}
-
-/**
- * Builds expected mapped rows and parameter evidence for the lifecycle query.
- *
- * @returns Expected lifecycle query results and bindings.
- */
-function createPostgresLifecycleExpectation() {
-  return {
-    queryRows: [{ id: 'lifecycle-1', label: 'connector-selected' }],
-    queryParam: 'connector-selected',
-  }
-}
-
-/** Keeps the lifecycle fixture catalog consistent with successful DDL. */
-function prepareObservedLifecycleStatement(
-  sql: string,
-  state: PostgresLifecycleFixtureState,
-  connector: ReturnType<typeof createMockPostgresConnector>,
-  operationCommands: OperationCommand[],
-  tables: Parameters<typeof applyPostgresFixtureDdl>[1],
-) {
-  const rows = postgresFixtureCatalogRows(sql, tables)
-
-  if (rows) return createMockStatement(rows)
-
-  const statement = prepareLifecycleStatement(sql, state, connector, operationCommands)
-
-  const run = statement.run.bind(statement)
-  return {
-    ...statement,
-    run: async () => {
-      const result = await run()
-      applyPostgresFixtureDdl(sql, tables)
-      return result
-    },
-  }
-}
 
 export { postgresSemanticContractInput }

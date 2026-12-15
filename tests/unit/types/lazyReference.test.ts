@@ -39,32 +39,35 @@ const idColumns = { id: string() }
 type IdTarget = ReferenceTarget<typeof idColumns>
 
 it('should check narrow target contracts across genuinely circular declarations', () => {
-  const A = defineTable(
-    'a',
-    {
-      ...idColumns,
-      bId: (() => {
-        // @ts-expect-error The circular target contract exposes no missing key.
-        reference(string(), (): IdTarget => B, 'missing')
-        return reference(string(), (): IdTarget => B, 'id')
-      })(),
-    },
-    { primaryKey: 'id' },
-  )
+  const tables = {
+    A: defineTable(
+      'a',
+      {
+        ...idColumns,
+        bId: (() => {
+          // @ts-expect-error The circular target contract exposes no missing key.
+          reference(string(), (): IdTarget => tables.B, 'missing')
+          return reference(string(), (): IdTarget => tables.B, 'id')
+        })(),
+      },
+      { primaryKey: 'id' },
+    ),
+    B: defineTable(
+      'b',
+      {
+        ...idColumns,
+        count: number(),
+        aId: (() => {
+          // @ts-expect-error A circular string key rejects a numeric local schema.
+          reference(number(), (): IdTarget => tables.A, 'id')
+          return reference(string(), (): IdTarget => tables.A, 'id')
+        })(),
+      },
+      { primaryKey: 'id' },
+    ),
+  }
 
-  const B = defineTable(
-    'b',
-    {
-      ...idColumns,
-      count: number(),
-      aId: (() => {
-        // @ts-expect-error A circular string key rejects a numeric local schema.
-        reference(number(), (): IdTarget => A, 'id')
-        return reference(string(), (): IdTarget => A, 'id')
-      })(),
-    },
-    { primaryKey: 'id' },
-  )
+  const { A, B } = tables
 
   expectTypeOf(A.bId.__type).toEqualTypeOf<string>()
   expectTypeOf(B.aId.__type).toEqualTypeOf<string>()

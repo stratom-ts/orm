@@ -112,18 +112,6 @@ type TableProofDecisions = {
   options: () => CatalogTable['options']['items']
 }
 
-/** Retains a recognized failed decision so recovery sees the same evidence. */
-function rememberMetadataDecision<T>(prove: () => T): () => T {
-  let result: { value: T } | { error: SqliteTableMetadataError } | undefined
-  return () => {
-    result ??= captureMetadataDecision(prove)
-
-    if ('error' in result) throw result.error
-
-    return result.value
-  }
-}
-
 function captureMetadataDecision<T>(prove: () => T) {
   try {
     return { value: prove() }
@@ -134,36 +122,15 @@ function captureMetadataDecision<T>(prove: () => T) {
   }
 }
 
-function relationProofDecisions(
-  row: TableRow,
-  schema: SchemaRow | undefined,
-  evidence: SqliteTableObservations,
-  identities: CanonicalRelationIdentityModule,
-  native: NativeProof,
-): TableProofDecisions {
-  let columns: (() => ReturnType<typeof decodeCatalogColumns>) | undefined
-  const options = rememberMetadataDecision(() => {
-    if (row.type === 'table' || row.type === 'virtual')
-      verifyNativeTableEvidence(row, schema?.sql ?? null, native)
+/** Retains a recognized failed decision so recovery sees the same evidence. */
+function rememberMetadataDecision<T>(prove: () => T): () => T {
+  let result: { value: T } | { error: SqliteTableMetadataError } | undefined
+  return () => {
+    result ??= captureMetadataDecision(prove)
 
-    return catalogTableOptions(row)
-  })
+    if ('error' in result) throw result.error
 
-  return {
-    native,
-    options,
-    columns(definition) {
-      columns ??= rememberMetadataDecision(() =>
-        decodeCatalogColumns(
-          row,
-          schema,
-          evidence.xinfo.get(row.name) ?? [],
-          definition,
-          identities,
-        ),
-      )
-      return columns()
-    },
+    return result.value
   }
 }
 
@@ -300,65 +267,6 @@ function quotedSqlEnd(
   throw new SqliteTableMetadataError(
     `Malformed SQLite schema SQL: unterminated ${description}`,
   )
-}
-
-/**
- * Collects unquoted SQL tokens while skipping quoted text and comments.
- *
- * @param sql - Native SQL text being scanned, compiled, or observed.
- *
- * @returns SQL tokens used to classify native clauses without interpreting quoted text as
- *   syntax.
- */
-function tokenizeSqliteSql(sql: string) {
-  let index = 0
-  const collector = createSqlTokenCollector()
-
-  while (index < sql.length) {
-    const character = sql[index]
-    const blockCommentEnd =
-      character === '/' && sql[index + 1] === '*' ? sql.indexOf('*/', index + 2) : null
-
-    if (blockCommentEnd === -1) {
-      throw new SqliteTableMetadataError(
-        'Malformed SQLite schema SQL: unterminated block comment',
-      )
-    }
-
-    if (character === '-' && sql[index + 1] === '-') {
-      const end = sql.indexOf('\n', index + 2)
-      index = end < 0 ? sql.length : end + 1
-      collector.flush()
-      continue
-    }
-
-    if (blockCommentEnd !== null) {
-      index = blockCommentEnd + 2
-      collector.flush()
-      continue
-    }
-
-    if (character === "'") {
-      collector.flush()
-      index = quotedSqlEnd(sql, index, "'", true, 'string')
-      continue
-    }
-
-    if (character === '"' || character === '`' || character === '[') {
-      collector.flush()
-      const close = character === '[' ? ']' : character
-      index = quotedSqlEnd(sql, index, close, close !== ']', 'quoted identifier')
-      continue
-    }
-
-    if (/[A-Za-z0-9_]/.test(character)) collector.append(character)
-    else collector.flush()
-
-    index++
-  }
-
-  collector.flush()
-  return collector.tokens
 }
 
 type DefinitionToken = {
@@ -634,6 +542,18 @@ function definitionTopLevelIndex(
   return -1
 }
 
+/** Distinguishes a generated-column clause from GENERATED used in a type name. */
+function definitionGeneratedStart(
+  segment: readonly DefinitionToken[],
+  index: number,
+): boolean {
+  if (!definitionWord(segment[index], 'GENERATED')) return false
+
+  const asIndex = definitionWord(segment[index + 1], 'ALWAYS') ? index + 2 : index + 1
+
+  return definitionWord(segment[asIndex], 'AS') && segment[asIndex + 1]?.value === '('
+}
+
 /** Recognizes a real column constraint without consuming type-name keywords. */
 function definitionColumnConstraintAt(
   segment: readonly DefinitionToken[],
@@ -656,16 +576,42 @@ function definitionColumnConstraintAt(
   )
 }
 
-/** Distinguishes a generated-column clause from GENERATED used in a type name. */
-function definitionGeneratedStart(
+/** Extracts a DEFAULT clause up to the next top-level column constraint. */
+function definitionColumnDefault(
   segment: readonly DefinitionToken[],
-  index: number,
-): boolean {
-  if (!definitionWord(segment[index], 'GENERATED')) return false
+  constraintStart: number,
+): string | null {
+  const defaultIndex = definitionTopLevelIndex(segment, constraintStart, (index) =>
+    definitionWord(segment[index], 'DEFAULT'),
+  )
 
-  const asIndex = definitionWord(segment[index + 1], 'ALWAYS') ? index + 2 : index + 1
+  if (defaultIndex < 0) return null
 
-  return definitionWord(segment[asIndex], 'AS') && segment[asIndex + 1]?.value === '('
+  const defaultEnd = definitionTopLevelIndex(segment, defaultIndex + 1, (index) => {
+    if (index === defaultIndex + 1) return false
+
+    return definitionColumnConstraintAt(segment, index)
+  })
+
+  return definitionSql(
+    segment.slice(defaultIndex + 1, defaultEnd < 0 ? segment.length : defaultEnd),
+  )
+}
+
+/** Finds a column's own collation outside defaults and other expressions. */
+function definitionColumnCollation(segment: readonly DefinitionToken[]): string | null {
+  let depth = 0
+  for (let index = 1; index < segment.length; index++) {
+    const token = segment[index]
+
+    if (token.kind === 'symbol' && token.value === '(') depth++
+    if (token.kind === 'symbol' && token.value === ')') depth--
+
+    if (depth === 0 && definitionWord(token, 'COLLATE'))
+      return definitionIdentifier(segment[index + 1])
+  }
+
+  return null
 }
 
 /** Extracts one ordinary-table column's independently retained native facts. */
@@ -713,44 +659,6 @@ function definitionColumnEvidence(
     default: defaultSql,
     hidden,
   }
-}
-
-/** Extracts a DEFAULT clause up to the next top-level column constraint. */
-function definitionColumnDefault(
-  segment: readonly DefinitionToken[],
-  constraintStart: number,
-): string | null {
-  const defaultIndex = definitionTopLevelIndex(segment, constraintStart, (index) =>
-    definitionWord(segment[index], 'DEFAULT'),
-  )
-
-  if (defaultIndex < 0) return null
-
-  const defaultEnd = definitionTopLevelIndex(segment, defaultIndex + 1, (index) => {
-    if (index === defaultIndex + 1) return false
-
-    return definitionColumnConstraintAt(segment, index)
-  })
-
-  return definitionSql(
-    segment.slice(defaultIndex + 1, defaultEnd < 0 ? segment.length : defaultEnd),
-  )
-}
-
-/** Finds a column's own collation outside defaults and other expressions. */
-function definitionColumnCollation(segment: readonly DefinitionToken[]): string | null {
-  let depth = 0
-  for (let index = 1; index < segment.length; index++) {
-    const token = segment[index]
-
-    if (token.kind === 'symbol' && token.value === '(') depth++
-    if (token.kind === 'symbol' && token.value === ')') depth--
-
-    if (depth === 0 && definitionWord(token, 'COLLATE'))
-      return definitionIdentifier(segment[index + 1])
-  }
-
-  return null
 }
 
 function definitionPrimaryKey(
@@ -860,6 +768,19 @@ function decodeDefinitionSegment(
   return result
 }
 
+/** Reads STRICT and WITHOUT ROWID from the suffix after the table body. */
+function definitionTableOptions(tokens: readonly DefinitionToken[], bodyEnd: number) {
+  const suffix = tokens.slice(bodyEnd + 1)
+
+  return {
+    strict: suffix.some((token) => definitionWord(token, 'STRICT')),
+    withoutRowid: suffix.some(
+      (token, index) =>
+        definitionWord(token, 'WITHOUT') && definitionWord(suffix[index + 1], 'ROWID'),
+    ),
+  }
+}
+
 /** Reads actual CREATE TABLE facts, excluding defaults and comments as syntax. */
 function nativeDefinitionEvidence(sql: string): NativeDefinitionEvidence {
   const tokens = definitionTokens(sql)
@@ -925,29 +846,6 @@ function nativeDefinitionEvidence(sql: string): NativeDefinitionEvidence {
   return result
 }
 
-/** Reads STRICT and WITHOUT ROWID from the suffix after the table body. */
-function definitionTableOptions(tokens: readonly DefinitionToken[], bodyEnd: number) {
-  const suffix = tokens.slice(bodyEnd + 1)
-
-  return {
-    strict: suffix.some((token) => definitionWord(token, 'STRICT')),
-    withoutRowid: suffix.some(
-      (token, index) =>
-        definitionWord(token, 'WITHOUT') && definitionWord(suffix[index + 1], 'ROWID'),
-    ),
-  }
-}
-
-/** Tests for an unquoted SQL token outside strings and comments. */
-function hasSqlToken(sql: string, wanted: string): boolean {
-  return tokenizeSqliteSql(sql).includes(wanted)
-}
-
-/** Checks reservation-only definitions with the same native SQL scanner as table proof. */
-function containsNamedSqliteConstraint(sql: string): boolean {
-  return hasSqlToken(sql, 'CONSTRAINT')
-}
-
 /**
  * Validates a native foreign-key action and maps it to the portable catalog model.
  *
@@ -1006,30 +904,6 @@ function sameCandidateKeyColumns(
   )
 }
 
-/** Establishes local management before proving table members. */
-function initialRelationManagement(
-  row: TableRow,
-  schema: SchemaRow | undefined,
-  nativeDefinition: CatalogRelation['nativeDefinition'],
-) {
-  let initialManaged =
-    row.type === 'table' &&
-    row.wr === 0 &&
-    row.strict === 0 &&
-    schema?.sql !== null &&
-    schema !== undefined
-  const opaque: OpaqueCatalogObject[] = []
-
-  initialManaged = classifySqliteRelationManagement(
-    row,
-    initialManaged,
-    opaque,
-    nativeDefinition,
-  )
-
-  return { managed: initialManaged, opaque }
-}
-
 /** Marks unsupported native relation kinds and table options as unmanaged. */
 function classifySqliteRelationManagement(
   row: TableRow,
@@ -1053,48 +927,28 @@ function classifySqliteRelationManagement(
   return initialManaged
 }
 
-/** Decodes column facts and preserves evidence outside the managed profile. */
-function decodeCatalogColumns(
+/** Establishes local management before proving table members. */
+function initialRelationManagement(
   row: TableRow,
   schema: SchemaRow | undefined,
-  observedColumns: readonly XInfoRow[],
   nativeDefinition: CatalogRelation['nativeDefinition'],
-  identities: ReturnType<typeof sqliteIdentity.create>,
 ) {
-  let managed = true
+  let initialManaged =
+    row.type === 'table' &&
+    row.wr === 0 &&
+    row.strict === 0 &&
+    schema?.sql !== null &&
+    schema !== undefined
   const opaque: OpaqueCatalogObject[] = []
-  const columns = orderSqliteColumns(observedColumns, row)
 
-  const seenCids = new Set<number>()
-  const seenColumnNames = new Set<string>()
-  const decodedColumns: CatalogColumn[] = []
-  for (const column of columns) {
-    if (seenCids.has(column.cid))
-      throw new SqliteTableMetadataError(
-        `Duplicate SQLite table_xinfo cid for ${JSON.stringify(row.name)}`,
-      )
+  initialManaged = classifySqliteRelationManagement(
+    row,
+    initialManaged,
+    opaque,
+    nativeDefinition,
+  )
 
-    const columnKey = identities.member('column', column.name).comparisonKey
-
-    if (seenColumnNames.has(columnKey))
-      throw new SqliteTableMetadataError(
-        `Duplicate SQLite table_xinfo column for ${JSON.stringify(row.name)}`,
-      )
-
-    seenCids.add(column.cid)
-    seenColumnNames.add(columnKey)
-    managed = appendSqliteColumnEvidence(
-      column,
-      schema,
-      managed,
-      opaque,
-      row,
-      nativeDefinition,
-      decodedColumns,
-    )
-  }
-
-  return { columns, decodedColumns, managed, opaque }
+  return { managed: initialManaged, opaque }
 }
 
 /**
@@ -1121,6 +975,37 @@ function orderSqliteColumns(observedColumns: readonly XInfoRow[], row: TableRow)
     )
 
   return columns
+}
+
+/**
+ * Decodes defaults and generation facts from one SQLite column observation.
+ *
+ * @param column - Authored or observed column metadata used for storage comparison.
+ * @param schema - Native schema definition used to check table SQL and relation identity.
+ *
+ * @returns Default and generation evidence derived from native column and rowid facts.
+ */
+function sqliteColumnValueFacts(column: XInfoRow, schema: SchemaRow | undefined) {
+  const type: CatalogColumn['dataType'] = present({
+    native: column.type,
+    comparisonKey: normalizeSqliteDataType(column.type),
+    family: normalizeSqliteDataType(column.type),
+    parameters: [],
+    userDefined: absent,
+  })
+
+  const columnNative = schema?.sql
+    ? present(schema.sql)
+    : unsupported('SQLite column definition is unavailable')
+
+  const generated =
+    column.hidden === 2 || column.hidden === 3
+      ? unsupported('SQLite generated column expression is not independently available')
+      : column.hidden === 1
+        ? unsupported('SQLite hidden column is not managed')
+        : absent
+
+  return { type, generated, columnNative }
 }
 
 /**
@@ -1189,35 +1074,48 @@ function appendSqliteColumnEvidence(
   return managed
 }
 
-/**
- * Decodes defaults and generation facts from one SQLite column observation.
- *
- * @param column - Authored or observed column metadata used for storage comparison.
- * @param schema - Native schema definition used to check table SQL and relation identity.
- *
- * @returns Default and generation evidence derived from native column and rowid facts.
- */
-function sqliteColumnValueFacts(column: XInfoRow, schema: SchemaRow | undefined) {
-  const type: CatalogColumn['dataType'] = present({
-    native: column.type,
-    comparisonKey: normalizeSqliteDataType(column.type),
-    family: normalizeSqliteDataType(column.type),
-    parameters: [],
-    userDefined: absent,
-  })
+/** Decodes column facts and preserves evidence outside the managed profile. */
+function decodeCatalogColumns(
+  row: TableRow,
+  schema: SchemaRow | undefined,
+  observedColumns: readonly XInfoRow[],
+  nativeDefinition: CatalogRelation['nativeDefinition'],
+  identities: ReturnType<typeof sqliteIdentity.create>,
+) {
+  let managed = true
+  const opaque: OpaqueCatalogObject[] = []
+  const columns = orderSqliteColumns(observedColumns, row)
 
-  const columnNative = schema?.sql
-    ? present(schema.sql)
-    : unsupported('SQLite column definition is unavailable')
+  const seenCids = new Set<number>()
+  const seenColumnNames = new Set<string>()
+  const decodedColumns: CatalogColumn[] = []
+  for (const column of columns) {
+    if (seenCids.has(column.cid))
+      throw new SqliteTableMetadataError(
+        `Duplicate SQLite table_xinfo cid for ${JSON.stringify(row.name)}`,
+      )
 
-  const generated =
-    column.hidden === 2 || column.hidden === 3
-      ? unsupported('SQLite generated column expression is not independently available')
-      : column.hidden === 1
-        ? unsupported('SQLite hidden column is not managed')
-        : absent
+    const columnKey = identities.member('column', column.name).comparisonKey
 
-  return { type, generated, columnNative }
+    if (seenColumnNames.has(columnKey))
+      throw new SqliteTableMetadataError(
+        `Duplicate SQLite table_xinfo column for ${JSON.stringify(row.name)}`,
+      )
+
+    seenCids.add(column.cid)
+    seenColumnNames.add(columnKey)
+    managed = appendSqliteColumnEvidence(
+      column,
+      schema,
+      managed,
+      opaque,
+      row,
+      nativeDefinition,
+      decodedColumns,
+    )
+  }
+
+  return { columns, decodedColumns, managed, opaque }
 }
 
 function validateAuxiliaryEntries(info: IndexInfoRow[], index: IndexListRow): void {
@@ -1290,41 +1188,6 @@ function decodeIndexColumns(
   if (keyEntries.length === 0) simple = false
 
   return { columnsForIndex, simple }
-}
-
-/** Decodes table SQL facts and preserves unsupported clauses as opaque evidence. */
-function tableSqlEvidence(
-  schema: SchemaRow | undefined,
-  rowidAlias: boolean,
-  nativeDefinition: CatalogRelation['nativeDefinition'],
-) {
-  const opaque: OpaqueCatalogObject[] = []
-  const createSql = schema?.sql ?? null
-  const tokens = tokenizeSqliteSql(createSql ?? '')
-  const constraintName = tokens.includes('CONSTRAINT')
-    ? unknown('SQLite does not expose authored constraint names')
-    : absent
-
-  const managed = constraintName.state !== 'unknown'
-
-  if (constraintName.state === 'unknown') {
-    opaque.push({
-      kind: 'constraint',
-      name: constraintName,
-      nativeDefinition,
-      reason: 'SQLite authored constraint names are not exposed by catalog PRAGMAs',
-    })
-  }
-
-  const clauses = decodeTableSqlClauses(
-    tokens,
-    managed,
-    opaque,
-    nativeDefinition,
-    rowidAlias,
-  )
-
-  return { createSql, constraintName, ...clauses, opaque }
 }
 
 /**
@@ -1440,58 +1303,6 @@ function foreignGroupIsConsistent(group: ForeignKeyRow[], first: ForeignKeyRow):
 }
 
 /**
- * Resolves a foreign-key target against the observed main-database catalog.
- *
- * @param group - Native rows forming one composite foreign key.
- * @param first - First observation or composite-key row used as the comparison baseline.
- * @param mainTables - Validated ordinary tables observed in SQLite's main database.
- * @param xinfo - Native table-column observations indexed by table name.
- * @param identities - Canonical identity operations for the resolved namespace context.
- *
- * @returns A foreign-key target against the observed main-database catalog.
- */
-function resolveForeignTarget(
-  group: ForeignKeyRow[],
-  first: ForeignKeyRow,
-  mainTables: readonly TableRow[],
-  xinfo: ReadonlyMap<string, XInfoRow[]>,
-  identities: ReturnType<typeof sqliteIdentity.create>,
-) {
-  /** Resolves a native relation name under the current catalog namespace. */
-  const scopeIdentity = (name: string) => identities.resolve(relationInput('main', name))
-  const targetTable = mainTables.find(
-    (candidate) =>
-      scopeIdentity(candidate.name).relation.comparisonKey ===
-      scopeIdentity(first.table).relation.comparisonKey,
-  )
-
-  const targetIdentity = scopeIdentity(targetTable?.name ?? first.table)
-  const requestedTargetColumns = group.map((entry) => entry.to)
-  const targetInfo = targetTable
-    ? xinfo
-        .get(targetTable.name)
-        ?.slice()
-        .sort((left, right) => left.cid - right.cid)
-    : undefined
-
-  const { targetColumns, parentPrimaryKey } = foreignTargetColumns(
-    targetInfo,
-    requestedTargetColumns,
-    identities,
-  )
-
-  return describeForeignKeyTarget(
-    targetInfo,
-    targetColumns,
-    group,
-    identities,
-    targetTable,
-    targetIdentity,
-    parentPrimaryKey,
-  )
-}
-
-/**
  * Resolves explicit target columns or the referenced table's primary-key order.
  *
  * @param targetInfo - Validated native column evidence for the referenced table.
@@ -1572,6 +1383,58 @@ function describeForeignKeyTarget(
     targetColumns,
     targetColumnsObserved,
   }
+}
+
+/**
+ * Resolves a foreign-key target against the observed main-database catalog.
+ *
+ * @param group - Native rows forming one composite foreign key.
+ * @param first - First observation or composite-key row used as the comparison baseline.
+ * @param mainTables - Validated ordinary tables observed in SQLite's main database.
+ * @param xinfo - Native table-column observations indexed by table name.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ *
+ * @returns A foreign-key target against the observed main-database catalog.
+ */
+function resolveForeignTarget(
+  group: ForeignKeyRow[],
+  first: ForeignKeyRow,
+  mainTables: readonly TableRow[],
+  xinfo: ReadonlyMap<string, XInfoRow[]>,
+  identities: ReturnType<typeof sqliteIdentity.create>,
+) {
+  /** Resolves a native relation name under the current catalog namespace. */
+  const scopeIdentity = (name: string) => identities.resolve(relationInput('main', name))
+  const targetTable = mainTables.find(
+    (candidate) =>
+      scopeIdentity(candidate.name).relation.comparisonKey ===
+      scopeIdentity(first.table).relation.comparisonKey,
+  )
+
+  const targetIdentity = scopeIdentity(targetTable?.name ?? first.table)
+  const requestedTargetColumns = group.map((entry) => entry.to)
+  const targetInfo = targetTable
+    ? xinfo
+        .get(targetTable.name)
+        ?.slice()
+        .sort((left, right) => left.cid - right.cid)
+    : undefined
+
+  const { targetColumns, parentPrimaryKey } = foreignTargetColumns(
+    targetInfo,
+    requestedTargetColumns,
+    identities,
+  )
+
+  return describeForeignKeyTarget(
+    targetInfo,
+    targetColumns,
+    group,
+    identities,
+    targetTable,
+    targetIdentity,
+    parentPrimaryKey,
+  )
 }
 
 /**
@@ -1701,6 +1564,44 @@ function relationDefinition(row: TableRow, schema: SchemaRow | undefined) {
   return { nativeDefinition, tableKind }
 }
 
+/**
+ * Checks backing-index member order and supported primary-key semantics.
+ *
+ * @param pkIndex - Native index backing the observed primary key.
+ * @param indexInfos - Native index-member observations indexed by physical index name.
+ * @param row - Current native catalog row, insert row, or result object.
+ * @param pks - Native primary-key rows in key-column order.
+ *
+ * @returns True when backing-index member order and supported primary-key semantics.
+ */
+function primaryKeyIndexSemantics(
+  pkIndex: IndexListRow | undefined,
+  indexInfos: Map<string, IndexInfoRow[]>,
+  row: TableRow,
+  pks: XInfoRow[],
+) {
+  const pkInfo = pkIndex ? (indexInfos.get(`${row.name}\0${pkIndex.name}`) ?? []) : []
+
+  const pkTerms = pkInfo
+    .filter((entry) => entry.key === 1)
+    .sort((a, b) => a.seqno - b.seqno)
+
+  const pkSimple =
+    pks.length === 0 ||
+    (pkIndex === undefined
+      ? row.wr === 0
+      : pkTerms.length === pks.length &&
+        pkTerms.every(
+          (entry, position) =>
+            entry.cid === pks[position].cid &&
+            entry.name === pks[position].name &&
+            entry.desc === 0 &&
+            entry.coll === 'BINARY',
+        ))
+
+  return pkSimple
+}
+
 /** Decodes primary-key semantics and applies rowid generation to its column. */
 function createPrimaryKey(
   row: TableRow,
@@ -1743,156 +1644,6 @@ function createPrimaryKey(
   return { primaryKey, managed: pkSimple }
 }
 
-/**
- * Checks backing-index member order and supported primary-key semantics.
- *
- * @param pkIndex - Native index backing the observed primary key.
- * @param indexInfos - Native index-member observations indexed by physical index name.
- * @param row - Current native catalog row, insert row, or result object.
- * @param pks - Native primary-key rows in key-column order.
- *
- * @returns True when backing-index member order and supported primary-key semantics.
- */
-function primaryKeyIndexSemantics(
-  pkIndex: IndexListRow | undefined,
-  indexInfos: Map<string, IndexInfoRow[]>,
-  row: TableRow,
-  pks: XInfoRow[],
-) {
-  const pkInfo = pkIndex ? (indexInfos.get(`${row.name}\0${pkIndex.name}`) ?? []) : []
-
-  const pkTerms = pkInfo
-    .filter((entry) => entry.key === 1)
-    .sort((a, b) => a.seqno - b.seqno)
-
-  const pkSimple =
-    pks.length === 0 ||
-    (pkIndex === undefined
-      ? row.wr === 0
-      : pkTerms.length === pks.length &&
-        pkTerms.every(
-          (entry, position) =>
-            entry.cid === pks[position].cid &&
-            entry.name === pks[position].name &&
-            entry.desc === 0 &&
-            entry.coll === 'BINARY',
-        ))
-
-  return pkSimple
-}
-
-/** Decodes one index and its backing UNIQUE constraint from native evidence. */
-function decodeCatalogIndex(
-  index: IndexListRow,
-  info: IndexInfoRow[],
-  columns: XInfoRow[],
-  indexSchemas: SqliteIndexSchemas,
-  identities: ReturnType<typeof sqliteIdentity.create>,
-  constraintName: CatalogFact<string>,
-  createSql: string | null,
-  native: NativeProof,
-): SqliteIndexEvidence {
-  const keyEntries = validateIndexSequence(info, index)
-
-  if (index.origin === 'c') {
-    const indexKey = identities.member('index', index.name).comparisonKey
-    const indexSql = indexSchemas.byName.get(indexKey)?.[0]?.sql ?? null
-
-    if (indexSql === null)
-      throw new SqliteTableMetadataError(
-        `SQLite user index ${JSON.stringify(index.name)} is missing sqlite_schema definition`,
-      )
-
-    const { columnsForIndex, simple } = decodeIndexColumns(keyEntries, index, columns)
-    verifyNativeIndexAgainstTable(index, indexSql, simple, createSql, native)
-
-    return {
-      managed: simple,
-      catalogIndex: decodeSqliteUserIndex(index, columnsForIndex, simple, indexSql),
-    }
-  } else if (index.origin === 'u') {
-    const { columnsForIndex, simple } = decodeIndexColumns(keyEntries, index, columns)
-
-    return {
-      managed: simple,
-      uniqueConstraint: {
-        name: constraintName,
-        columns: columnsForIndex,
-        semantics: simple
-          ? present({ kind: 'simple' })
-          : unsupported('SQLite UNIQUE constraint uses unsupported index semantics'),
-        validity: present('valid'),
-        nativeDefinition: createSql
-          ? present(createSql)
-          : unsupported('SQLite UNIQUE constraint definition is unavailable'),
-      },
-    }
-  }
-
-  return { managed: true }
-}
-
-/** Cross-checks a user index using collations retained in its table definition. */
-function verifyNativeIndexAgainstTable(
-  index: IndexListRow,
-  indexSql: string,
-  observedSimple: boolean,
-  tableSql: string | null,
-  native: NativeProof,
-): void {
-  if (tableSql === null)
-    throw new SqliteTableMetadataError(
-      `SQLite user index ${JSON.stringify(index.name)} is missing native table definition`,
-    )
-
-  const nativeColumns = native(tableSql).columns
-  const columnCollations = new Map(
-    nativeColumns.map((column) => [
-      asciiFoldSqliteIdentifier(column.name),
-      column.collation,
-    ]),
-  )
-
-  verifyNativeIndexSemantics(index, indexSql, observedSimple, columnCollations)
-}
-
-/** Cross-checks user-index simplicity and partiality against CREATE INDEX SQL. */
-function verifyNativeIndexSemantics(
-  index: IndexListRow,
-  sql: string,
-  observedSimple: boolean,
-  columnCollations: ReadonlyMap<string, string>,
-): void {
-  const tokens = definitionTokens(sql)
-  const on = tokens.findIndex((token) => definitionWord(token, 'ON'))
-  const open = tokens.findIndex(
-    (token, position) => position > on && token.kind === 'symbol' && token.value === '(',
-  )
-
-  if (on < 0 || open < 0)
-    throw new SqliteTableMetadataError(
-      `SQLite user index ${JSON.stringify(index.name)} has malformed native definition`,
-    )
-
-  const terms = definitionSegments(tokens, open)
-  const end = terms.end
-  const partial = tokens.slice(end + 1).some((token) => definitionWord(token, 'WHERE'))
-
-  if (partial !== (index.partial === 1))
-    throw new SqliteTableMetadataError(
-      `SQLite user index ${JSON.stringify(index.name)} has inconsistent native partial-index evidence`,
-    )
-
-  const simple =
-    !partial &&
-    terms.segments.every((term) => definitionIndexTermIsSimple(term, columnCollations))
-
-  if (simple !== observedSimple)
-    throw new SqliteTableMetadataError(
-      `SQLite user index ${JSON.stringify(index.name)} has inconsistent native index-semantics evidence`,
-    )
-}
-
 /** Recognizes one ascending column term whose effective native collation is BINARY. */
 function definitionIndexTermIsSimple(
   term: readonly DefinitionToken[],
@@ -1932,6 +1683,67 @@ function definitionIndexTermIsSimple(
   return asciiFoldSqliteIdentifier(collation) === 'binary'
 }
 
+/** Cross-checks user-index simplicity and partiality against CREATE INDEX SQL. */
+function verifyNativeIndexSemantics(
+  index: IndexListRow,
+  sql: string,
+  observedSimple: boolean,
+  columnCollations: ReadonlyMap<string, string>,
+): void {
+  const tokens = definitionTokens(sql)
+  const on = tokens.findIndex((token) => definitionWord(token, 'ON'))
+  const open = tokens.findIndex(
+    (token, position) => position > on && token.kind === 'symbol' && token.value === '(',
+  )
+
+  if (on < 0 || open < 0)
+    throw new SqliteTableMetadataError(
+      `SQLite user index ${JSON.stringify(index.name)} has malformed native definition`,
+    )
+
+  const terms = definitionSegments(tokens, open)
+  const end = terms.end
+  const partial = tokens.slice(end + 1).some((token) => definitionWord(token, 'WHERE'))
+
+  if (partial !== (index.partial === 1))
+    throw new SqliteTableMetadataError(
+      `SQLite user index ${JSON.stringify(index.name)} has inconsistent native partial-index evidence`,
+    )
+
+  const simple =
+    !partial &&
+    terms.segments.every((term) => definitionIndexTermIsSimple(term, columnCollations))
+
+  if (simple !== observedSimple)
+    throw new SqliteTableMetadataError(
+      `SQLite user index ${JSON.stringify(index.name)} has inconsistent native index-semantics evidence`,
+    )
+}
+
+/** Cross-checks a user index using collations retained in its table definition. */
+function verifyNativeIndexAgainstTable(
+  index: IndexListRow,
+  indexSql: string,
+  observedSimple: boolean,
+  tableSql: string | null,
+  native: NativeProof,
+): void {
+  if (tableSql === null)
+    throw new SqliteTableMetadataError(
+      `SQLite user index ${JSON.stringify(index.name)} is missing native table definition`,
+    )
+
+  const nativeColumns = native(tableSql).columns
+  const columnCollations = new Map(
+    nativeColumns.map((column) => [
+      asciiFoldSqliteIdentifier(column.name),
+      column.collation,
+    ]),
+  )
+
+  verifyNativeIndexSemantics(index, indexSql, observedSimple, columnCollations)
+}
+
 /**
  * Rejects repeated or invalid native index sequence numbers.
  *
@@ -1960,59 +1772,6 @@ function validateIndexSequence(info: IndexInfoRow[], index: IndexListRow) {
 
   validateAuxiliaryEntries(info, index)
   return keyEntries
-}
-
-/** Decodes one foreign-key group and verifies its referenced candidate key. */
-function decodeCatalogForeignKey(
-  row: TableRow,
-  group: ForeignKeyRow[],
-  columns: XInfoRow[],
-  mainTables: readonly TableRow[],
-  evidence: SqliteTableObservations,
-  identities: ReturnType<typeof sqliteIdentity.create>,
-  createSql: string | null,
-  constraintName: CatalogFact<string>,
-): { foreignKey: CatalogForeignKey; managed: boolean } {
-  const { xinfo, indexLists, indexInfos } = evidence
-  const { first, sourceColumns, onDelete, onUpdate } = decodeForeignKeySource(
-    group,
-    row,
-    columns,
-    identities,
-  )
-
-  const target = resolveForeignTarget(group, first, mainTables, xinfo, identities)
-  const { fkSimple, targetKeyValid, targetKeyUnknown } = resolveForeignKeySemantics(
-    target,
-    indexLists,
-    indexInfos,
-    identities,
-    first,
-  )
-
-  const foreignKey: CatalogForeignKey = {
-    name: constraintName,
-    columns: sourceColumns,
-    semantics: fkSimple
-      ? present({ kind: 'simple' })
-      : unsupported(
-          'SQLite foreign key has implicit target columns or rich match semantics',
-        ),
-    validity: targetKeyValid
-      ? present('valid')
-      : targetKeyUnknown
-        ? unknown('SQLite referenced parent key facts are unavailable')
-        : present('invalid'),
-    nativeDefinition: createSql
-      ? present(createSql)
-      : unsupported('SQLite foreign-key definition is unavailable'),
-    referencedRelation: target.targetIdentity,
-    referencedColumns: target.targetColumns,
-    onDelete,
-    onUpdate,
-  }
-
-  return { foreignKey, managed: fkSimple }
 }
 
 /**
@@ -2121,6 +1880,59 @@ function decodeForeignKeySource(
   return { first, sourceColumns, onDelete, onUpdate }
 }
 
+/** Decodes one foreign-key group and verifies its referenced candidate key. */
+function decodeCatalogForeignKey(
+  row: TableRow,
+  group: ForeignKeyRow[],
+  columns: XInfoRow[],
+  mainTables: readonly TableRow[],
+  evidence: SqliteTableObservations,
+  identities: ReturnType<typeof sqliteIdentity.create>,
+  createSql: string | null,
+  constraintName: CatalogFact<string>,
+): { foreignKey: CatalogForeignKey; managed: boolean } {
+  const { xinfo, indexLists, indexInfos } = evidence
+  const { first, sourceColumns, onDelete, onUpdate } = decodeForeignKeySource(
+    group,
+    row,
+    columns,
+    identities,
+  )
+
+  const target = resolveForeignTarget(group, first, mainTables, xinfo, identities)
+  const { fkSimple, targetKeyValid, targetKeyUnknown } = resolveForeignKeySemantics(
+    target,
+    indexLists,
+    indexInfos,
+    identities,
+    first,
+  )
+
+  const foreignKey: CatalogForeignKey = {
+    name: constraintName,
+    columns: sourceColumns,
+    semantics: fkSimple
+      ? present({ kind: 'simple' })
+      : unsupported(
+          'SQLite foreign key has implicit target columns or rich match semantics',
+        ),
+    validity: targetKeyValid
+      ? present('valid')
+      : targetKeyUnknown
+        ? unknown('SQLite referenced parent key facts are unavailable')
+        : present('invalid'),
+    nativeDefinition: createSql
+      ? present(createSql)
+      : unsupported('SQLite foreign-key definition is unavailable'),
+    referencedRelation: target.targetIdentity,
+    referencedColumns: target.targetColumns,
+    onDelete,
+    onUpdate,
+  }
+
+  return { foreignKey, managed: fkSimple }
+}
+
 /** Builds one relation from its observed SQLite catalog evidence. */
 /** Orders foreign keys by canonical targets, authored names, and native evidence. */
 function compareCatalogForeignKeys(
@@ -2154,82 +1966,6 @@ function catalogTableOptions(row: TableRow) {
   ]
 
   return options
-}
-
-/** Builds table evidence and its resulting management status. */
-function buildCatalogTable(input: SqliteTableAssembly) {
-  const { row, evidence, identities, initial, decisions } = input
-  const { indexInfos, foreignKeys } = evidence
-  const tableOpaque = initial.opaque
-  const structure = decodeTableStructure({
-    ...input,
-    managed: initial.managed,
-    tableOpaque,
-  })
-
-  const { columns, decodedColumns, indexes, createSql, constraintName, pk } = structure
-  const indexEvidence = decodeTableIndexes({
-    ...input,
-    indexes,
-    indexInfos,
-    columns,
-    constraintName,
-    createSql,
-    managed: structure.managed,
-  })
-
-  const { uniqueConstraints, catalogIndexes } = indexEvidence
-  const foreignEvidence = decodeTableForeignKeys({
-    ...input,
-    foreignKeys,
-    columns,
-    createSql,
-    constraintName,
-    managed: indexEvidence.managed,
-  })
-
-  if (row.type === 'table')
-    verifyNativeConstraintEvidence(row, createSql, evidence, columns, decisions.native)
-
-  const hasCheckConstraint = preserveCheckConstraint(
-    createSql,
-    constraintName,
-    tableOpaque,
-  )
-
-  const managed = foreignEvidence.managed && !hasCheckConstraint
-  const table = assembleCatalogTable(
-    decodedColumns,
-    pk,
-    uniqueConstraints,
-    foreignEvidence.fks,
-    catalogIndexes,
-    decisions.options(),
-    tableOpaque,
-    identities,
-  )
-
-  return { table, managed }
-}
-
-/** Requires each native constraint to have matching structured observations. */
-function verifyNativeConstraintEvidence(
-  row: TableRow,
-  sql: string | null,
-  evidence: SqliteTableObservations,
-  columns: XInfoRow[],
-  parseNative: NativeProof,
-): void {
-  if (sql === null)
-    throw new SqliteTableMetadataError(
-      `SQLite table ${JSON.stringify(row.name)} has no native constraint evidence`,
-    )
-
-  const native = parseNative(sql)
-  verifyNativeColumns(row, native, columns)
-  const rowidAlias = verifyNativePrimaryKey(row, native, evidence, columns)
-  verifyNativeKeyIndexes(row, native, evidence, rowidAlias)
-  verifyNativeForeignKeys(row, native, evidence)
 }
 
 /** Finds a closing type-name quote without interpreting its contents as SQL. */
@@ -2579,57 +2315,24 @@ function verifyNativeForeignKeys(
     )
 }
 
-/**
- * Builds portable index and unique-key evidence while preserving table management status.
- *
- * @param input - Sqlite index decoding inputs and shared accumulators.
- *
- * @returns Portable index and unique-key evidence while preserving table management
- *   status.
- */
-function decodeTableIndexes(input: SqliteIndexDecoding) {
-  const {
-    indexes,
-    indexInfos,
-    row,
-    columns,
-    indexSchemas,
-    identities,
-    constraintName,
-    createSql,
-  } = input
-
-  let managed = input.managed
-
-  const uniqueConstraints: CatalogKeyConstraint[] = []
-  const catalogIndexes: CatalogIndex[] = []
-
-  for (const index of indexes) {
-    const members = indexInfos.get(`${row.name}\0${index.name}`)
-
-    if (!members)
-      throw new SqliteTableMetadataError(
-        `SQLite index ${JSON.stringify(index.name)} has no index_xinfo evidence`,
-      )
-
-    const decoded = decodeCatalogIndex(
-      index,
-      members,
-      columns,
-      indexSchemas,
-      identities,
-      constraintName,
-      createSql,
-      input.decisions.native,
+/** Requires each native constraint to have matching structured observations. */
+function verifyNativeConstraintEvidence(
+  row: TableRow,
+  sql: string | null,
+  evidence: SqliteTableObservations,
+  columns: XInfoRow[],
+  parseNative: NativeProof,
+): void {
+  if (sql === null)
+    throw new SqliteTableMetadataError(
+      `SQLite table ${JSON.stringify(row.name)} has no native constraint evidence`,
     )
 
-    if (decoded.catalogIndex) catalogIndexes.push(decoded.catalogIndex)
-    if (decoded.uniqueConstraint) uniqueConstraints.push(decoded.uniqueConstraint)
-
-    managed = managed && decoded.managed
-  }
-
-  return { uniqueConstraints, catalogIndexes, managed }
+  const native = parseNative(sql)
+  verifyNativeColumns(row, native, columns)
+  const rowidAlias = verifyNativePrimaryKey(row, native, evidence, columns)
+  verifyNativeKeyIndexes(row, native, evidence, rowidAlias)
+  verifyNativeForeignKeys(row, native, evidence)
 }
 
 /**
@@ -2685,64 +2388,6 @@ function decodeTableForeignKeys(input: TableForeignKeyDecoding) {
   }
 
   return { fks, managed }
-}
-
-/**
- * Combines native identity, table evidence, and dependency-based management status.
- *
- * @param row - Current native catalog row, insert row, or result object.
- * @param mainTables - Validated ordinary tables observed in SQLite's main database.
- * @param schemaRows - Native sqlite_schema definitions used to verify relation and index
- *   evidence.
- * @param evidence - Validated native observations used to assemble portable catalog
- *   facts.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param decisions - Shared lazy native, column, and option proof for this relation.
- *
- * @returns Native identity, table evidence, and dependency-based management status.
- */
-function buildCatalogRelation(
-  row: TableRow,
-  mainTables: readonly TableRow[],
-  schemaRows: readonly SchemaRow[],
-  evidence: SqliteTableObservations,
-  identities: ReturnType<typeof sqliteIdentity.create>,
-  decisions: TableProofDecisions,
-  indexSchemas: SqliteIndexSchemas,
-): CatalogRelation {
-  const identity = identities.resolve(relationInput('main', row.name))
-  const schema = schemaForTable(schemaRows, row.name)
-
-  const { nativeDefinition, tableKind } = relationDefinition(row, schema)
-
-  if (row.type === 'table' || row.type === 'virtual') decisions.options()
-
-  const initial = initialRelationManagement(row, schema, nativeDefinition)
-
-  const decoded =
-    row.type === 'table' || row.type === 'virtual' || row.type === 'shadow'
-      ? buildCatalogTable({
-          row,
-          mainTables,
-          indexSchemas,
-          evidence,
-          identities,
-          schema,
-          nativeDefinition,
-          initial,
-          decisions,
-        })
-      : undefined
-
-  return {
-    identity,
-    kind: tableKind,
-    persistence: 'permanent',
-    owner: unsupportedByEngine('SQLite has no relation owner'),
-    management: (decoded?.managed ?? initial.managed) ? 'managed' : 'unmanaged',
-    nativeDefinition,
-    table: decoded === undefined ? absent : present(decoded.table),
-  }
 }
 
 function validateOwnerIndexes(
@@ -2890,122 +2535,6 @@ function memoizedNativeProof(): NativeProof {
   }
 }
 
-function proveRelation(
-  row: TableRow,
-  input: SqliteProofBatchInput,
-  errors: Map<string, string>,
-  decisions: TableProofDecisions,
-  indexSchemas: SqliteIndexSchemas,
-): CatalogRelation {
-  const { mainTables, schemaRows, evidence, identities } = input
-  const invalid = errors.get(row.name)
-
-  if (invalid)
-    return unknownSqliteRelation(
-      row,
-      schemaRows,
-      evidence,
-      identities,
-      invalid,
-      decisions,
-    )
-
-  try {
-    return buildCatalogRelation(
-      row,
-      mainTables,
-      schemaRows,
-      evidence,
-      identities,
-      decisions,
-      indexSchemas,
-    )
-  } catch (error) {
-    if (!(error instanceof SqliteTableMetadataError)) throw error
-
-    errors.set(row.name, error.message)
-    return unknownSqliteRelation(
-      row,
-      schemaRows,
-      evidence,
-      identities,
-      error.message,
-      decisions,
-    )
-  }
-}
-
-function downgradeInvalidParents(
-  rows: readonly TableRow[],
-  relations: CatalogRelation[],
-  input: SqliteProofBatchInput,
-  errors: Map<string, string>,
-  decisionsByRow: ReadonlyMap<string, TableProofDecisions>,
-): void {
-  const { evidence, schemaRows, identities } = input
-  for (const [index, row] of rows.entries()) {
-    if (errors.has(row.name)) continue
-
-    const dependency = evidence.foreignKeys
-      .get(row.name)
-      ?.find((key) =>
-        [...errors.keys()].some(
-          (name) =>
-            asciiFoldSqliteIdentifier(name) === asciiFoldSqliteIdentifier(key.table),
-        ),
-      )
-
-    if (!dependency) continue
-
-    const reason = `SQLite foreign key on ${JSON.stringify(row.name)} references invalid parent metadata`
-    relations[index] = unknownSqliteRelation(
-      row,
-      schemaRows,
-      evidence,
-      identities,
-      reason,
-      decisionsByRow.get(row.name)!,
-    )
-    errors.set(row.name, reason)
-  }
-}
-
-/** Proves requested tables and applies the existing single-pass invalid-parent rule. */
-function proveSqliteTables(input: SqliteProofBatchInput): SqliteProofBatchResult {
-  const ordered = orderedProofInput(input)
-  const { scopeRows, schemaRows, evidence, identities } = ordered
-  const indexSchemas = collectIndexSchemas(schemaRows, identities)
-  const errors = new Map(evidence.errors)
-  for (const owner of scopeRows) {
-    if (errors.has(owner.name)) continue
-
-    const failure = ownerIndexFailure(owner, ordered, indexSchemas)
-
-    if (failure) errors.set(owner.name, failure)
-  }
-
-  const acquisitionErrors = new Map(errors)
-  const native = memoizedNativeProof()
-  const rows = scopeRows.filter((row) => !row.name.startsWith('sqlite_'))
-  const decisionsByRow = new Map<string, TableProofDecisions>()
-  const relations = rows.map((row) => {
-    const decisions = relationProofDecisions(
-      row,
-      schemaForTable(schemaRows, row.name),
-      evidence,
-      identities,
-      native,
-    )
-
-    decisionsByRow.set(row.name, decisions)
-    return proveRelation(row, ordered, errors, decisions, indexSchemas)
-  })
-
-  downgradeInvalidParents(rows, relations, ordered, errors, decisionsByRow)
-  relations.sort((a, b) => identities.compare(a.identity, b.identity))
-  return { relations, errors, acquisitionErrors }
-}
-
 /** Cross-checks table-list kind and options against retained CREATE TABLE SQL. */
 function verifyNativeTableEvidence(
   row: TableRow,
@@ -3036,57 +2565,36 @@ function verifyNativeTableEvidence(
     )
 }
 
-/** Preserves a proven relation identity and definition without granting management. */
-function unknownSqliteRelation(
+function relationProofDecisions(
   row: TableRow,
-  schemaRows: readonly SchemaRow[],
+  schema: SchemaRow | undefined,
   evidence: SqliteTableObservations,
   identities: CanonicalRelationIdentityModule,
-  reason: string,
-  decisions: TableProofDecisions,
-): CatalogRelation {
-  const schema = schemaForTable(schemaRows, row.name)
-  const schemaValid =
-    schema?.type === (row.type === 'view' ? 'view' : 'table') &&
-    asciiFoldSqliteIdentifier(schema.tbl_name) === asciiFoldSqliteIdentifier(row.name)
+  native: NativeProof,
+): TableProofDecisions {
+  let columns: (() => ReturnType<typeof decodeCatalogColumns>) | undefined
+  const options = rememberMetadataDecision(() => {
+    if (row.type === 'table' || row.type === 'virtual')
+      verifyNativeTableEvidence(row, schema?.sql ?? null, native)
 
-  const nativeDefinition =
-    schemaValid && schema.sql !== null ? present(schema.sql) : unknown(reason)
+    return catalogTableOptions(row)
+  })
 
-  const recoveredDecisions = schemaValid
-    ? decisions
-    : relationProofDecisions(row, undefined, evidence, identities, decisions.native)
-
-  const columns = recoveredSqliteColumns(
-    row,
-    schemaValid ? schema : undefined,
-    evidence,
-    nativeDefinition,
-    identities,
-    reason,
-    recoveredDecisions,
-  )
-
-  const unavailable = { items: [], coverage: unknown(reason) }
   return {
-    identity: identities.resolve(relationInput('main', row.name)),
-    kind: relationKind(row),
-    persistence: 'permanent',
-    owner: unsupportedByEngine('SQLite has no relation owner'),
-    management: 'unmanaged',
-    nativeDefinition,
-    table:
-      row.type === 'view'
-        ? unknown(reason)
-        : present({
-            columns,
-            primaryKey: unknown(reason),
-            uniqueConstraints: unavailable,
-            foreignKeys: unavailable,
-            indexes: unavailable,
-            options: recoverTableOptions(reason, recoveredDecisions),
-            opaqueObjects: unavailable,
-          }),
+    native,
+    options,
+    columns(definition) {
+      columns ??= rememberMetadataDecision(() =>
+        decodeCatalogColumns(
+          row,
+          schema,
+          evidence.xinfo.get(row.name) ?? [],
+          definition,
+          identities,
+        ),
+      )
+      return columns()
+    },
   }
 }
 
@@ -3097,48 +2605,6 @@ function recoverTableOptions(
 ): CatalogTable['options'] {
   try {
     return { items: decisions.options(), coverage: complete }
-  } catch (error) {
-    if (!(error instanceof SqliteTableMetadataError)) throw error
-
-    return { items: [], coverage: unknown(reason) }
-  }
-}
-
-/** Keeps valid column observations when another member observation is invalid. */
-function recoveredSqliteColumns(
-  row: TableRow,
-  schema: SchemaRow | undefined,
-  evidence: SqliteTableObservations,
-  nativeDefinition: CatalogRelation['nativeDefinition'],
-  identities: CanonicalRelationIdentityModule,
-  reason: string,
-  decisions: TableProofDecisions,
-): CatalogTable['columns'] {
-  const observed = evidence.xinfo.get(row.name)
-
-  if (!observed || !schema) return { items: [], coverage: unknown(reason) }
-
-  try {
-    const { columns, decodedColumns } = decisions.columns(nativeDefinition)
-
-    if (row.type === 'table') {
-      const native = decisions.native(schema.sql ?? '')
-      verifyNativeColumns(row, native, columns)
-    }
-
-    return {
-      items: recoverRowidColumnFacts(
-        row,
-        schema,
-        observed,
-        evidence,
-        decodedColumns,
-        identities,
-        reason,
-        decisions.native,
-      ),
-      coverage: complete,
-    }
   } catch (error) {
     if (!(error instanceof SqliteTableMetadataError)) throw error
 
@@ -3160,114 +2626,6 @@ function nativeRowidAlias(
     primary.columns.length === 1 &&
     asciiFoldSqliteIdentifier(primary.columns[0]) === asciiFoldSqliteIdentifier(column)
   )
-}
-
-/** Uses validated primary-key inventory before inferring INTEGER rowid facts. */
-function recoverRowidColumnFacts(
-  row: TableRow,
-  schema: SchemaRow,
-  observed: XInfoRow[],
-  evidence: SqliteTableObservations,
-  columns: CatalogColumn[],
-  identities: CanonicalRelationIdentityModule,
-  reason: string,
-  native: NativeProof,
-): CatalogColumn[] {
-  const primary = observed.filter((column) => column.pk > 0)
-
-  if (
-    row.wr !== 0 ||
-    primary.length !== 1 ||
-    primary[0].pk !== 1 ||
-    primary[0].type.toUpperCase() !== 'INTEGER'
-  )
-    return columns
-
-  const ambiguous = columns.map((column) =>
-    column.name === primary[0].name
-      ? { ...column, nullable: unknown(reason), generation: unknown(reason) }
-      : column,
-  )
-
-  const indexes = evidence.indexLists.get(row.name)
-
-  if (!indexes) return ambiguous
-
-  try {
-    if (validateTableIndexes(row, indexes, identities)) return columns
-  } catch (error) {
-    if (!(error instanceof SqliteTableMetadataError)) throw error
-
-    return ambiguous
-  }
-
-  if (!nativeRowidAlias(schema.sql, primary[0].name, native)) return ambiguous
-
-  return columns.map((column) =>
-    column.name === primary[0].name
-      ? {
-          ...column,
-          nullable: present(false),
-          generation: present({
-            kind: 'rowidAlias',
-            autoIncrement: hasSqlToken(schema.sql ?? '', 'AUTOINCREMENT'),
-          }),
-        }
-      : column,
-  )
-}
-
-/** Proves primary-key and rowid semantics from columns, indexes, and native SQL. */
-function decodeTablePrimaryKey(
-  row: TableRow,
-  columns: XInfoRow[],
-  evidence: SqliteTableObservations,
-  identities: ReturnType<typeof sqliteIdentity.create>,
-  schema: SchemaRow | undefined,
-  nativeDefinition: CatalogRelation['nativeDefinition'],
-  tableOpaque: ReturnType<typeof initialRelationManagement>['opaque'],
-  decodedColumns: CatalogColumn[],
-  managed: boolean,
-  native: NativeProof,
-) {
-  const { indexLists, indexInfos } = evidence
-  const pks = columns.filter((column) => column.pk > 0).sort((a, b) => a.pk - b.pk)
-
-  if (pks.some((column, index) => column.pk !== index + 1))
-    throw new SqliteTableMetadataError(
-      `SQLite table ${JSON.stringify(row.name)} has non-contiguous primary-key ordinals`,
-    )
-
-  const indexes = indexLists.get(row.name)!
-  const pkIndex = validateTableIndexes(row, indexes, identities)
-  const rowidAlias =
-    row.wr === 0 &&
-    pks.length === 1 &&
-    pks[0].type.toUpperCase() === 'INTEGER' &&
-    pkIndex === undefined &&
-    schema !== undefined &&
-    nativeRowidAlias(schema.sql, pks[0].name, native)
-
-  const sqlEvidence = tableSqlEvidence(schema, rowidAlias, nativeDefinition)
-  const { createSql, constraintName, autoIncrement } = sqlEvidence
-  managed = managed && sqlEvidence.managed
-  tableOpaque.push(...sqlEvidence.opaque)
-  const pkEvidence = createPrimaryKey(
-    row,
-    indexInfos,
-    columns,
-    decodedColumns,
-    pks,
-    pkIndex,
-    rowidAlias,
-    createSql,
-    constraintName,
-    autoIncrement,
-  )
-
-  managed = managed && pkEvidence.managed
-  const pk = pkEvidence.primaryKey
-  return { indexes, createSql, constraintName, pk, managed }
 }
 
 /**
@@ -3328,6 +2686,534 @@ type TableForeignKeyDecoding = {
   managed: boolean
 }
 
+type SqliteTableAssembly = {
+  row: TableRow
+  mainTables: readonly TableRow[]
+  indexSchemas: SqliteIndexSchemas
+  evidence: SqliteTableObservations
+  identities: ReturnType<typeof sqliteIdentity.create>
+  schema: SchemaRow | undefined
+  nativeDefinition: CatalogRelation['nativeDefinition']
+  initial: ReturnType<typeof initialRelationManagement>
+  decisions: TableProofDecisions
+}
+
+type SqliteTableStructure = {
+  row: TableRow
+  schema: SchemaRow | undefined
+  nativeDefinition: CatalogFact<string>
+  identities: ReturnType<typeof sqliteIdentity.create>
+  managed: boolean
+  tableOpaque: OpaqueCatalogObject[]
+  evidence: SqliteTableObservations
+  decisions: TableProofDecisions
+}
+
+type SqliteIndexDecoding = {
+  indexes: IndexListRow[]
+  indexInfos: Map<string, IndexInfoRow[]>
+  row: TableRow
+  columns: XInfoRow[]
+  indexSchemas: SqliteIndexSchemas
+  identities: CanonicalRelationIdentityModule
+  constraintName: CatalogNoEvidence | { readonly state: 'absent' }
+  createSql: string | null
+  managed: boolean
+  decisions: TableProofDecisions
+}
+
+/** Builds native user-index evidence and classifies unsupported expressions or clauses. */
+function decodeSqliteUserIndex(
+  index: IndexListRow,
+  columnsForIndex: string[],
+  simple: boolean,
+  indexSql: string,
+): CatalogIndex {
+  return {
+    name: present(index.name),
+    origin: 'user',
+    columns: columnsForIndex,
+    unique: index.unique === 1,
+    semantics: simple
+      ? present({ kind: 'simple' })
+      : unsupported(
+          'SQLite index uses expression, collation, ordering, or partial semantics',
+        ),
+    validity: present('valid'),
+    nativeDefinition: present(indexSql),
+  }
+}
+
+/** Decodes one index and its backing UNIQUE constraint from native evidence. */
+function decodeCatalogIndex(
+  index: IndexListRow,
+  info: IndexInfoRow[],
+  columns: XInfoRow[],
+  indexSchemas: SqliteIndexSchemas,
+  identities: ReturnType<typeof sqliteIdentity.create>,
+  constraintName: CatalogFact<string>,
+  createSql: string | null,
+  native: NativeProof,
+): SqliteIndexEvidence {
+  const keyEntries = validateIndexSequence(info, index)
+
+  if (index.origin === 'c') {
+    const indexKey = identities.member('index', index.name).comparisonKey
+    const indexSql = indexSchemas.byName.get(indexKey)?.[0]?.sql ?? null
+
+    if (indexSql === null)
+      throw new SqliteTableMetadataError(
+        `SQLite user index ${JSON.stringify(index.name)} is missing sqlite_schema definition`,
+      )
+
+    const { columnsForIndex, simple } = decodeIndexColumns(keyEntries, index, columns)
+    verifyNativeIndexAgainstTable(index, indexSql, simple, createSql, native)
+
+    return {
+      managed: simple,
+      catalogIndex: decodeSqliteUserIndex(index, columnsForIndex, simple, indexSql),
+    }
+  } else if (index.origin === 'u') {
+    const { columnsForIndex, simple } = decodeIndexColumns(keyEntries, index, columns)
+
+    return {
+      managed: simple,
+      uniqueConstraint: {
+        name: constraintName,
+        columns: columnsForIndex,
+        semantics: simple
+          ? present({ kind: 'simple' })
+          : unsupported('SQLite UNIQUE constraint uses unsupported index semantics'),
+        validity: present('valid'),
+        nativeDefinition: createSql
+          ? present(createSql)
+          : unsupported('SQLite UNIQUE constraint definition is unavailable'),
+      },
+    }
+  }
+
+  return { managed: true }
+}
+
+/**
+ * Builds portable index and unique-key evidence while preserving table management status.
+ *
+ * @param input - Sqlite index decoding inputs and shared accumulators.
+ *
+ * @returns Portable index and unique-key evidence while preserving table management
+ *   status.
+ */
+function decodeTableIndexes(input: SqliteIndexDecoding) {
+  const {
+    indexes,
+    indexInfos,
+    row,
+    columns,
+    indexSchemas,
+    identities,
+    constraintName,
+    createSql,
+  } = input
+
+  let managed = input.managed
+
+  const uniqueConstraints: CatalogKeyConstraint[] = []
+  const catalogIndexes: CatalogIndex[] = []
+
+  for (const index of indexes) {
+    const members = indexInfos.get(`${row.name}\0${index.name}`)
+
+    if (!members)
+      throw new SqliteTableMetadataError(
+        `SQLite index ${JSON.stringify(index.name)} has no index_xinfo evidence`,
+      )
+
+    const decoded = decodeCatalogIndex(
+      index,
+      members,
+      columns,
+      indexSchemas,
+      identities,
+      constraintName,
+      createSql,
+      input.decisions.native,
+    )
+
+    if (decoded.catalogIndex) catalogIndexes.push(decoded.catalogIndex)
+    if (decoded.uniqueConstraint) uniqueConstraints.push(decoded.uniqueConstraint)
+
+    managed = managed && decoded.managed
+  }
+
+  return { uniqueConstraints, catalogIndexes, managed }
+}
+
+/**
+ * Accumulates unquoted token characters for SQLite table-clause scanning.
+ *
+ * @returns Token accumulation controls that distinguish quoted text from SQL syntax.
+ */
+function createSqlTokenCollector() {
+  let token = ''
+  const tokens: string[] = []
+  return {
+    tokens,
+    /** Adds one character to the current unquoted SQL token. */
+    append(character: string) {
+      token += character
+    },
+    /** Finishes the current SQL token without adding empty tokens. */
+    flush() {
+      if (token.length > 0) tokens.push(token.toUpperCase())
+
+      token = ''
+    },
+  }
+}
+
+/**
+ * Collects unquoted SQL tokens while skipping quoted text and comments.
+ *
+ * @param sql - Native SQL text being scanned, compiled, or observed.
+ *
+ * @returns SQL tokens used to classify native clauses without interpreting quoted text as
+ *   syntax.
+ */
+function tokenizeSqliteSql(sql: string) {
+  let index = 0
+  const collector = createSqlTokenCollector()
+
+  while (index < sql.length) {
+    const character = sql[index]
+    const blockCommentEnd =
+      character === '/' && sql[index + 1] === '*' ? sql.indexOf('*/', index + 2) : null
+
+    if (blockCommentEnd === -1) {
+      throw new SqliteTableMetadataError(
+        'Malformed SQLite schema SQL: unterminated block comment',
+      )
+    }
+
+    if (character === '-' && sql[index + 1] === '-') {
+      const end = sql.indexOf('\n', index + 2)
+      index = end < 0 ? sql.length : end + 1
+      collector.flush()
+      continue
+    }
+
+    if (blockCommentEnd !== null) {
+      index = blockCommentEnd + 2
+      collector.flush()
+      continue
+    }
+
+    if (character === "'") {
+      collector.flush()
+      index = quotedSqlEnd(sql, index, "'", true, 'string')
+      continue
+    }
+
+    if (character === '"' || character === '`' || character === '[') {
+      collector.flush()
+      const close = character === '[' ? ']' : character
+      index = quotedSqlEnd(sql, index, close, close !== ']', 'quoted identifier')
+      continue
+    }
+
+    if (/[A-Za-z0-9_]/.test(character)) collector.append(character)
+    else collector.flush()
+
+    index++
+  }
+
+  collector.flush()
+  return collector.tokens
+}
+
+/** Tests for an unquoted SQL token outside strings and comments. */
+function hasSqlToken(sql: string, wanted: string): boolean {
+  return tokenizeSqliteSql(sql).includes(wanted)
+}
+
+/** Checks reservation-only definitions with the same native SQL scanner as table proof. */
+function containsNamedSqliteConstraint(sql: string): boolean {
+  return hasSqlToken(sql, 'CONSTRAINT')
+}
+
+/** Decodes table SQL facts and preserves unsupported clauses as opaque evidence. */
+function tableSqlEvidence(
+  schema: SchemaRow | undefined,
+  rowidAlias: boolean,
+  nativeDefinition: CatalogRelation['nativeDefinition'],
+) {
+  const opaque: OpaqueCatalogObject[] = []
+  const createSql = schema?.sql ?? null
+  const tokens = tokenizeSqliteSql(createSql ?? '')
+  const constraintName = tokens.includes('CONSTRAINT')
+    ? unknown('SQLite does not expose authored constraint names')
+    : absent
+
+  const managed = constraintName.state !== 'unknown'
+
+  if (constraintName.state === 'unknown') {
+    opaque.push({
+      kind: 'constraint',
+      name: constraintName,
+      nativeDefinition,
+      reason: 'SQLite authored constraint names are not exposed by catalog PRAGMAs',
+    })
+  }
+
+  const clauses = decodeTableSqlClauses(
+    tokens,
+    managed,
+    opaque,
+    nativeDefinition,
+    rowidAlias,
+  )
+
+  return { createSql, constraintName, ...clauses, opaque }
+}
+
+/** Uses validated primary-key inventory before inferring INTEGER rowid facts. */
+function recoverRowidColumnFacts(
+  row: TableRow,
+  schema: SchemaRow,
+  observed: XInfoRow[],
+  evidence: SqliteTableObservations,
+  columns: CatalogColumn[],
+  identities: CanonicalRelationIdentityModule,
+  reason: string,
+  native: NativeProof,
+): CatalogColumn[] {
+  const primary = observed.filter((column) => column.pk > 0)
+
+  if (
+    row.wr !== 0 ||
+    primary.length !== 1 ||
+    primary[0].pk !== 1 ||
+    primary[0].type.toUpperCase() !== 'INTEGER'
+  )
+    return columns
+
+  const ambiguous = columns.map((column) =>
+    column.name === primary[0].name
+      ? { ...column, nullable: unknown(reason), generation: unknown(reason) }
+      : column,
+  )
+
+  const indexes = evidence.indexLists.get(row.name)
+
+  if (!indexes) return ambiguous
+
+  try {
+    if (validateTableIndexes(row, indexes, identities)) return columns
+  } catch (error) {
+    if (!(error instanceof SqliteTableMetadataError)) throw error
+
+    return ambiguous
+  }
+
+  if (!nativeRowidAlias(schema.sql, primary[0].name, native)) return ambiguous
+
+  return columns.map((column) =>
+    column.name === primary[0].name
+      ? {
+          ...column,
+          nullable: present(false),
+          generation: present({
+            kind: 'rowidAlias',
+            autoIncrement: hasSqlToken(schema.sql ?? '', 'AUTOINCREMENT'),
+          }),
+        }
+      : column,
+  )
+}
+
+/** Keeps valid column observations when another member observation is invalid. */
+function recoveredSqliteColumns(
+  row: TableRow,
+  schema: SchemaRow | undefined,
+  evidence: SqliteTableObservations,
+  nativeDefinition: CatalogRelation['nativeDefinition'],
+  identities: CanonicalRelationIdentityModule,
+  reason: string,
+  decisions: TableProofDecisions,
+): CatalogTable['columns'] {
+  const observed = evidence.xinfo.get(row.name)
+
+  if (!observed || !schema) return { items: [], coverage: unknown(reason) }
+
+  try {
+    const { columns, decodedColumns } = decisions.columns(nativeDefinition)
+
+    if (row.type === 'table') {
+      const native = decisions.native(schema.sql ?? '')
+      verifyNativeColumns(row, native, columns)
+    }
+
+    return {
+      items: recoverRowidColumnFacts(
+        row,
+        schema,
+        observed,
+        evidence,
+        decodedColumns,
+        identities,
+        reason,
+        decisions.native,
+      ),
+      coverage: complete,
+    }
+  } catch (error) {
+    if (!(error instanceof SqliteTableMetadataError)) throw error
+
+    return { items: [], coverage: unknown(reason) }
+  }
+}
+
+/** Preserves a proven relation identity and definition without granting management. */
+function unknownSqliteRelation(
+  row: TableRow,
+  schemaRows: readonly SchemaRow[],
+  evidence: SqliteTableObservations,
+  identities: CanonicalRelationIdentityModule,
+  reason: string,
+  decisions: TableProofDecisions,
+): CatalogRelation {
+  const schema = schemaForTable(schemaRows, row.name)
+  const schemaValid =
+    schema?.type === (row.type === 'view' ? 'view' : 'table') &&
+    asciiFoldSqliteIdentifier(schema.tbl_name) === asciiFoldSqliteIdentifier(row.name)
+
+  const nativeDefinition =
+    schemaValid && schema.sql !== null ? present(schema.sql) : unknown(reason)
+
+  const recoveredDecisions = schemaValid
+    ? decisions
+    : relationProofDecisions(row, undefined, evidence, identities, decisions.native)
+
+  const columns = recoveredSqliteColumns(
+    row,
+    schemaValid ? schema : undefined,
+    evidence,
+    nativeDefinition,
+    identities,
+    reason,
+    recoveredDecisions,
+  )
+
+  const unavailable = { items: [], coverage: unknown(reason) }
+  return {
+    identity: identities.resolve(relationInput('main', row.name)),
+    kind: relationKind(row),
+    persistence: 'permanent',
+    owner: unsupportedByEngine('SQLite has no relation owner'),
+    management: 'unmanaged',
+    nativeDefinition,
+    table:
+      row.type === 'view'
+        ? unknown(reason)
+        : present({
+            columns,
+            primaryKey: unknown(reason),
+            uniqueConstraints: unavailable,
+            foreignKeys: unavailable,
+            indexes: unavailable,
+            options: recoverTableOptions(reason, recoveredDecisions),
+            opaqueObjects: unavailable,
+          }),
+  }
+}
+
+function downgradeInvalidParents(
+  rows: readonly TableRow[],
+  relations: CatalogRelation[],
+  input: SqliteProofBatchInput,
+  errors: Map<string, string>,
+  decisionsByRow: ReadonlyMap<string, TableProofDecisions>,
+): void {
+  const { evidence, schemaRows, identities } = input
+  for (const [index, row] of rows.entries()) {
+    if (errors.has(row.name)) continue
+
+    const dependency = evidence.foreignKeys
+      .get(row.name)
+      ?.find((key) =>
+        [...errors.keys()].some(
+          (name) =>
+            asciiFoldSqliteIdentifier(name) === asciiFoldSqliteIdentifier(key.table),
+        ),
+      )
+
+    if (!dependency) continue
+
+    const reason = `SQLite foreign key on ${JSON.stringify(row.name)} references invalid parent metadata`
+    relations[index] = unknownSqliteRelation(
+      row,
+      schemaRows,
+      evidence,
+      identities,
+      reason,
+      decisionsByRow.get(row.name)!,
+    )
+    errors.set(row.name, reason)
+  }
+}
+
+/** Proves primary-key and rowid semantics from columns, indexes, and native SQL. */
+function decodeTablePrimaryKey(
+  row: TableRow,
+  columns: XInfoRow[],
+  evidence: SqliteTableObservations,
+  identities: ReturnType<typeof sqliteIdentity.create>,
+  schema: SchemaRow | undefined,
+  nativeDefinition: CatalogRelation['nativeDefinition'],
+  tableOpaque: ReturnType<typeof initialRelationManagement>['opaque'],
+  decodedColumns: CatalogColumn[],
+  managed: boolean,
+  native: NativeProof,
+) {
+  const { indexLists, indexInfos } = evidence
+  const pks = columns.filter((column) => column.pk > 0).sort((a, b) => a.pk - b.pk)
+
+  if (pks.some((column, index) => column.pk !== index + 1))
+    throw new SqliteTableMetadataError(
+      `SQLite table ${JSON.stringify(row.name)} has non-contiguous primary-key ordinals`,
+    )
+
+  const indexes = indexLists.get(row.name)!
+  const pkIndex = validateTableIndexes(row, indexes, identities)
+  const rowidAlias =
+    row.wr === 0 &&
+    pks.length === 1 &&
+    pks[0].type.toUpperCase() === 'INTEGER' &&
+    pkIndex === undefined &&
+    schema !== undefined &&
+    nativeRowidAlias(schema.sql, pks[0].name, native)
+
+  const sqlEvidence = tableSqlEvidence(schema, rowidAlias, nativeDefinition)
+  const { createSql, constraintName, autoIncrement } = sqlEvidence
+  managed = managed && sqlEvidence.managed
+  tableOpaque.push(...sqlEvidence.opaque)
+  const pkEvidence = createPrimaryKey(
+    row,
+    indexInfos,
+    columns,
+    decodedColumns,
+    pks,
+    pkIndex,
+    rowidAlias,
+    createSql,
+    constraintName,
+    autoIncrement,
+  )
+
+  managed = managed && pkEvidence.managed
+  const pk = pkEvidence.primaryKey
+  return { indexes, createSql, constraintName, pk, managed }
+}
+
 /**
  * Decodes columns and primary-key evidence before indexes and foreign keys.
  *
@@ -3375,42 +3261,6 @@ function decodeTableStructure(input: SqliteTableStructure) {
   return { columns, decodedColumns, indexes, createSql, constraintName, pk, managed }
 }
 
-type SqliteTableAssembly = {
-  row: TableRow
-  mainTables: readonly TableRow[]
-  indexSchemas: SqliteIndexSchemas
-  evidence: SqliteTableObservations
-  identities: ReturnType<typeof sqliteIdentity.create>
-  schema: SchemaRow | undefined
-  nativeDefinition: CatalogRelation['nativeDefinition']
-  initial: ReturnType<typeof initialRelationManagement>
-  decisions: TableProofDecisions
-}
-
-type SqliteTableStructure = {
-  row: TableRow
-  schema: SchemaRow | undefined
-  nativeDefinition: CatalogFact<string>
-  identities: ReturnType<typeof sqliteIdentity.create>
-  managed: boolean
-  tableOpaque: OpaqueCatalogObject[]
-  evidence: SqliteTableObservations
-  decisions: TableProofDecisions
-}
-
-type SqliteIndexDecoding = {
-  indexes: IndexListRow[]
-  indexInfos: Map<string, IndexInfoRow[]>
-  row: TableRow
-  columns: XInfoRow[]
-  indexSchemas: SqliteIndexSchemas
-  identities: CanonicalRelationIdentityModule
-  constraintName: CatalogNoEvidence | { readonly state: 'absent' }
-  createSql: string | null
-  managed: boolean
-  decisions: TableProofDecisions
-}
-
 /**
  * Retains CHECK clauses as opaque evidence that prevents complete table management.
  *
@@ -3439,49 +3289,199 @@ function preserveCheckConstraint(
   return true
 }
 
-/** Builds native user-index evidence and classifies unsupported expressions or clauses. */
-function decodeSqliteUserIndex(
-  index: IndexListRow,
-  columnsForIndex: string[],
-  simple: boolean,
-  indexSql: string,
-): CatalogIndex {
-  return {
-    name: present(index.name),
-    origin: 'user',
-    columns: columnsForIndex,
-    unique: index.unique === 1,
-    semantics: simple
-      ? present({ kind: 'simple' })
-      : unsupported(
-          'SQLite index uses expression, collation, ordering, or partial semantics',
-        ),
-    validity: present('valid'),
-    nativeDefinition: present(indexSql),
-  }
+/** Builds table evidence and its resulting management status. */
+function buildCatalogTable(input: SqliteTableAssembly) {
+  const { row, evidence, identities, initial, decisions } = input
+  const { indexInfos, foreignKeys } = evidence
+  const tableOpaque = initial.opaque
+  const structure = decodeTableStructure({
+    ...input,
+    managed: initial.managed,
+    tableOpaque,
+  })
+
+  const { columns, decodedColumns, indexes, createSql, constraintName, pk } = structure
+  const indexEvidence = decodeTableIndexes({
+    ...input,
+    indexes,
+    indexInfos,
+    columns,
+    constraintName,
+    createSql,
+    managed: structure.managed,
+  })
+
+  const { uniqueConstraints, catalogIndexes } = indexEvidence
+  const foreignEvidence = decodeTableForeignKeys({
+    ...input,
+    foreignKeys,
+    columns,
+    createSql,
+    constraintName,
+    managed: indexEvidence.managed,
+  })
+
+  if (row.type === 'table')
+    verifyNativeConstraintEvidence(row, createSql, evidence, columns, decisions.native)
+
+  const hasCheckConstraint = preserveCheckConstraint(
+    createSql,
+    constraintName,
+    tableOpaque,
+  )
+
+  const managed = foreignEvidence.managed && !hasCheckConstraint
+  const table = assembleCatalogTable(
+    decodedColumns,
+    pk,
+    uniqueConstraints,
+    foreignEvidence.fks,
+    catalogIndexes,
+    decisions.options(),
+    tableOpaque,
+    identities,
+  )
+
+  return { table, managed }
 }
 
 /**
- * Accumulates unquoted token characters for SQLite table-clause scanning.
+ * Combines native identity, table evidence, and dependency-based management status.
  *
- * @returns Token accumulation controls that distinguish quoted text from SQL syntax.
+ * @param row - Current native catalog row, insert row, or result object.
+ * @param mainTables - Validated ordinary tables observed in SQLite's main database.
+ * @param schemaRows - Native sqlite_schema definitions used to verify relation and index
+ *   evidence.
+ * @param evidence - Validated native observations used to assemble portable catalog
+ *   facts.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param decisions - Shared lazy native, column, and option proof for this relation.
+ *
+ * @returns Native identity, table evidence, and dependency-based management status.
  */
-function createSqlTokenCollector() {
-  let token = ''
-  const tokens: string[] = []
-  return {
-    tokens,
-    /** Adds one character to the current unquoted SQL token. */
-    append(character: string) {
-      token += character
-    },
-    /** Finishes the current SQL token without adding empty tokens. */
-    flush() {
-      if (token.length > 0) tokens.push(token.toUpperCase())
+function buildCatalogRelation(
+  row: TableRow,
+  mainTables: readonly TableRow[],
+  schemaRows: readonly SchemaRow[],
+  evidence: SqliteTableObservations,
+  identities: ReturnType<typeof sqliteIdentity.create>,
+  decisions: TableProofDecisions,
+  indexSchemas: SqliteIndexSchemas,
+): CatalogRelation {
+  const identity = identities.resolve(relationInput('main', row.name))
+  const schema = schemaForTable(schemaRows, row.name)
 
-      token = ''
-    },
+  const { nativeDefinition, tableKind } = relationDefinition(row, schema)
+
+  if (row.type === 'table' || row.type === 'virtual') decisions.options()
+
+  const initial = initialRelationManagement(row, schema, nativeDefinition)
+
+  const decoded =
+    row.type === 'table' || row.type === 'virtual' || row.type === 'shadow'
+      ? buildCatalogTable({
+          row,
+          mainTables,
+          indexSchemas,
+          evidence,
+          identities,
+          schema,
+          nativeDefinition,
+          initial,
+          decisions,
+        })
+      : undefined
+
+  return {
+    identity,
+    kind: tableKind,
+    persistence: 'permanent',
+    owner: unsupportedByEngine('SQLite has no relation owner'),
+    management: (decoded?.managed ?? initial.managed) ? 'managed' : 'unmanaged',
+    nativeDefinition,
+    table: decoded === undefined ? absent : present(decoded.table),
   }
+}
+
+function proveRelation(
+  row: TableRow,
+  input: SqliteProofBatchInput,
+  errors: Map<string, string>,
+  decisions: TableProofDecisions,
+  indexSchemas: SqliteIndexSchemas,
+): CatalogRelation {
+  const { mainTables, schemaRows, evidence, identities } = input
+  const invalid = errors.get(row.name)
+
+  if (invalid)
+    return unknownSqliteRelation(
+      row,
+      schemaRows,
+      evidence,
+      identities,
+      invalid,
+      decisions,
+    )
+
+  try {
+    return buildCatalogRelation(
+      row,
+      mainTables,
+      schemaRows,
+      evidence,
+      identities,
+      decisions,
+      indexSchemas,
+    )
+  } catch (error) {
+    if (!(error instanceof SqliteTableMetadataError)) throw error
+
+    errors.set(row.name, error.message)
+    return unknownSqliteRelation(
+      row,
+      schemaRows,
+      evidence,
+      identities,
+      error.message,
+      decisions,
+    )
+  }
+}
+
+/** Proves requested tables and applies the existing single-pass invalid-parent rule. */
+function proveSqliteTables(input: SqliteProofBatchInput): SqliteProofBatchResult {
+  const ordered = orderedProofInput(input)
+  const { scopeRows, schemaRows, evidence, identities } = ordered
+  const indexSchemas = collectIndexSchemas(schemaRows, identities)
+  const errors = new Map(evidence.errors)
+  for (const owner of scopeRows) {
+    if (errors.has(owner.name)) continue
+
+    const failure = ownerIndexFailure(owner, ordered, indexSchemas)
+
+    if (failure) errors.set(owner.name, failure)
+  }
+
+  const acquisitionErrors = new Map(errors)
+  const native = memoizedNativeProof()
+  const rows = scopeRows.filter((row) => !row.name.startsWith('sqlite_'))
+  const decisionsByRow = new Map<string, TableProofDecisions>()
+  const relations = rows.map((row) => {
+    const decisions = relationProofDecisions(
+      row,
+      schemaForTable(schemaRows, row.name),
+      evidence,
+      identities,
+      native,
+    )
+
+    decisionsByRow.set(row.name, decisions)
+    return proveRelation(row, ordered, errors, decisions, indexSchemas)
+  })
+
+  downgradeInvalidParents(rows, relations, ordered, errors, decisionsByRow)
+  relations.sort((a, b) => identities.compare(a.identity, b.identity))
+  return { relations, errors, acquisitionErrors }
 }
 
 type SqliteIndexEvidence = {

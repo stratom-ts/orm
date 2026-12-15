@@ -192,78 +192,6 @@ function compareCapabilityIssues(
   return 0
 }
 
-/**
- * Purely lowers and compiles a complete PostgreSQL Migration Plan.
- *
- * @example
- *   const result = lowerPostgresMigrationPlan(planned, expectedProfile)
- *
- * @param planned - Complete semantic plan and its canonical registrations.
- * @param expectedProfile - Semantic profile resolved by the executing session.
- */
-function lowerPostgresMigrationPlan(
-  planned: PlannedMigration,
-  expectedProfile: MigrationSemanticProfile,
-  policy: MigrationLoweringPolicy = { columnDrop: 'guarded' },
-): MigrationLoweringResult {
-  const issues = profileIssues(planned, expectedProfile)
-
-  if (issues.length > 0) {
-    issues.sort(compareCapabilityIssues)
-    return { issues }
-  }
-
-  const drafts: ActionDraft[] = []
-  const preconditions: MigrationPrecondition[] = []
-  const expectedDatabase = expectedDatabaseIdentifier(planned, expectedProfile)
-
-  compileMigrationSteps(planned, expectedDatabase, issues, drafts, preconditions, policy)
-
-  const ordered = orderActions(drafts, planned, (draft) =>
-    isConcurrentIndex(draft, planned, policy),
-  )
-
-  issues.push(...ordered.issues)
-  issues.sort(compareCapabilityIssues)
-
-  if (issues.length > 0) return { issues }
-
-  const actions: MigrationAction[] = ordered.ordered.flatMap((draft) =>
-    concurrentActions(draft, planned, policy, issues),
-  )
-
-  if (issues.length) return { issues: issues.sort(compareCapabilityIssues) }
-
-  const mixed = actions.some((action) => action.transaction === 'forbidden')
-
-  return {
-    program: {
-      atomicity: mixed ? 'non-atomic' : 'plan-atomic',
-      ...(mixed ? { phases: migrationProgramPhases(actions) } : {}),
-      preconditions,
-      actions,
-    },
-  }
-}
-
-/** Compiles supported steps while collecting every deterministic issue and precondition. */
-function compileMigrationSteps(
-  planned: PlannedMigration,
-  expectedDatabase: Readonly<{ spelling: string; comparisonKey: string }> | undefined,
-  issues: MigrationCapabilityIssue[],
-  drafts: ActionDraft[],
-  preconditions: MigrationPrecondition[],
-  policy: MigrationLoweringPolicy,
-) {
-  for (const [sourceStepIndex, step] of planned.plan.steps.entries()) {
-    compileMigrationStep(
-      { planned, expectedDatabase, issues, drafts, preconditions, policy },
-      step,
-      sourceStepIndex,
-    )
-  }
-}
-
 type MigrationStepCompilation = {
   planned: PlannedMigration
   expectedDatabase: Readonly<{ spelling: string; comparisonKey: string }> | undefined
@@ -280,53 +208,6 @@ type MigrationStepCompilation = {
   drafts: ActionDraft[]
   preconditions: MigrationPrecondition[]
   policy: MigrationLoweringPolicy
-}
-
-/**
- * Validates one Migration Target and records its physical statement or compilation issue.
- *
- * @param input - Migration step compilation inputs and shared accumulators.
- * @param step - Semantic Migration Plan step whose structured target must be preserved.
- * @param sourceStepIndex - Original semantic step index retained in physical actions and
- *   diagnostics.
- */
-function compileMigrationStep(
-  input: MigrationStepCompilation,
-  step: PlannedMigration['plan']['steps'][number],
-  sourceStepIndex: number,
-) {
-  const { planned, issues, drafts, preconditions } = input
-
-  if (collectStepTargetIssues(input, step, sourceStepIndex)) return
-
-  const compiled = attemptSync(() => {
-    const ast = stepToAst(step, planned)
-
-    if (!ast) return undefined
-
-    return compilePostgresDdl(ast)
-  })
-
-  if (!compiled.ok) {
-    appendMigrationCompilationIssue(compiled, issues, sourceStepIndex)
-
-    return
-  }
-
-  if (!compiled.value) {
-    const relation = step.target.kind === 'namespace' ? undefined : step.target.relation
-    issues.push({
-      code: 'missing_desired_table',
-      message: `Cannot create table ${relation ? planned.identities.format(relation) : 'unknown target'}: lowered desired table not found`,
-      sourceStepIndexes: [sourceStepIndex],
-    })
-
-    return
-  }
-
-  drafts.push({ step, sourceStepIndex, statement: compiled.value })
-
-  appendStepPreconditions(step, planned, preconditions, sourceStepIndex, input.policy)
 }
 
 /** Retains semantic provenance while guards use original physical addresses. */
@@ -440,6 +321,125 @@ function collectStepTargetIssues(
   }
 
   return invalidTargets.length > 0 || missingDesiredTable
+}
+
+/**
+ * Validates one Migration Target and records its physical statement or compilation issue.
+ *
+ * @param input - Migration step compilation inputs and shared accumulators.
+ * @param step - Semantic Migration Plan step whose structured target must be preserved.
+ * @param sourceStepIndex - Original semantic step index retained in physical actions and
+ *   diagnostics.
+ */
+function compileMigrationStep(
+  input: MigrationStepCompilation,
+  step: PlannedMigration['plan']['steps'][number],
+  sourceStepIndex: number,
+) {
+  const { planned, issues, drafts, preconditions } = input
+
+  if (collectStepTargetIssues(input, step, sourceStepIndex)) return
+
+  const compiled = attemptSync(() => {
+    const ast = stepToAst(step, planned)
+
+    if (!ast) return undefined
+
+    return compilePostgresDdl(ast)
+  })
+
+  if (!compiled.ok) {
+    appendMigrationCompilationIssue(compiled, issues, sourceStepIndex)
+
+    return
+  }
+
+  if (!compiled.value) {
+    const relation = step.target.kind === 'namespace' ? undefined : step.target.relation
+    issues.push({
+      code: 'missing_desired_table',
+      message: `Cannot create table ${relation ? planned.identities.format(relation) : 'unknown target'}: lowered desired table not found`,
+      sourceStepIndexes: [sourceStepIndex],
+    })
+
+    return
+  }
+
+  drafts.push({ step, sourceStepIndex, statement: compiled.value })
+
+  appendStepPreconditions(step, planned, preconditions, sourceStepIndex, input.policy)
+}
+
+/** Compiles supported steps while collecting every deterministic issue and precondition. */
+function compileMigrationSteps(
+  planned: PlannedMigration,
+  expectedDatabase: Readonly<{ spelling: string; comparisonKey: string }> | undefined,
+  issues: MigrationCapabilityIssue[],
+  drafts: ActionDraft[],
+  preconditions: MigrationPrecondition[],
+  policy: MigrationLoweringPolicy,
+) {
+  for (const [sourceStepIndex, step] of planned.plan.steps.entries()) {
+    compileMigrationStep(
+      { planned, expectedDatabase, issues, drafts, preconditions, policy },
+      step,
+      sourceStepIndex,
+    )
+  }
+}
+
+/**
+ * Purely lowers and compiles a complete PostgreSQL Migration Plan.
+ *
+ * @example
+ *   const result = lowerPostgresMigrationPlan(planned, expectedProfile)
+ *
+ * @param planned - Complete semantic plan and its canonical registrations.
+ * @param expectedProfile - Semantic profile resolved by the executing session.
+ */
+function lowerPostgresMigrationPlan(
+  planned: PlannedMigration,
+  expectedProfile: MigrationSemanticProfile,
+  policy: MigrationLoweringPolicy = { columnDrop: 'guarded' },
+): MigrationLoweringResult {
+  const issues = profileIssues(planned, expectedProfile)
+
+  if (issues.length > 0) {
+    issues.sort(compareCapabilityIssues)
+    return { issues }
+  }
+
+  const drafts: ActionDraft[] = []
+  const preconditions: MigrationPrecondition[] = []
+  const expectedDatabase = expectedDatabaseIdentifier(planned, expectedProfile)
+
+  compileMigrationSteps(planned, expectedDatabase, issues, drafts, preconditions, policy)
+
+  const ordered = orderActions(drafts, planned, (draft) =>
+    isConcurrentIndex(draft, planned, policy),
+  )
+
+  issues.push(...ordered.issues)
+  issues.sort(compareCapabilityIssues)
+
+  if (issues.length > 0) return { issues }
+
+  const actions: MigrationAction[] = ordered.ordered.flatMap((draft) =>
+    concurrentActions(draft, planned, policy, issues),
+  )
+
+  if (issues.length) return { issues: issues.sort(compareCapabilityIssues) }
+
+  const mixed = actions.some((action) => action.transaction === 'forbidden')
+
+  return {
+    program: {
+      atomicity: mixed ? 'non-atomic' : 'plan-atomic',
+      ...(mixed ? { phases: migrationProgramPhases(actions) } : {}),
+      preconditions,
+      actions,
+    },
+  }
 }
 
 export { lowerPostgresMigrationPlan }

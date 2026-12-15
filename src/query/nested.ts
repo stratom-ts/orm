@@ -104,43 +104,6 @@ function resolveKey(
   return { handle, columns }
 }
 
-/** Builds one SQL projection with private aliases and records how to shape its rows. */
-function prepareNestedProjection(
-  projection: NestedProjection,
-  root: TableHandle,
-  resolve: ResolveColumn,
-): {
-  selection: SelectItemAst[]
-  materialize: (rows: unknown[], mapper?: ValueMapper) => Row[]
-} {
-  const selection: SelectItemAst[] = []
-  const aliases = new Map<TableHandle, Map<string, string>>()
-
-  const addColumn = ({ handle, column }: ResolvedColumn) => {
-    const columns = aliases.get(handle) ?? new Map<string, string>()
-    aliases.set(handle, columns)
-
-    const previous = columns.get(column)
-
-    if (previous !== undefined) return previous
-
-    const alias = `__stratom_nested${selection.length}`
-    columns.set(column, alias)
-
-    selection.push({
-      kind: 'column',
-      relation: handle.getTableMetadata().relation,
-      column,
-      alias,
-    })
-
-    return alias
-  }
-
-  const node = prepareNode(projection, resolve, addColumn, root)
-  return { selection, materialize: (rows, mapper) => materializeRows(node, rows, mapper) }
-}
-
 /** Validates and prepares the fields and children of one result node. */
 function prepareNode(
   input: NestedProjection,
@@ -307,6 +270,43 @@ function materializeRows(
   }
 
   return Array.from(roots.values(), ({ value }) => value)
+}
+
+/** Builds one SQL projection with private aliases and records how to shape its rows. */
+function prepareNestedProjection(
+  projection: NestedProjection,
+  root: TableHandle,
+  resolve: ResolveColumn,
+): {
+  selection: SelectItemAst[]
+  materialize: (rows: unknown[], mapper?: ValueMapper) => Row[]
+} {
+  const selection: SelectItemAst[] = []
+  const aliases = new Map<TableHandle, Map<string, string>>()
+
+  const addColumn = ({ handle, column }: ResolvedColumn) => {
+    const columns = aliases.get(handle) ?? new Map<string, string>()
+    aliases.set(handle, columns)
+
+    const previous = columns.get(column)
+
+    if (previous !== undefined) return previous
+
+    const alias = `__stratom_nested${selection.length}`
+    columns.set(column, alias)
+
+    selection.push({
+      kind: 'column',
+      relation: handle.getTableMetadata().relation,
+      column,
+      alias,
+    })
+
+    return alias
+  }
+
+  const node = prepareNode(projection, resolve, addColumn, root)
+  return { selection, materialize: (rows, mapper) => materializeRows(node, rows, mapper) }
 }
 
 export { prepareNestedProjection }

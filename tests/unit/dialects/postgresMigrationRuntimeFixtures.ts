@@ -39,66 +39,6 @@ function advisoryLockKey(params: readonly unknown[]): string {
 }
 
 /**
- * Creates a PostgreSQL migration runtime with semantic events and controlled coordination
- * outcomes.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns A PostgreSQL migration runtime with semantic events and controlled
- *   coordination outcomes.
- */
-function createPostgresMigrationRuntime(options: MigrationRuntimeFixtureOptions = {}) {
-  const calls: string[] = []
-  const queries: { sql: string; params: readonly unknown[] }[] = []
-  const discard = vi.fn<() => void>()
-  const prepare = vi.fn<(program: MigrationProgram) => Promise<MigrationProgram>>(
-    async (migrationProgram: MigrationProgram) => migrationProgram,
-  )
-
-  const { held, releaseHold } = createRuntimeHold(options)
-  const { hang, cancel } = createInFlightCancellation()
-
-  /** Applies the fixture's configured lock-acquisition outcome. */
-  const acquire = (query: { sql: string; params: readonly unknown[] }) =>
-    acquireFixtureLock(query, options)
-
-  /** Releases the fixture lease with configured cleanup behavior. */
-  const release = (query: { sql: string; params: readonly unknown[] }) =>
-    releaseFixtureLock(query, options)
-
-  const executor: Executor = createMigrationRuntimeExecutor(
-    calls,
-    queries,
-    held,
-    options,
-    hang,
-    acquire,
-    release,
-  )
-
-  const execute = createRuntimeFixtureRunner(options, executor, discard, cancel, prepare)
-
-  const semanticEvent = classifyFixtureEvent
-
-  /** Returns semantic operation events recorded by the fixture. */
-  const events = () => queries.map(semanticEvent)
-  return {
-    calls,
-    queries,
-    cancel,
-    discard,
-    execute,
-    prepare,
-    events,
-    /** Releases the fixture transaction's synchronization hold. */
-    releaseHold: () => releaseHold?.(),
-    /** Waits until the fixture records the requested semantic coordination event. */
-    waitFor: (event: CoordinationContractEvent) =>
-      waitForCoordinationEvent(events, event),
-  }
-}
-
-/**
  * Creates a deterministic transaction hold and exposes its release callback.
  *
  * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
@@ -168,60 +108,6 @@ function createRuntimeFixtureRunner(
         return prepare(migrationProgram)
       },
     })
-}
-
-/**
- * Supplies physical query results and records runtime events for the migration fixture.
- *
- * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
- * @param queries - Native catalog queries or recorded executor calls in observation
- *   order.
- * @param held - Whether fixture coordination is configured to remain held.
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- * @param hang - Callback that starts work suspended until cancellation.
- * @param acquire - Callback implementing fixture advisory-lock acquisition.
- * @param release - Callback that releases the fixture hold or lock.
- *
- * @returns Physical query results and records runtime events for the migration fixture.
- */
-function createMigrationRuntimeExecutor(
-  calls: string[],
-  queries: { sql: string; params: readonly unknown[] }[],
-  held: Promise<void> | undefined,
-  options: MigrationRuntimeFixtureOptions,
-  hang: () => Promise<never>,
-  acquire: (query: {
-    sql: string
-    params: readonly unknown[]
-  }) => Promise<{ locked: boolean }[]>,
-  release: (query: {
-    sql: string
-    params: readonly unknown[]
-  }) => { unlocked: boolean }[],
-): Executor {
-  return {
-    /** Runs a fixture statement with configured outcomes. */
-    async run(query) {
-      calls.push(query.sql)
-      queries.push(query)
-
-      if (/^begin\b/i.test(query.sql) && held !== undefined) await held
-      if (options.hangRun?.test(query.sql)) await hang()
-
-      if (options.failRun?.test(query.sql))
-        throw options.runError ?? new Error(`failed: ${query.sql}`)
-
-      if (
-        options.restoreError &&
-        query.sql.includes("set_config('statement_timeout'") &&
-        query.params[0] === '17s'
-      )
-        throw options.restoreError
-    },
-    /** Executes fixture SQL with the configured native observations. */
-    execute: (query) =>
-      executeRuntimeFixture(query, calls, queries, options, hang, acquire, release),
-  }
 }
 
 /**
@@ -404,6 +290,60 @@ async function executeRuntimeFixture(
 }
 
 /**
+ * Supplies physical query results and records runtime events for the migration fixture.
+ *
+ * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
+ * @param queries - Native catalog queries or recorded executor calls in observation
+ *   order.
+ * @param held - Whether fixture coordination is configured to remain held.
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ * @param hang - Callback that starts work suspended until cancellation.
+ * @param acquire - Callback implementing fixture advisory-lock acquisition.
+ * @param release - Callback that releases the fixture hold or lock.
+ *
+ * @returns Physical query results and records runtime events for the migration fixture.
+ */
+function createMigrationRuntimeExecutor(
+  calls: string[],
+  queries: { sql: string; params: readonly unknown[] }[],
+  held: Promise<void> | undefined,
+  options: MigrationRuntimeFixtureOptions,
+  hang: () => Promise<never>,
+  acquire: (query: {
+    sql: string
+    params: readonly unknown[]
+  }) => Promise<{ locked: boolean }[]>,
+  release: (query: {
+    sql: string
+    params: readonly unknown[]
+  }) => { unlocked: boolean }[],
+): Executor {
+  return {
+    /** Runs a fixture statement with configured outcomes. */
+    async run(query) {
+      calls.push(query.sql)
+      queries.push(query)
+
+      if (/^begin\b/i.test(query.sql) && held !== undefined) await held
+      if (options.hangRun?.test(query.sql)) await hang()
+
+      if (options.failRun?.test(query.sql))
+        throw options.runError ?? new Error(`failed: ${query.sql}`)
+
+      if (
+        options.restoreError &&
+        query.sql.includes("set_config('statement_timeout'") &&
+        query.params[0] === '17s'
+      )
+        throw options.restoreError
+    },
+    /** Executes fixture SQL with the configured native observations. */
+    execute: (query) =>
+      executeRuntimeFixture(query, calls, queries, options, hang, acquire, release),
+  }
+}
+
+/**
  * Waits until the runtime records the requested coordination event.
  *
  * @param events - Reads the current semantic event sequence.
@@ -415,6 +355,66 @@ async function waitForCoordinationEvent(
 ): Promise<void> {
   while (!events().includes(event)) {
     await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+}
+
+/**
+ * Creates a PostgreSQL migration runtime with semantic events and controlled coordination
+ * outcomes.
+ *
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ *
+ * @returns A PostgreSQL migration runtime with semantic events and controlled
+ *   coordination outcomes.
+ */
+function createPostgresMigrationRuntime(options: MigrationRuntimeFixtureOptions = {}) {
+  const calls: string[] = []
+  const queries: { sql: string; params: readonly unknown[] }[] = []
+  const discard = vi.fn<() => void>()
+  const prepare = vi.fn<(program: MigrationProgram) => Promise<MigrationProgram>>(
+    async (migrationProgram: MigrationProgram) => migrationProgram,
+  )
+
+  const { held, releaseHold } = createRuntimeHold(options)
+  const { hang, cancel } = createInFlightCancellation()
+
+  /** Applies the fixture's configured lock-acquisition outcome. */
+  const acquire = (query: { sql: string; params: readonly unknown[] }) =>
+    acquireFixtureLock(query, options)
+
+  /** Releases the fixture lease with configured cleanup behavior. */
+  const release = (query: { sql: string; params: readonly unknown[] }) =>
+    releaseFixtureLock(query, options)
+
+  const executor: Executor = createMigrationRuntimeExecutor(
+    calls,
+    queries,
+    held,
+    options,
+    hang,
+    acquire,
+    release,
+  )
+
+  const execute = createRuntimeFixtureRunner(options, executor, discard, cancel, prepare)
+
+  const semanticEvent = classifyFixtureEvent
+
+  /** Returns semantic operation events recorded by the fixture. */
+  const events = () => queries.map(semanticEvent)
+  return {
+    calls,
+    queries,
+    cancel,
+    discard,
+    execute,
+    prepare,
+    events,
+    /** Releases the fixture transaction's synchronization hold. */
+    releaseHold: () => releaseHold?.(),
+    /** Waits until the fixture records the requested semantic coordination event. */
+    waitFor: (event: CoordinationContractEvent) =>
+      waitForCoordinationEvent(events, event),
   }
 }
 

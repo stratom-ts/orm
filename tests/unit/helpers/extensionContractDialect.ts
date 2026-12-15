@@ -225,54 +225,6 @@ type ContractCompiledShape = Readonly<{
 
 const CONTRACT_QUERY_PREFIX = 'fixture query:'
 
-/** Compiles the fixture subset from the same case-folded/defaulted resolution. */
-function compileContractQuery(
-  node: SqlAst,
-  registered: readonly TableHandle[],
-  registrationDefault?: readonly NamespaceIdentifierInput[],
-): { sql: string; params: readonly unknown[] } {
-  if (node.kind !== 'select') {
-    throw new InvariantError('Extension contract compiler only supports select queries')
-  }
-
-  validateContractSelectClauses(node)
-
-  const relation = resolveContractQueryRelation(node.relation, registrationDefault)
-  const relationMatches = findContractQueryRelationMatches(
-    registered,
-    node.relation,
-    registrationDefault,
-  )
-
-  if (relationMatches.length !== 1) {
-    throw new InvariantError('Extension contract compiler requires one resolved relation')
-  }
-
-  const handle = relationMatches[0]
-  const selection = compileContractSelection(
-    node,
-    handle,
-    registered,
-    registrationDefault,
-  )
-
-  const { parameterColumns, params } = compileContractPredicate(
-    node,
-    registered,
-    registrationDefault,
-    handle,
-  )
-
-  const shape: ContractCompiledShape = {
-    database: relation.database,
-    relation: relation.table,
-    columns: selection,
-    parameterColumns,
-  }
-
-  return { sql: `${CONTRACT_QUERY_PREFIX}${JSON.stringify(shape)}`, params }
-}
-
 /**
  * Rejects clauses outside the extension fixture's supported select grammar.
  *
@@ -288,6 +240,61 @@ function validateContractSelectClauses(node: SelectAst) {
       'Extension contract compiler only supports simple SELECT clauses',
     )
   }
+}
+
+/**
+ * Finds handles whose resolved relation identity matches the authored query relation.
+ *
+ * @param handles - Registered handles used for relation and column resolution.
+ * @param relation - Authored or canonical relation addressed by this operation.
+ * @param registrationDefault - Explicit namespace default used before the session's
+ *   writable default.
+ *
+ * @returns Handles whose resolved relation identity matches the authored query relation.
+ */
+function findContractQueryRelationMatches(
+  handles: readonly TableHandle[],
+  relation: RelationIdentityInput,
+  registrationDefault?: readonly NamespaceIdentifierInput[],
+): readonly TableHandle[] {
+  const expected = resolveContractQueryRelation(relation, registrationDefault)
+
+  return handles.filter((handle) => {
+    const candidate = resolveContractQueryRelation(
+      handle.getTableMetadata().relation,
+      registrationDefault,
+    )
+
+    return candidate.database === expected.database && candidate.table === expected.table
+  })
+}
+
+/**
+ * Finds authored column names equal under the extension identity policy.
+ *
+ * @param handle - Table handle whose schema and relation metadata are required.
+ * @param column - Authored column spelling to resolve, map, or compile.
+ *
+ * @returns Authored column names equal under the extension identity policy.
+ */
+function findContractQueryColumnMatches(
+  handle: TableHandle,
+  column: string,
+): readonly string[] {
+  return Object.keys(handle.getSchema().entries).filter((property) => property === column)
+}
+
+/** Matches already-resolved storage names in the compiler's separate lookup domain. */
+function findContractPhysicalColumnMatches(
+  handle: TableHandle,
+  column: string,
+): readonly string[] {
+  return Object.keys(handle.getSchema().entries)
+    .map((property) => physicalColumnName(handle, property))
+    .filter(
+      (name) =>
+        identityPolicy.comparisonKey(name) === identityPolicy.comparisonKey(column),
+    )
 }
 
 /**
@@ -403,59 +410,52 @@ function compileContractSelection(
       })
 }
 
-/**
- * Finds handles whose resolved relation identity matches the authored query relation.
- *
- * @param handles - Registered handles used for relation and column resolution.
- * @param relation - Authored or canonical relation addressed by this operation.
- * @param registrationDefault - Explicit namespace default used before the session's
- *   writable default.
- *
- * @returns Handles whose resolved relation identity matches the authored query relation.
- */
-function findContractQueryRelationMatches(
-  handles: readonly TableHandle[],
-  relation: RelationIdentityInput,
+/** Compiles the fixture subset from the same case-folded/defaulted resolution. */
+function compileContractQuery(
+  node: SqlAst,
+  registered: readonly TableHandle[],
   registrationDefault?: readonly NamespaceIdentifierInput[],
-): readonly TableHandle[] {
-  const expected = resolveContractQueryRelation(relation, registrationDefault)
+): { sql: string; params: readonly unknown[] } {
+  if (node.kind !== 'select') {
+    throw new InvariantError('Extension contract compiler only supports select queries')
+  }
 
-  return handles.filter((handle) => {
-    const candidate = resolveContractQueryRelation(
-      handle.getTableMetadata().relation,
-      registrationDefault,
-    )
+  validateContractSelectClauses(node)
 
-    return candidate.database === expected.database && candidate.table === expected.table
-  })
-}
+  const relation = resolveContractQueryRelation(node.relation, registrationDefault)
+  const relationMatches = findContractQueryRelationMatches(
+    registered,
+    node.relation,
+    registrationDefault,
+  )
 
-/**
- * Finds authored column names equal under the extension identity policy.
- *
- * @param handle - Table handle whose schema and relation metadata are required.
- * @param column - Authored column spelling to resolve, map, or compile.
- *
- * @returns Authored column names equal under the extension identity policy.
- */
-function findContractQueryColumnMatches(
-  handle: TableHandle,
-  column: string,
-): readonly string[] {
-  return Object.keys(handle.getSchema().entries).filter((property) => property === column)
-}
+  if (relationMatches.length !== 1) {
+    throw new InvariantError('Extension contract compiler requires one resolved relation')
+  }
 
-/** Matches already-resolved storage names in the compiler's separate lookup domain. */
-function findContractPhysicalColumnMatches(
-  handle: TableHandle,
-  column: string,
-): readonly string[] {
-  return Object.keys(handle.getSchema().entries)
-    .map((property) => physicalColumnName(handle, property))
-    .filter(
-      (name) =>
-        identityPolicy.comparisonKey(name) === identityPolicy.comparisonKey(column),
-    )
+  const handle = relationMatches[0]
+  const selection = compileContractSelection(
+    node,
+    handle,
+    registered,
+    registrationDefault,
+  )
+
+  const { parameterColumns, params } = compileContractPredicate(
+    node,
+    registered,
+    registrationDefault,
+    handle,
+  )
+
+  const shape: ContractCompiledShape = {
+    database: relation.database,
+    relation: relation.table,
+    columns: selection,
+    parameterColumns,
+  }
+
+  return { sql: `${CONTRACT_QUERY_PREFIX}${JSON.stringify(shape)}`, params }
 }
 
 /**
@@ -640,86 +640,6 @@ function parseExtensionCatalogRows(
 }
 
 /**
- * Creates the catalog fixture used by the contract scenario.
- *
- * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- *
- * @returns The catalog fixture used by the contract scenario.
- */
-function createCatalog(
-  calls: ExtensionContractCalls,
-  identity: ReturnType<typeof createIdentity>,
-) {
-  const namespaceContext: NamespaceContext = {
-    writableDefault: [{ role: 'database', spelling: 'fixture_db' }],
-  }
-
-  return {
-    /**
-     * Reads the requested native catalog scope and returns its portable evidence
-     * snapshot.
-     */
-    introspectCatalog: (
-      executor: {
-        execute(query: { sql: string; params: readonly unknown[] }): Promise<unknown[]>
-      },
-      request: CatalogRequest,
-    ) => introspectExtensionCatalog(executor, request, calls, namespaceContext, identity),
-  }
-}
-
-/**
- * Creates the connector's provider for exclusive native operation sessions.
- *
- * @param connector - Connector that owns native connection resources.
- * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
- *
- * @returns The connector's provider for exclusive native operation sessions.
- */
-function createSessionProvider(
-  connector: Connector,
-  calls: ExtensionContractCalls,
-): OperationSessionProvider {
-  calls.connector = connector
-  calls.events.push('operations.createSessionProvider')
-  let nextSession = 1
-
-  return {
-    nativeTransactions: true,
-    /** Opens an exclusive fixture session with lifecycle controls. */
-    async open(): Promise<OperationSession> {
-      calls.events.push('session.open')
-      const physicalSession = `fixture-session-${nextSession++}`
-      return {
-        identity: { database: 'fixture_db', physicalSession },
-        /** Runs fixture SQL and records physical-session ownership. */
-        query: (query) => executeExtensionSessionQuery(query, calls),
-        /** Runs a fixture statement with configured outcomes. */
-        async run(query) {
-          calls.statements.push(query)
-          calls.events.push('session.run')
-        },
-        /** Cancels the active physical-session operation. */
-        async cancel() {
-          calls.events.push('session.cancel')
-        },
-        /** Releases the fixture lease with configured cleanup behavior. */
-        async release(disposition) {
-          calls.events.push(`session.release:${disposition}`)
-        },
-      }
-    },
-    /** Closes the fixture provider after its leases settle. */
-    async close() {
-      calls.events.push('sessionProvider.close')
-      await connector.dispose?.()
-    },
-  }
-}
-
-/**
  * Compares explicit namespace inputs after canonical resolution.
  *
  * @param identity - Canonical relation or physical-session identity used by this
@@ -818,66 +738,6 @@ function profileIssues(
 }
 
 /**
- * Creates the extension contract dialect fixture used by the contract scenario.
- *
- * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns The extension contract dialect fixture used by the contract scenario.
- */
-function createExtensionContractDialect(
-  calls: ExtensionContractCalls,
-  options?: Readonly<{ migration?: 'supported' | 'unsupported' }>,
-): Dialect {
-  const identity = createIdentity(calls)
-  const naming = createNaming(calls)
-  const catalog = createCatalog(calls, identity)
-  const schema = createExtensionSchemaFacet(calls)
-
-  return {
-    id: EXTENSION_CONTRACT_DIALECT_ID,
-    classifyDriverError: () => ({ kind: 'unknown', retryable: false }),
-    identity,
-    naming,
-    schema,
-    query: createContractQueryFacet(calls),
-    catalog,
-    operations: {
-      /** Creates the connector's provider for exclusive native operation sessions. */
-      createSessionProvider: (connector) => createSessionProvider(connector, calls),
-      /** Compiles the current query or command into SQL and ordered bound parameters. */
-      compile(command) {
-        calls.events.push(`operations.compile:${command.kind}`)
-        calls.operationCommands.push(command)
-        return {
-          sql:
-            'id' in command
-              ? `fixture operation ${command.kind} ${command.id}`
-              : `fixture operation ${command.kind}`,
-          params: [],
-        }
-      },
-    },
-    migration: {
-      planning: { identity, naming, schema },
-      catalog,
-      /** Lowers for the current fixture scenario. */
-      lower: (planned, expectedProfile, policy) =>
-        lowerExtensionMigration(
-          planned,
-          expectedProfile,
-          calls,
-          identity,
-          options,
-          policy,
-        ),
-      /** Executes fixture SQL with the configured native observations. */
-      execute: (options) => executeExtensionMigration(options, calls),
-    },
-  }
-}
-
-/**
  * Creates the extension schema facet fixture used by the contract scenario.
  *
  * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
@@ -960,69 +820,6 @@ function createContractQueryFacet(calls: ExtensionContractCalls) {
       return `fixture-result:${String(value)}`
     },
   }
-}
-
-/**
- * Builds introspect extension catalog evidence for schema reconciliation checks.
- *
- * @param executor - Executor that owns the physical session used for SQL calls.
- * @param request - Requested relations, declared absences, and completely owned
- *   namespaces.
- * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
- * @param namespaceContext - Native writable namespace defaults used for identity
- *   resolution.
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- *
- * @returns Introspect extension catalog evidence for schema reconciliation checks.
- */
-async function introspectExtensionCatalog(
-  executor: {
-    execute(query: { sql: string; params: readonly unknown[] }): Promise<unknown[]>
-  },
-  request: CatalogRequest,
-  calls: ExtensionContractCalls,
-  namespaceContext: Readonly<{ writableDefault: readonly NamespaceIdentifierInput[] }>,
-  identity: ReturnType<typeof createIdentity>,
-): Promise<CatalogSnapshot> {
-  calls.events.push('catalog.introspect')
-  const rows = parseExtensionCatalogRows(
-    await executor.execute({
-      sql: 'fixture catalog snapshot',
-      params: [],
-    }),
-  )
-
-  const unsupported = {
-    state: 'unsupported' as const,
-    by: 'engine' as const,
-    reason: 'The contract fixture deliberately has no identity generation',
-  }
-
-  const requestEvidence = resolvedRequest(request, namespaceContext, identity)
-  const identities = identity.create({
-    context: namespaceContext,
-    ...(request.registrationDefault === undefined
-      ? {}
-      : { registrationDefault: request.registrationDefault }),
-  })
-
-  const namespaces: CatalogNamespace[] = decodeExtensionNamespaces(
-    requestEvidence,
-    rows,
-    identities,
-    unsupported,
-  )
-
-  appendExtensionRelations(rows, identities, requestEvidence, namespaces, unsupported)
-
-  return assembleExtensionCatalog(
-    requestEvidence,
-    unsupported,
-    namespaceContext,
-    namespaces,
-    calls,
-  )
 }
 
 /**
@@ -1136,6 +933,53 @@ function decodeExtensionNamespaces(
 }
 
 /**
+ * Adds one relation when its canonical namespace exists in the collected evidence.
+ *
+ * @param namespaces - Observed namespace evidence, including relation coverage.
+ * @param relation - Authored or canonical relation addressed by this operation.
+ * @param unsupported - Explicit unsupported evidence retained instead of inventing native
+ *   facts.
+ */
+function appendExtensionRelation(
+  namespaces: Readonly<{
+    identity: readonly CanonicalNamespaceSegment[]
+    owner: CatalogFact<string>
+    relations: CatalogSet<CatalogRelation>
+  }>[],
+  relation: CanonicalRelationIdentity,
+  unsupported: { state: 'unsupported'; by: 'engine'; reason: string },
+) {
+  const namespaceIndex = namespaces.findIndex((candidate) =>
+    sameNamespace(candidate.identity, relation.namespace),
+  )
+
+  if (namespaceIndex < 0) {
+    throw new InvariantError(
+      'Extension contract relation row requires an observed namespace row',
+    )
+  }
+
+  const catalogRelation = {
+    identity: relation,
+    kind: 'table' as const,
+    persistence: 'permanent' as const,
+    owner: unsupported,
+    management: 'managed' as const,
+    nativeDefinition: unsupported,
+    table: unsupported,
+  }
+
+  const namespace = namespaces[namespaceIndex]
+  namespaces[namespaceIndex] = {
+    ...namespace,
+    relations: {
+      ...namespace.relations,
+      items: [...namespace.relations.items, catalogRelation],
+    },
+  }
+}
+
+/**
  * Adds observed extension relations to their matching namespace evidence.
  *
  * @param rows - Ordered native observations or result rows to process.
@@ -1182,49 +1026,96 @@ function appendExtensionRelations(
 }
 
 /**
- * Adds one relation when its canonical namespace exists in the collected evidence.
+ * Builds introspect extension catalog evidence for schema reconciliation checks.
  *
- * @param namespaces - Observed namespace evidence, including relation coverage.
- * @param relation - Authored or canonical relation addressed by this operation.
- * @param unsupported - Explicit unsupported evidence retained instead of inventing native
- *   facts.
+ * @param executor - Executor that owns the physical session used for SQL calls.
+ * @param request - Requested relations, declared absences, and completely owned
+ *   namespaces.
+ * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
+ * @param namespaceContext - Native writable namespace defaults used for identity
+ *   resolution.
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ *
+ * @returns Introspect extension catalog evidence for schema reconciliation checks.
  */
-function appendExtensionRelation(
-  namespaces: Readonly<{
-    identity: readonly CanonicalNamespaceSegment[]
-    owner: CatalogFact<string>
-    relations: CatalogSet<CatalogRelation>
-  }>[],
-  relation: CanonicalRelationIdentity,
-  unsupported: { state: 'unsupported'; by: 'engine'; reason: string },
-) {
-  const namespaceIndex = namespaces.findIndex((candidate) =>
-    sameNamespace(candidate.identity, relation.namespace),
+async function introspectExtensionCatalog(
+  executor: {
+    execute(query: { sql: string; params: readonly unknown[] }): Promise<unknown[]>
+  },
+  request: CatalogRequest,
+  calls: ExtensionContractCalls,
+  namespaceContext: Readonly<{ writableDefault: readonly NamespaceIdentifierInput[] }>,
+  identity: ReturnType<typeof createIdentity>,
+): Promise<CatalogSnapshot> {
+  calls.events.push('catalog.introspect')
+  const rows = parseExtensionCatalogRows(
+    await executor.execute({
+      sql: 'fixture catalog snapshot',
+      params: [],
+    }),
   )
 
-  if (namespaceIndex < 0) {
-    throw new InvariantError(
-      'Extension contract relation row requires an observed namespace row',
-    )
+  const unsupported = {
+    state: 'unsupported' as const,
+    by: 'engine' as const,
+    reason: 'The contract fixture deliberately has no identity generation',
   }
 
-  const catalogRelation = {
-    identity: relation,
-    kind: 'table' as const,
-    persistence: 'permanent' as const,
-    owner: unsupported,
-    management: 'managed' as const,
-    nativeDefinition: unsupported,
-    table: unsupported,
+  const requestEvidence = resolvedRequest(request, namespaceContext, identity)
+  const identities = identity.create({
+    context: namespaceContext,
+    ...(request.registrationDefault === undefined
+      ? {}
+      : { registrationDefault: request.registrationDefault }),
+  })
+
+  const namespaces: CatalogNamespace[] = decodeExtensionNamespaces(
+    requestEvidence,
+    rows,
+    identities,
+    unsupported,
+  )
+
+  appendExtensionRelations(rows, identities, requestEvidence, namespaces, unsupported)
+
+  return assembleExtensionCatalog(
+    requestEvidence,
+    unsupported,
+    namespaceContext,
+    namespaces,
+    calls,
+  )
+}
+
+/**
+ * Creates the catalog fixture used by the contract scenario.
+ *
+ * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ *
+ * @returns The catalog fixture used by the contract scenario.
+ */
+function createCatalog(
+  calls: ExtensionContractCalls,
+  identity: ReturnType<typeof createIdentity>,
+) {
+  const namespaceContext: NamespaceContext = {
+    writableDefault: [{ role: 'database', spelling: 'fixture_db' }],
   }
 
-  const namespace = namespaces[namespaceIndex]
-  namespaces[namespaceIndex] = {
-    ...namespace,
-    relations: {
-      ...namespace.relations,
-      items: [...namespace.relations.items, catalogRelation],
-    },
+  return {
+    /**
+     * Reads the requested native catalog scope and returns its portable evidence
+     * snapshot.
+     */
+    introspectCatalog: (
+      executor: {
+        execute(query: { sql: string; params: readonly unknown[] }): Promise<unknown[]>
+      },
+      request: CatalogRequest,
+    ) => introspectExtensionCatalog(executor, request, calls, namespaceContext, identity),
   }
 }
 
@@ -1350,6 +1241,115 @@ async function executeExtensionSessionQuery(
       }),
     ),
   ]
+}
+
+/**
+ * Creates the connector's provider for exclusive native operation sessions.
+ *
+ * @param connector - Connector that owns native connection resources.
+ * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
+ *
+ * @returns The connector's provider for exclusive native operation sessions.
+ */
+function createSessionProvider(
+  connector: Connector,
+  calls: ExtensionContractCalls,
+): OperationSessionProvider {
+  calls.connector = connector
+  calls.events.push('operations.createSessionProvider')
+  let nextSession = 1
+
+  return {
+    nativeTransactions: true,
+    /** Opens an exclusive fixture session with lifecycle controls. */
+    async open(): Promise<OperationSession> {
+      calls.events.push('session.open')
+      const physicalSession = `fixture-session-${nextSession++}`
+      return {
+        identity: { database: 'fixture_db', physicalSession },
+        /** Runs fixture SQL and records physical-session ownership. */
+        query: (query) => executeExtensionSessionQuery(query, calls),
+        /** Runs a fixture statement with configured outcomes. */
+        async run(query) {
+          calls.statements.push(query)
+          calls.events.push('session.run')
+        },
+        /** Cancels the active physical-session operation. */
+        async cancel() {
+          calls.events.push('session.cancel')
+        },
+        /** Releases the fixture lease with configured cleanup behavior. */
+        async release(disposition) {
+          calls.events.push(`session.release:${disposition}`)
+        },
+      }
+    },
+    /** Closes the fixture provider after its leases settle. */
+    async close() {
+      calls.events.push('sessionProvider.close')
+      await connector.dispose?.()
+    },
+  }
+}
+
+/**
+ * Creates the extension contract dialect fixture used by the contract scenario.
+ *
+ * @param calls - Recorded SQL, lifecycle, or hook calls used by the test assertions.
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ *
+ * @returns The extension contract dialect fixture used by the contract scenario.
+ */
+function createExtensionContractDialect(
+  calls: ExtensionContractCalls,
+  options?: Readonly<{ migration?: 'supported' | 'unsupported' }>,
+): Dialect {
+  const identity = createIdentity(calls)
+  const naming = createNaming(calls)
+  const catalog = createCatalog(calls, identity)
+  const schema = createExtensionSchemaFacet(calls)
+
+  return {
+    id: EXTENSION_CONTRACT_DIALECT_ID,
+    classifyDriverError: () => ({ kind: 'unknown', retryable: false }),
+    identity,
+    naming,
+    schema,
+    query: createContractQueryFacet(calls),
+    catalog,
+    operations: {
+      /** Creates the connector's provider for exclusive native operation sessions. */
+      createSessionProvider: (connector) => createSessionProvider(connector, calls),
+      /** Compiles the current query or command into SQL and ordered bound parameters. */
+      compile(command) {
+        calls.events.push(`operations.compile:${command.kind}`)
+        calls.operationCommands.push(command)
+        return {
+          sql:
+            'id' in command
+              ? `fixture operation ${command.kind} ${command.id}`
+              : `fixture operation ${command.kind}`,
+          params: [],
+        }
+      },
+    },
+    migration: {
+      planning: { identity, naming, schema },
+      catalog,
+      /** Lowers for the current fixture scenario. */
+      lower: (planned, expectedProfile, policy) =>
+        lowerExtensionMigration(
+          planned,
+          expectedProfile,
+          calls,
+          identity,
+          options,
+          policy,
+        ),
+      /** Executes fixture SQL with the configured native observations. */
+      execute: (options) => executeExtensionMigration(options, calls),
+    },
+  }
 }
 
 export type { ExtensionContractCalls }

@@ -18,6 +18,24 @@ const TrimmedIssues = defineTable(
   { primaryKey: 'id' },
 )
 
+/** Confirms invalid inserts and updates do not persist title changes. */
+async function assertRejectedTitleWrites(db: Db<readonly [typeof TrimmedIssues]>) {
+  for (const invalid of ['   ', 'x'.repeat(201)]) {
+    await expect(async () =>
+      db
+        .insert(TrimmedIssues)
+        .values({ id: 'invalid', title: invalid, nullableTitle: null })
+        .execute(),
+    ).rejects.toThrow(ValidationError)
+
+    await expect(async () =>
+      db.update(TrimmedIssues).set({ title: invalid }).where({ id: 'first' }).execute(),
+    ).rejects.toThrow(ValidationError)
+  }
+
+  expect(await db.from(TrimmedIssues).where({ id: 'invalid' }).execute()).toEqual([])
+}
+
 /** Exercises the consumer title pipeline through each native dialect's public API. */
 async function assertTrimmedTitleWrites(db: Db<readonly [typeof TrimmedIssues]>) {
   await db.migrate().execute()
@@ -70,24 +88,6 @@ async function assertTrimmedTitleWrites(db: Db<readonly [typeof TrimmedIssues]>)
   expect(await db.from(TrimmedIssues).where({ id: 'first' }).execute()).toEqual([
     { ...row, title: 'Updated title' },
   ])
-}
-
-/** Confirms invalid inserts and updates do not persist title changes. */
-async function assertRejectedTitleWrites(db: Db<readonly [typeof TrimmedIssues]>) {
-  for (const invalid of ['   ', 'x'.repeat(201)]) {
-    await expect(async () =>
-      db
-        .insert(TrimmedIssues)
-        .values({ id: 'invalid', title: invalid, nullableTitle: null })
-        .execute(),
-    ).rejects.toThrow(ValidationError)
-
-    await expect(async () =>
-      db.update(TrimmedIssues).set({ title: invalid }).where({ id: 'first' }).execute(),
-    ).rejects.toThrow(ValidationError)
-  }
-
-  expect(await db.from(TrimmedIssues).where({ id: 'invalid' }).execute()).toEqual([])
 }
 
 export { TrimmedIssues, assertTrimmedTitleWrites }

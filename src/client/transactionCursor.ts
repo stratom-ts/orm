@@ -17,24 +17,6 @@ import {
   transactionScopeOwnershipError,
 } from './transactionScope'
 
-async function openTransactionCursor(
-  scope: TransactionScope,
-  executor: Executor,
-  dialect: Dialect,
-  query: DialectCompiledQuery,
-  signal?: AbortSignal,
-): Promise<StreamCursor<unknown>> {
-  const { cursor } = dialect.operations
-
-  if (!cursor)
-    throw new QueryError({
-      message: `The "${dialect.id}" dialect does not support cursors`,
-    })
-
-  const name = `stratom_cursor_${scope.context.nextCursorId++}`
-  return new TransactionCursor(scope, executor, cursor, name, signal).open(query)
-}
-
 /** Owns one server cursor; only physical calls occupy a transaction queue slot. */
 class TransactionCursor implements StreamCursor<unknown>, ScopeCursor {
   private closed = false
@@ -213,6 +195,24 @@ class TransactionCursor implements StreamCursor<unknown>, ScopeCursor {
     })
     return this.closePromise
   }
+}
+
+async function openTransactionCursor(
+  scope: TransactionScope,
+  executor: Executor,
+  dialect: Dialect,
+  query: DialectCompiledQuery,
+  signal?: AbortSignal,
+): Promise<StreamCursor<unknown>> {
+  const { cursor } = dialect.operations
+
+  if (!cursor)
+    throw new QueryError({
+      message: `The "${dialect.id}" dialect does not support cursors`,
+    })
+
+  const name = `stratom_cursor_${scope.context.nextCursorId++}`
+  return new TransactionCursor(scope, executor, cursor, name, signal).open(query)
 }
 
 export { openTransactionCursor }

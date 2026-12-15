@@ -28,6 +28,9 @@ const identities = () =>
   })
 
 function circular(reverse: boolean) {
+  let A: ReturnType<typeof makeA>
+  let B: ReturnType<typeof makeB>
+
   const makeA = () =>
     defineTable(
       'a',
@@ -56,12 +59,13 @@ function circular(reverse: boolean) {
       { primaryKey: 'id' },
     )
 
-  const [A, B] = reverse
-    ? (() => {
-        const b = makeB()
-        return [makeA(), b] as const
-      })()
-    : ([makeA(), makeB()] as const)
+  if (reverse) {
+    B = makeB()
+    A = makeA()
+  } else {
+    A = makeA()
+    B = makeB()
+  }
 
   return [A, B] as const
 }

@@ -216,20 +216,12 @@ function mapRealValue(dataType: string, value: unknown): unknown {
   return typeof value === 'number' ? finiteNumber(dataType, value) : value
 }
 
-/** Maps or validates values using logical storage evidence. */
-function mapSqliteParamValue(
-  dataType: string,
-  value: unknown,
-  context?: DialectValueMappingContext,
-): unknown {
-  if (value === null || value === undefined) return value
+function containsNonFiniteNumber(value: unknown, seen = new Set<object>()): boolean {
+  if (typeof value === 'number') return !Number.isFinite(value)
+  if (typeof value !== 'object' || value === null || seen.has(value)) return false
 
-  return mapSqliteParamValueFromFacts(
-    dataType,
-    value,
-    context?.facts,
-    context?.authoredFacts,
-  )
+  seen.add(value)
+  return Object.values(value).some((item) => containsNonFiniteNumber(item, seen))
 }
 
 /**
@@ -268,23 +260,15 @@ function mapSqliteParamValueFromFacts(
   return value
 }
 
-function containsNonFiniteNumber(value: unknown, seen = new Set<object>()): boolean {
-  if (typeof value === 'number') return !Number.isFinite(value)
-  if (typeof value !== 'object' || value === null || seen.has(value)) return false
-
-  seen.add(value)
-  return Object.values(value).some((item) => containsNonFiniteNumber(item, seen))
-}
-
 /** Maps or validates values using logical storage evidence. */
-function mapSqliteResultValue(
+function mapSqliteParamValue(
   dataType: string,
   value: unknown,
   context?: DialectValueMappingContext,
 ): unknown {
   if (value === null || value === undefined) return value
 
-  return mapSqliteResultValueFromFacts(
+  return mapSqliteParamValueFromFacts(
     dataType,
     value,
     context?.facts,
@@ -319,6 +303,22 @@ function mapSqliteResultValueFromFacts(
   if (type === 'REAL') return mapRealValue(dataType, value)
 
   return value
+}
+
+/** Maps or validates values using logical storage evidence. */
+function mapSqliteResultValue(
+  dataType: string,
+  value: unknown,
+  context?: DialectValueMappingContext,
+): unknown {
+  if (value === null || value === undefined) return value
+
+  return mapSqliteResultValueFromFacts(
+    dataType,
+    value,
+    context?.facts,
+    context?.authoredFacts,
+  )
 }
 
 export {

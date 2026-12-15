@@ -195,6 +195,15 @@ for (const dialect of [postgresDialect, sqliteDialect]) {
   })
 }
 
+function mappedFrom(
+  dialect: Dialect,
+  f: ReturnType<typeof fixture>,
+  mapper: ReturnType<typeof createValueMapper>,
+) {
+  return <H extends Parameters<typeof createTableBuilder>[0]['handle']>(handle: H) =>
+    createTableBuilder({ handle, dialect, query: f.query, executor: f.executor, mapper })
+}
+
 for (const dialect of [postgresDialect, sqliteDialect]) {
   describe(`${dialect.id} nested mapping`, () => {
     it('should map each reused predicate once and map nested scalar results once while preserving NULL', async () => {
@@ -289,15 +298,6 @@ for (const dialect of [postgresDialect, sqliteDialect]) {
       ).toThrow(/Outer/)
     })
   })
-}
-
-function mappedFrom(
-  dialect: Dialect,
-  f: ReturnType<typeof fixture>,
-  mapper: ReturnType<typeof createValueMapper>,
-) {
-  return <H extends Parameters<typeof createTableBuilder>[0]['handle']>(handle: H) =>
-    createTableBuilder({ handle, dialect, query: f.query, executor: f.executor, mapper })
 }
 
 function guardedQueries() {
@@ -410,6 +410,60 @@ it('should validate dynamic projection counts without collapsing duplicate outpu
       .compile(),
   ).not.toThrow()
 })
+
+function outerMappingFixture(dialect: Dialect) {
+  const f = fixture(dialect)
+  const mapParamValue = vi.fn<(type: string, value: unknown) => unknown>(
+    (_: string, value: unknown) => `param:${String(value)}`,
+  )
+
+  const mapResultValue = vi.fn<(type: string, value: unknown) => unknown>(
+    (_: string, value: unknown) => new Date(String(value)),
+  )
+
+  const Dates = defineTable(
+    'outer_dates',
+    {
+      at: pipe(
+        date(),
+        column({
+          mapParam: (value) => mapParamValue('date', value),
+          mapResult: (value) => mapResultValue('date', value),
+        }),
+      ),
+    },
+    { primaryKey: 'at' },
+  )
+
+  const queryResolution = dialect.query.resolve([Dates, Posts])
+  const fallbackParam = vi.fn<(type: string, value: unknown) => unknown>(
+    (_: string, value: unknown) => value,
+  )
+
+  const fallbackResult = vi.fn<(type: string, value: unknown) => unknown>(
+    (_: string, value: unknown) => value,
+  )
+
+  const mapper = createValueMapper(
+    dialect,
+    { mapParamValue: fallbackParam, mapResultValue: fallbackResult },
+    [Dates, Posts],
+    queryResolution,
+  )
+
+  const from = <H extends Parameters<typeof createTableBuilder>[0]['handle']>(
+    handle: H,
+  ) =>
+    createTableBuilder({
+      handle,
+      dialect,
+      query: queryResolution,
+      executor: f.executor,
+      mapper,
+    })
+
+  return { f, from, Dates, mapParamValue, mapResultValue, fallbackParam, fallbackResult }
+}
 
 for (const dialect of [postgresDialect, sqliteDialect]) {
   it(`should allow duplicate outputs and joined wildcards in EXISTS for ${dialect.id}`, () => {
@@ -593,57 +647,3 @@ it('should not infer inner session requirements from a resolved outer occurrence
     }),
   ).not.toThrow()
 })
-
-function outerMappingFixture(dialect: Dialect) {
-  const f = fixture(dialect)
-  const mapParamValue = vi.fn<(type: string, value: unknown) => unknown>(
-    (_: string, value: unknown) => `param:${String(value)}`,
-  )
-
-  const mapResultValue = vi.fn<(type: string, value: unknown) => unknown>(
-    (_: string, value: unknown) => new Date(String(value)),
-  )
-
-  const Dates = defineTable(
-    'outer_dates',
-    {
-      at: pipe(
-        date(),
-        column({
-          mapParam: (value) => mapParamValue('date', value),
-          mapResult: (value) => mapResultValue('date', value),
-        }),
-      ),
-    },
-    { primaryKey: 'at' },
-  )
-
-  const queryResolution = dialect.query.resolve([Dates, Posts])
-  const fallbackParam = vi.fn<(type: string, value: unknown) => unknown>(
-    (_: string, value: unknown) => value,
-  )
-
-  const fallbackResult = vi.fn<(type: string, value: unknown) => unknown>(
-    (_: string, value: unknown) => value,
-  )
-
-  const mapper = createValueMapper(
-    dialect,
-    { mapParamValue: fallbackParam, mapResultValue: fallbackResult },
-    [Dates, Posts],
-    queryResolution,
-  )
-
-  const from = <H extends Parameters<typeof createTableBuilder>[0]['handle']>(
-    handle: H,
-  ) =>
-    createTableBuilder({
-      handle,
-      dialect,
-      query: queryResolution,
-      executor: f.executor,
-      mapper,
-    })
-
-  return { f, from, Dates, mapParamValue, mapResultValue, fallbackParam, fallbackResult }
-}

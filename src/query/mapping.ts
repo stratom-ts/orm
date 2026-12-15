@@ -1,9 +1,7 @@
 import type {
-  CompiledQuery,
   Dialect,
   DialectQueryResolution,
   DialectValueMappingContext,
-  SqlAst,
 } from '@/dialects'
 import { productionDialects } from '@/dialects/resolve'
 import type { ColumnMetadata, ReferenceMetadata } from '@/schemas'
@@ -170,12 +168,70 @@ function resolveColumnName(
 }
 
 /**
+ * Follows registered foreign-key targets while rejecting unresolved columns and reference
+ * cycles.
+ *
+ * @param query - Resolved query compilation and relation-member lookup operations.
+ * @param referenceMetadata - Authored foreign-key metadata whose target type must be
+ *   resolved.
+ * @param resolving - Reference path used to detect cyclic physical-type lookup.
+ * @param dialect - Selected dialect's schema, query, and lifecycle operations.
+ * @param resolveColumn - Looks up the referenced column along the current path.
+ *
+ * @returns Referenced physical type and logical context; unresolved or cyclic chains
+ *   throw.
+ */
+function resolveReferenceDataType(
+  query: DialectQueryResolution,
+  referenceMetadata: ReferenceMetadata,
+  resolving: readonly { handle: TableHandle; column: string }[],
+  resolveReference: ReturnType<typeof createReferenceResolver>,
+  dialect: Dialect,
+  resolveColumn: typeof resolveColumnDataType,
+) {
+  const target = resolveReferencedHandle(query, referenceMetadata.target.relation)
+  const targetLabel = referenceMetadata.target.relation.relation
+  const targetColumn = resolveColumnName(
+    query,
+    target,
+    referenceMetadata.target.column,
+    referenceMetadata.target.relation,
+  )
+
+  if (
+    resolving.some(
+      (candidate) => candidate.handle === target && candidate.column === targetColumn,
+    )
+  ) {
+    throw new SchemaError({
+      message: `Cannot resolve reference-only column type cycle at ${targetLabel}.${targetColumn}`,
+    })
+  }
+
+  const result = resolveColumn(
+    target,
+    targetColumn,
+    dialect,
+    query,
+    [...resolving, { handle: target, column: targetColumn }],
+    resolveReference,
+  )
+
+  if (result === undefined) {
+    throw new SchemaError({
+      message: `Reference target column ${targetLabel}.${targetColumn} is not defined`,
+    })
+  }
+
+  return result
+}
+
+/**
  * Resolves physical storage and logical schema context, following references as needed.
  *
  * @param handle - Table containing the column.
  * @param columnName - Column name to resolve.
  * @param dialect - Dialect used to infer physical types.
- * @param registered - Registered tables available for reference resolution.
  * @param resolving - Reference targets currently being resolved.
  */
 function resolveColumnDataType(
@@ -183,7 +239,6 @@ function resolveColumnDataType(
   columnName: string,
   dialect: Dialect,
   query: DialectQueryResolution,
-  registered: readonly TableHandle[],
   resolving: readonly { handle: TableHandle; column: string }[],
   resolveReference: ReturnType<typeof createReferenceResolver>,
 ): ColumnValueMapping | undefined {
@@ -207,7 +262,7 @@ function resolveColumnDataType(
       resolving,
       resolveReference,
       dialect,
-      registered,
+      resolveColumnDataType,
     )
 
     const selected = columnMetadata?.physicalType?.[dialect.id]
@@ -235,73 +290,6 @@ function resolveColumnDataType(
 }
 
 /**
- * Follows registered foreign-key targets while rejecting unresolved columns and reference
- * cycles.
- *
- * @param query - Resolved query compilation and relation-member lookup operations.
- * @param referenceMetadata - Authored foreign-key metadata whose target type must be
- *   resolved.
- * @param resolving - Reference path used to detect cyclic physical-type lookup.
- * @param dialect - Selected dialect's schema, query, and lifecycle operations.
- * @param registered - Registered table handles indexed by canonical relation identity.
- *
- * @returns Referenced physical type and logical context; unresolved or cyclic chains
- *   throw.
- */
-function resolveReferenceDataType(
-  query: Readonly<{
-    compile(node: SqlAst): CompiledQuery
-    findRelationMatches(
-      relation: RelationIdentityInput,
-      handles?: readonly TableHandle[],
-    ): readonly TableHandle[]
-    findColumnMatches(handle: TableHandle, column: string): readonly string[]
-  }>,
-  referenceMetadata: ReferenceMetadata,
-  resolving: readonly { handle: TableHandle; column: string }[],
-  resolveReference: ReturnType<typeof createReferenceResolver>,
-  dialect: Dialect,
-  registered: readonly TableHandle[],
-) {
-  const target = resolveReferencedHandle(query, referenceMetadata.target.relation)
-  const targetLabel = referenceMetadata.target.relation.relation
-  const targetColumn = resolveColumnName(
-    query,
-    target,
-    referenceMetadata.target.column,
-    referenceMetadata.target.relation,
-  )
-
-  if (
-    resolving.some(
-      (candidate) => candidate.handle === target && candidate.column === targetColumn,
-    )
-  ) {
-    throw new SchemaError({
-      message: `Cannot resolve reference-only column type cycle at ${targetLabel}.${targetColumn}`,
-    })
-  }
-
-  const result = resolveColumnDataType(
-    target,
-    targetColumn,
-    dialect,
-    query,
-    registered,
-    [...resolving, { handle: target, column: targetColumn }],
-    resolveReference,
-  )
-
-  if (result === undefined) {
-    throw new SchemaError({
-      message: `Reference target column ${targetLabel}.${targetColumn} is not defined`,
-    })
-  }
-
-  return result
-}
-
-/**
  * Gets metadata for a schema-backed column.
  *
  * @param handle - Table containing the column.
@@ -320,74 +308,71 @@ function columnMeta(handle: TableHandle, columnName: string): ColumnMetadata | u
   return getColumnMetadata(columnSchema as Parameters<typeof getColumnMetadata>[0])
 }
 
-/**
- * Builds a value mapper: column override → createDatabase map → dialect defaults.
- *
- * @example
- *   const mapper = createValueMapper(dialect)
- *   mapper.mapParam(handle, 'createdAt', new Date())
- *
- * @param dialect - SQL dialect providing default value mapping.
- * @param map - Optional global value mapping overrides.
- * @param registered - Tables available for reference type resolution.
- *
- * @returns Value mapper with `columnTypes`, `mapParam`, `mapResultRow`, and
- *   `mapResultRows`
- */
-function createValueMapper(
-  dialect: Dialect,
-  map?: ValueMapConfig,
-  registered: readonly TableHandle[] = [],
-  query: DialectQueryResolution = dialect.query.resolve(registered),
-): ValueMapper {
-  const resolveReference = createReferenceResolver()
-  const typeCache = new WeakMap<TableHandle, Record<string, string>>()
-  const contexts: MappingContexts = new WeakMap()
-  /** Returns physical SQL types keyed by the table's authored column names. */
-  const columnTypes = (handle: TableHandle) =>
-    cachedColumnTypes(
-      handle,
-      typeCache,
-      dialect,
-      query,
-      registered,
-      contexts,
-      map,
-      resolveReference,
-    )
-
-  /**
-   * Maps a SQL result value for a table column.
-   *
-   * @param handle - Table containing the column.
-   * @param column - Column that produced the value.
-   * @param value - SQL result value to map.
-   */
-  const mapResultValueForColumn = (handle: TableHandle, column: string, value: unknown) =>
-    mapResultValue(handle, column, value, dialect, map, columnTypes, contexts)
-
-  /** Maps recognized result-column values while preserving the row's other fields. */
-  const mapResultRow = (handle: TableHandle, row: Record<string, unknown>) =>
-    mapObjectRow(handle, row, mapResultValueForColumn)
-
-  for (const handle of registered) columnTypes(handle)
-
-  const mapper: ValueMapper = {
-    resultContract: (value) =>
-      resolveResultContract(value, mapper, dialect, map, contexts),
-    assertComparable: (left, right) =>
-      assertComparableResults(left, right, mapper, dialect),
-    numericAssignmentType: (handle, column) =>
-      numericAssignmentType(handle, column, dialect, map, columnTypes, contexts),
-    columnTypes,
-    mapParam: (handle, column, value) =>
-      mapParam(handle, column, value, dialect, map, columnTypes, contexts),
-    mapResultValue: mapResultValueForColumn,
-    mapResultRow,
-    mapResultRows: (handle, rows) => mapRows(handle, rows, mapResultRow),
+/** Excludes write omission, defaults, and nullability from result compatibility. */
+function resultFacts(facts: StorageFacts) {
+  return {
+    kind: facts.outputKind,
+    formats: [...facts.stringFormats].sort(),
+    numbers: {
+      minValue: facts.numberConstraints.minValue,
+      maxValue: facts.numberConstraints.maxValue,
+      isInteger: facts.numberConstraints.isInteger,
+      isSafeInteger: facts.numberConstraints.isSafeInteger,
+    },
+    json: facts.jsonShape,
+    jsonCompatible: facts.jsonOutputCompatible,
+    jsonOutput: facts.jsonOutputFingerprint,
+    finite: facts.finiteValues
+      ?.filter((value) => value !== null)
+      .map(
+        (value) =>
+          `${typeof value}:${typeof value === 'bigint' ? value.toString() : JSON.stringify(value)}`,
+      )
+      .sort(),
   }
+}
 
-  return mapper
+/** Compares only facts that determine the native result representation. */
+function compoundResultContract(
+  handle: TableHandle,
+  column: string,
+  dialect: Dialect,
+  map: ValueMapConfig | undefined,
+  columnTypes: ValueMapper['columnTypes'],
+  contexts: MappingContexts,
+): string {
+  if (!productionDialects.includes(dialect))
+    throw new QueryError({
+      message: 'Set output requires a built-in dialect result contract',
+    })
+
+  if (columnMeta(handle, column)?.mapResult || map?.mapResultValue)
+    throw new QueryError({ message: 'Set output cannot use custom result mappings' })
+
+  const dataType = columnTypes(handle)[column]
+  const context = contexts.get(handle)?.[column]
+  const facts = context?.facts
+
+  if (!dataType || facts?.outputState !== 'known' || !facts.outputKind)
+    throw new QueryError({
+      message: 'Set output has no known non-null result representation',
+    })
+
+  const authoredFacts = context?.authoredFacts ?? facts
+
+  if (
+    facts.outputKind === 'json' &&
+    [facts, authoredFacts].some((output) => !output.jsonOutputFingerprint)
+  )
+    throw new QueryError({
+      message: 'Set JSON output has no proven structural result representation',
+    })
+
+  return JSON.stringify({
+    type: dataType.trim().toLowerCase().replace(/\s+/g, ' '),
+    target: resultFacts(facts),
+    authored: resultFacts(authoredFacts),
+  })
 }
 
 /**
@@ -494,73 +479,6 @@ function assertComparableResults(
     throw new QueryError({
       message: 'SQL expression operands have incompatible storage representations',
     })
-}
-
-/** Compares only facts that determine the native result representation. */
-function compoundResultContract(
-  handle: TableHandle,
-  column: string,
-  dialect: Dialect,
-  map: ValueMapConfig | undefined,
-  columnTypes: ValueMapper['columnTypes'],
-  contexts: MappingContexts,
-): string {
-  if (!productionDialects.includes(dialect))
-    throw new QueryError({
-      message: 'Set output requires a built-in dialect result contract',
-    })
-
-  if (columnMeta(handle, column)?.mapResult || map?.mapResultValue)
-    throw new QueryError({ message: 'Set output cannot use custom result mappings' })
-
-  const dataType = columnTypes(handle)[column]
-  const context = contexts.get(handle)?.[column]
-  const facts = context?.facts
-
-  if (!dataType || facts?.outputState !== 'known' || !facts.outputKind)
-    throw new QueryError({
-      message: 'Set output has no known non-null result representation',
-    })
-
-  const authoredFacts = context?.authoredFacts ?? facts
-
-  if (
-    facts.outputKind === 'json' &&
-    [facts, authoredFacts].some((output) => !output.jsonOutputFingerprint)
-  )
-    throw new QueryError({
-      message: 'Set JSON output has no proven structural result representation',
-    })
-
-  return JSON.stringify({
-    type: dataType.trim().toLowerCase().replace(/\s+/g, ' '),
-    target: resultFacts(facts),
-    authored: resultFacts(authoredFacts),
-  })
-}
-
-/** Excludes write omission, defaults, and nullability from result compatibility. */
-function resultFacts(facts: StorageFacts) {
-  return {
-    kind: facts.outputKind,
-    formats: [...facts.stringFormats].sort(),
-    numbers: {
-      minValue: facts.numberConstraints.minValue,
-      maxValue: facts.numberConstraints.maxValue,
-      isInteger: facts.numberConstraints.isInteger,
-      isSafeInteger: facts.numberConstraints.isSafeInteger,
-    },
-    json: facts.jsonShape,
-    jsonCompatible: facts.jsonOutputCompatible,
-    jsonOutput: facts.jsonOutputFingerprint,
-    finite: facts.finiteValues
-      ?.filter((value) => value !== null)
-      .map(
-        (value) =>
-          `${typeof value}:${typeof value === 'bigint' ? value.toString() : JSON.stringify(value)}`,
-      )
-      .sort(),
-  }
 }
 
 /** Proves native storage and rejects effective custom mappings without invoking hooks. */
@@ -687,7 +605,6 @@ function cachedColumnTypes(
   typeCache: WeakMap<TableHandle, Record<string, string>>,
   dialect: Dialect,
   query: DialectQueryResolution,
-  registered: readonly TableHandle[],
   contexts: MappingContexts,
   map: ValueMapConfig | undefined,
   resolveReference: ReturnType<typeof createReferenceResolver>,
@@ -700,15 +617,7 @@ function cachedColumnTypes(
   const logical: Record<string, DialectValueMappingContext> = {}
 
   for (const name of Object.keys(handle.getSchema().entries)) {
-    const dt = resolveColumnDataType(
-      handle,
-      name,
-      dialect,
-      query,
-      registered,
-      [],
-      resolveReference,
-    )
+    const dt = resolveColumnDataType(handle, name, dialect, query, [], resolveReference)
 
     if (dt === undefined) continue
 
@@ -779,6 +688,67 @@ function mapRows(
 
     return mapResultRow(handle, row as Record<string, unknown>)
   })
+}
+
+/**
+ * Builds a value mapper: column override → createDatabase map → dialect defaults.
+ *
+ * @example
+ *   const mapper = createValueMapper(dialect)
+ *   mapper.mapParam(handle, 'createdAt', new Date())
+ *
+ * @param dialect - SQL dialect providing default value mapping.
+ * @param map - Optional global value mapping overrides.
+ * @param registered - Tables available for reference type resolution.
+ *
+ * @returns Value mapper with `columnTypes`, `mapParam`, `mapResultRow`, and
+ *   `mapResultRows`
+ */
+function createValueMapper(
+  dialect: Dialect,
+  map?: ValueMapConfig,
+  registered: readonly TableHandle[] = [],
+  query: DialectQueryResolution = dialect.query.resolve(registered),
+): ValueMapper {
+  const resolveReference = createReferenceResolver()
+  const typeCache = new WeakMap<TableHandle, Record<string, string>>()
+  const contexts: MappingContexts = new WeakMap()
+  /** Returns physical SQL types keyed by the table's authored column names. */
+  const columnTypes = (handle: TableHandle) =>
+    cachedColumnTypes(handle, typeCache, dialect, query, contexts, map, resolveReference)
+
+  /**
+   * Maps a SQL result value for a table column.
+   *
+   * @param handle - Table containing the column.
+   * @param column - Column that produced the value.
+   * @param value - SQL result value to map.
+   */
+  const mapResultValueForColumn = (handle: TableHandle, column: string, value: unknown) =>
+    mapResultValue(handle, column, value, dialect, map, columnTypes, contexts)
+
+  /** Maps recognized result-column values while preserving the row's other fields. */
+  const mapResultRow = (handle: TableHandle, row: Record<string, unknown>) =>
+    mapObjectRow(handle, row, mapResultValueForColumn)
+
+  for (const handle of registered) columnTypes(handle)
+
+  const mapper: ValueMapper = {
+    resultContract: (value) =>
+      resolveResultContract(value, mapper, dialect, map, contexts),
+    assertComparable: (left, right) =>
+      assertComparableResults(left, right, mapper, dialect),
+    numericAssignmentType: (handle, column) =>
+      numericAssignmentType(handle, column, dialect, map, columnTypes, contexts),
+    columnTypes,
+    mapParam: (handle, column, value) =>
+      mapParam(handle, column, value, dialect, map, columnTypes, contexts),
+    mapResultValue: mapResultValueForColumn,
+    mapResultRow,
+    mapResultRows: (handle, rows) => mapRows(handle, rows, mapResultRow),
+  }
+
+  return mapper
 }
 
 export type { ValueMapConfig, ValueMapper }

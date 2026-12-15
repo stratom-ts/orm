@@ -73,33 +73,14 @@ const SUPPORTED_CATALOG_SEMANTICS = {
   isValid: true,
 }
 
-it('should authorize local unique and foreign-key removal only through explicit source-column drops', () => {
-  const Keep = defineTable('keep', { id: string() }, { primaryKey: 'id' })
-  const Retain = defineTable(
-    'keep',
-    { id: string(), removed: nullable(string()) },
-    { primaryKey: 'id' },
-  )
-
-  const catalog = droppedConstraintCatalog()
-
-  expect(planMigration([Keep], catalog, postgresDialect)).toEqual({
-    steps: [{ kind: 'drop_column', target: columnTarget('public', 'keep', 'removed') }],
-  })
-
-  expect(() => planMigration([Retain], catalog, postgresDialect)).toThrow(
-    'Unsupported removal of extra unique constraints',
-  )
-
-  const onlyForeign = {
-    ...catalog,
-    tables: catalog.tables.map((table) => ({ ...table, uniqueConstraints: [] })),
+/** Builds empty catalog evidence for schema reconciliation checks. */
+function emptyCatalog(): CatalogSnapshot {
+  return {
+    tables: [],
+    namespaceContext: POSTGRES_NAMESPACE_CONTEXT,
+    ...emptyCatalogReservations(),
   }
-
-  expect(() => planMigration([Retain], onlyForeign, postgresDialect)).toThrow(
-    'Unsupported removal of extra foreign keys',
-  )
-})
+}
 
 /** Builds local constraints whose source column can be explicitly dropped. */
 function droppedConstraintCatalog(): CatalogSnapshot {
@@ -141,6 +122,34 @@ function droppedConstraintCatalog(): CatalogSnapshot {
     ],
   }
 }
+
+it('should authorize local unique and foreign-key removal only through explicit source-column drops', () => {
+  const Keep = defineTable('keep', { id: string() }, { primaryKey: 'id' })
+  const Retain = defineTable(
+    'keep',
+    { id: string(), removed: nullable(string()) },
+    { primaryKey: 'id' },
+  )
+
+  const catalog = droppedConstraintCatalog()
+
+  expect(planMigration([Keep], catalog, postgresDialect)).toEqual({
+    steps: [{ kind: 'drop_column', target: columnTarget('public', 'keep', 'removed') }],
+  })
+
+  expect(() => planMigration([Retain], catalog, postgresDialect)).toThrow(
+    'Unsupported removal of extra unique constraints',
+  )
+
+  const onlyForeign = {
+    ...catalog,
+    tables: catalog.tables.map((table) => ({ ...table, uniqueConstraints: [] })),
+  }
+
+  expect(() => planMigration([Retain], onlyForeign, postgresDialect)).toThrow(
+    'Unsupported removal of extra foreign keys',
+  )
+})
 
 const catalogPrimaryKey = createCatalogPrimaryKey(SUPPORTED_CATALOG_SEMANTICS)
 
@@ -206,15 +215,6 @@ describe('should plan PostgreSQL native string formats', () => {
   )
 })
 
-/** Builds empty catalog evidence for schema reconciliation checks. */
-function emptyCatalog(): CatalogSnapshot {
-  return {
-    tables: [],
-    namespaceContext: POSTGRES_NAMESPACE_CONTEXT,
-    ...emptyCatalogReservations(),
-  }
-}
-
 const Users = defineTable(
   'users',
   {
@@ -271,6 +271,40 @@ const AuditEvents = defineTable(
 /** Returns a fresh cyclic permutation used to check input-order invariance. */
 function rotate<T>(values: readonly T[]): T[] {
   return values.length < 2 ? [...values] : [...values.slice(1), values[0]]
+}
+
+/** Creates the mixed accounts catalog fixture used by the contract scenario. */
+function createMixedAccountsCatalog(): CatalogSnapshot['tables'][number] {
+  return {
+    schema: 'public',
+    name: 'accounts',
+    columns: [
+      { name: 'removedZ', dataType: 'text', isNullable: true },
+      { name: 'indexFirst', dataType: 'text', isNullable: false },
+      { name: 'madeRequired', dataType: 'text', isNullable: true },
+      { name: 'id', dataType: 'uuid', isNullable: false },
+      { name: 'changedType', dataType: 'integer', isNullable: false },
+      { name: 'madeNullable', dataType: 'text', isNullable: false },
+      { name: 'uniqueEmail', dataType: 'text', isNullable: false },
+      { name: 'indexSecond', dataType: 'text', isNullable: false },
+      { name: 'removedA', dataType: 'text', isNullable: true },
+    ],
+    indexes: [
+      {
+        name: 'stale_z_idx',
+        columns: ['removedZ'],
+        unique: false,
+        ...SUPPORTED_CATALOG_SEMANTICS,
+      },
+      {
+        name: 'stale_a_idx',
+        columns: ['removedA'],
+        unique: false,
+        ...SUPPORTED_CATALOG_SEMANTICS,
+      },
+    ],
+    primaryKey: catalogPrimaryKey('accounts'),
+  }
 }
 
 /** Builds mixed catalog evidence for schema reconciliation checks. */
@@ -387,6 +421,169 @@ const lowerCustomDesiredSchema = (graph: AuthoredDesiredSchema) => ({
   })),
 })
 
+/**
+ * Builds a fresh portable settings table handle for the schema scenario.
+ *
+ * @returns A fresh portable settings table handle for the schema scenario.
+ */
+function createPortableSettingsTable() {
+  return defineTable(
+    'portable_settings',
+    {
+      id: string(),
+      status: pipe(
+        string(),
+        column({ databaseDefault: { kind: 'literal', value: 'ready' } }),
+      ),
+      taggedStatus: string(),
+    },
+    { primaryKey: 'id' },
+  )
+}
+
+/**
+ * Checks that Migration Plan construction uses the selected identity, naming, and schema
+ * facets.
+ *
+ * @param planned - Migration Plan with its resolved Semantic Profile and desired-schema
+ *   registrations.
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ * @param identityModules - Identity modules whose policy differences are exercised.
+ * @param naming - Physical-name generation, validation, and uniqueness rules.
+ */
+function assertCustomPlanningFacets(
+  planned: PlannedMigration,
+  identity: ReturnType<typeof createPlanningDialectSpies>['identity'],
+  identityModules: CanonicalRelationIdentityModule[],
+  naming: ReturnType<typeof createPlanningDialectSpies>['naming'],
+) {
+  expect(planned.profile.identityAdapter).toBe('custom-identity')
+  expect(identity.create).toHaveBeenCalled()
+
+  expect(identityModules[0].resolve({ relation: 'portable_settings' }).namespace).toEqual(
+    identityModules[0].resolve({
+      namespace: [{ role: 'schema', spelling: 'public' }],
+      relation: 'portable_settings',
+    }).namespace,
+  )
+
+  expect(naming.generate).toHaveBeenCalled()
+  expect(naming.validate).toHaveBeenCalled()
+  expect(naming.createRegistry).toHaveBeenCalled()
+}
+
+/**
+ * Creates the planning dialect spies fixture used by the contract scenario.
+ *
+ * @returns The planning dialect spies fixture used by the contract scenario.
+ */
+function createPlanningDialectSpies() {
+  const introspect = vi.fn<Dialect['catalog']['introspectCatalog']>(
+    async (_executor, request) => completePostgresCatalog(emptyCatalog(), request),
+  )
+
+  const compile = vi.fn<() => CompiledQuery>(() => ({ sql: '', params: [] }))
+  const identityModules: CanonicalRelationIdentityModule[] = []
+  const identity = {
+    id: 'custom-identity',
+    create: vi.fn<Dialect['identity']['create']>(
+      (options: {
+        context: NamespaceContext
+        registrationDefault?: readonly NamespaceIdentifierInput[]
+      }) => {
+        const identities = createCanonicalRelationIdentityModule({
+          policy: POSTGRES_IDENTITY_POLICY,
+          ...options,
+        })
+
+        identityModules.push(identities)
+        return identities
+      },
+    ),
+  }
+
+  const naming = {
+    generate: vi.fn<Dialect['naming']['generate']>(
+      (seed: Parameters<typeof generatePhysicalName>[0]) =>
+        generatePhysicalName(seed, POSTGRES_PHYSICAL_NAMING),
+    ),
+    validate: vi.fn<Dialect['naming']['validate']>((name: string, description: string) =>
+      validatePhysicalName(name, description, POSTGRES_PHYSICAL_NAMING),
+    ),
+    createRegistry: vi.fn<Dialect['naming']['createRegistry']>(() =>
+      createPhysicalNameRegistry(POSTGRES_PHYSICAL_NAMING),
+    ),
+  }
+
+  return { identity, naming, compile, introspect, identityModules }
+}
+
+/** Infers a supported physical SQL type from Valibot schema facts. */
+function inferCustomPlanningType() {
+  return 'custom_string'
+}
+
+/** Normalizes physical SQL type spelling for stable schema comparison. */
+function normalizeCustomPlanningType(dataType: string) {
+  return dataType === 'custom_string_alias' ? 'custom_string' : dataType
+}
+
+/**
+ * Creates the custom planning dialect fixture used by the contract scenario.
+ *
+ * @returns The custom planning dialect fixture used by the contract scenario.
+ */
+function createCustomPlanningDialect() {
+  const { identity, naming, compile, introspect, identityModules } =
+    createPlanningDialectSpies()
+
+  const lowerDesiredSchema = lowerCustomDesiredSchema
+  const inferColumnType = inferCustomPlanningType
+  const normalizeDataType = normalizeCustomPlanningType
+  const dialect: Dialect = {
+    id: 'mysql',
+    classifyDriverError: () => ({ kind: 'unknown', retryable: false }),
+    identity,
+    naming,
+    schema: {
+      lowerDesiredSchema,
+      inferColumnType,
+      normalizeDataType,
+    },
+    query: exactQueryAddressing(compile),
+    operations: {
+      /** Creates the connector's provider for exclusive native operation sessions. */
+      createSessionProvider: () => {
+        throw new Error('fake migration-planning operations are outside this contract')
+      },
+      compile,
+    },
+    migration: {
+      planning: {
+        identity,
+        naming,
+        schema: {
+          lowerDesiredSchema,
+          normalizeDataType,
+        },
+      },
+      catalog: { introspectCatalog: introspect },
+      /** Lowers for the current fixture scenario. */
+      lower: () => {
+        throw new Error('fake migration lowering is outside this contract')
+      },
+      /** Executes fixture SQL with the configured native observations. */
+      execute: async () => {
+        throw new Error('fake migration execution is outside this contract')
+      },
+    },
+    catalog: { introspectCatalog: introspect },
+  }
+
+  return { dialect, introspect, compile, identity, identityModules, naming }
+}
+
 describe('Migration Plan selected dialect semantics', () => {
   it('should use the supplied dialect without introspection or compilation', () => {
     const PortableSettings = createPortableSettingsTable()
@@ -428,6 +625,69 @@ describe('Migration Plan selected dialect semantics', () => {
     assertCustomPlanningFacets(planned, identity, identityModules, naming)
   })
 })
+
+const expectedCanonicalMigrationSteps = [
+  { kind: 'ensure_namespace', target: namespaceTarget('audit') },
+  { kind: 'create_table', target: relationTarget('audit', 'events') },
+  { kind: 'create_table', target: relationTarget('public', 'comments') },
+  {
+    kind: 'add_column',
+    target: columnTarget('public', 'accounts', 'addedReference'),
+    dataType: 'uuid',
+    notNull: true,
+  },
+  {
+    kind: 'add_column',
+    target: columnTarget('public', 'accounts', 'addedText'),
+    dataType: 'text',
+    notNull: true,
+  },
+  {
+    kind: 'alter_column_type',
+    target: columnTarget('public', 'accounts', 'changedType'),
+    dataType: 'text',
+  },
+  {
+    kind: 'drop_not_null',
+    target: columnTarget('public', 'accounts', 'madeNullable'),
+  },
+  {
+    kind: 'set_not_null',
+    target: columnTarget('public', 'accounts', 'madeRequired'),
+  },
+  {
+    kind: 'create_index',
+    target: indexTarget('public', 'accounts', 'accounts_ordered_idx'),
+    columns: columnIdentifiers('indexSecond', 'indexFirst'),
+    unique: false,
+  },
+  {
+    kind: 'add_unique_constraint',
+    target: columnTarget('public', 'accounts', 'uniqueEmail'),
+  },
+  {
+    kind: 'add_foreign_key',
+    target: columnTarget('public', 'accounts', 'addedReference'),
+    references: columnReference('public', 'users', 'id'),
+  },
+  {
+    kind: 'add_foreign_key',
+    target: columnTarget('public', 'comments', 'userId'),
+    references: columnReference('public', 'users', 'id'),
+  },
+  {
+    kind: 'drop_index',
+    target: indexTarget('public', 'accounts', 'stale_a_idx'),
+  },
+  {
+    kind: 'drop_index',
+    target: indexTarget('public', 'accounts', 'stale_z_idx'),
+  },
+  { kind: 'drop_column', target: columnTarget('public', 'accounts', 'removedA') },
+  { kind: 'drop_column', target: columnTarget('public', 'accounts', 'removedZ') },
+  { kind: 'drop_table', target: relationTarget('public', 'a_orphan') },
+  { kind: 'drop_table', target: relationTarget('public', 'z_orphan') },
+]
 
 describe('Migration Plan phase and target ordering', () => {
   it('should cover every supported step kind in canonical phase and target order', () => {
@@ -475,6 +735,59 @@ describe('Migration Plan ordering and semantic profiles', () => {
     })
   })
 })
+
+/**
+ * Builds a fresh fully qualified tenant table handle for the schema scenario.
+ *
+ * @returns A fresh fully qualified tenant table handle for the schema scenario.
+ */
+function createFullyQualifiedTenantTable() {
+  return defineTable(
+    'items',
+    { id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })) },
+    {
+      primaryKey: 'id',
+      namespace: [
+        { role: 'database', spelling: 'test' },
+        { role: 'schema', spelling: 'tenant' },
+      ],
+    },
+  )
+}
+
+/**
+ * Checks equal Migration Plans for omitted and explicitly resolved namespace defaults.
+ *
+ * @param Omitted - Table handle used to exercise omitted schema behavior.
+ * @param Public - Table handle used to exercise public schema behavior.
+ * @param tenantCatalog - Observed catalog evidence in the tenant namespace.
+ * @param Tenant - Table handle used to exercise tenant schema behavior.
+ * @param FullyQualifiedTenant - Table handle used to exercise fully qualified tenant
+ *   schema behavior.
+ */
+function assertEquivalentRegistrationProfiles(
+  Omitted: TableHandle,
+  Public: TableHandle,
+  tenantCatalog: CatalogSnapshot,
+  Tenant: TableHandle,
+  FullyQualifiedTenant: ReturnType<typeof createFullyQualifiedTenantTable>,
+) {
+  expect(planMigration([Omitted], emptyCatalog(), postgresDialect)).toEqual(
+    planMigration([Public], emptyCatalog(), postgresDialect),
+  )
+
+  expect(planMigration([Omitted], tenantCatalog, postgresDialect)).toEqual(
+    planMigration([Tenant], tenantCatalog, postgresDialect),
+  )
+
+  expect(planMigration([FullyQualifiedTenant], tenantCatalog, postgresDialect)).toEqual(
+    planMigration([Tenant], tenantCatalog, postgresDialect),
+  )
+
+  expect(planMigration([Public], tenantCatalog, postgresDialect)).not.toEqual(
+    planMigration([Omitted], tenantCatalog, postgresDialect),
+  )
+}
 
 describe('Migration Plan ordering and semantic profiles: produces equal Migration Plans for omitted and explicit resolved defaults', () => {
   it('should produce equal Migration Plans for omitted and explicit resolved defaults', () => {
@@ -715,316 +1028,3 @@ describe('Migration Plan determinism and semantic profiles: keeps step kinds and
     ])
   })
 })
-
-/**
- * Builds a fresh fully qualified tenant table handle for the schema scenario.
- *
- * @returns A fresh fully qualified tenant table handle for the schema scenario.
- */
-function createFullyQualifiedTenantTable() {
-  return defineTable(
-    'items',
-    { id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })) },
-    {
-      primaryKey: 'id',
-      namespace: [
-        { role: 'database', spelling: 'test' },
-        { role: 'schema', spelling: 'tenant' },
-      ],
-    },
-  )
-}
-
-/**
- * Builds a fresh portable settings table handle for the schema scenario.
- *
- * @returns A fresh portable settings table handle for the schema scenario.
- */
-function createPortableSettingsTable() {
-  return defineTable(
-    'portable_settings',
-    {
-      id: string(),
-      status: pipe(
-        string(),
-        column({ databaseDefault: { kind: 'literal', value: 'ready' } }),
-      ),
-      taggedStatus: string(),
-    },
-    { primaryKey: 'id' },
-  )
-}
-
-/**
- * Checks equal Migration Plans for omitted and explicitly resolved namespace defaults.
- *
- * @param Omitted - Table handle used to exercise omitted schema behavior.
- * @param Public - Table handle used to exercise public schema behavior.
- * @param tenantCatalog - Observed catalog evidence in the tenant namespace.
- * @param Tenant - Table handle used to exercise tenant schema behavior.
- * @param FullyQualifiedTenant - Table handle used to exercise fully qualified tenant
- *   schema behavior.
- */
-function assertEquivalentRegistrationProfiles(
-  Omitted: TableHandle,
-  Public: TableHandle,
-  tenantCatalog: CatalogSnapshot,
-  Tenant: TableHandle,
-  FullyQualifiedTenant: ReturnType<typeof createFullyQualifiedTenantTable>,
-) {
-  expect(planMigration([Omitted], emptyCatalog(), postgresDialect)).toEqual(
-    planMigration([Public], emptyCatalog(), postgresDialect),
-  )
-
-  expect(planMigration([Omitted], tenantCatalog, postgresDialect)).toEqual(
-    planMigration([Tenant], tenantCatalog, postgresDialect),
-  )
-
-  expect(planMigration([FullyQualifiedTenant], tenantCatalog, postgresDialect)).toEqual(
-    planMigration([Tenant], tenantCatalog, postgresDialect),
-  )
-
-  expect(planMigration([Public], tenantCatalog, postgresDialect)).not.toEqual(
-    planMigration([Omitted], tenantCatalog, postgresDialect),
-  )
-}
-
-/**
- * Checks that Migration Plan construction uses the selected identity, naming, and schema
- * facets.
- *
- * @param planned - Migration Plan with its resolved Semantic Profile and desired-schema
- *   registrations.
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- * @param identityModules - Identity modules whose policy differences are exercised.
- * @param naming - Physical-name generation, validation, and uniqueness rules.
- */
-function assertCustomPlanningFacets(
-  planned: PlannedMigration,
-  identity: ReturnType<typeof createPlanningDialectSpies>['identity'],
-  identityModules: CanonicalRelationIdentityModule[],
-  naming: ReturnType<typeof createPlanningDialectSpies>['naming'],
-) {
-  expect(planned.profile.identityAdapter).toBe('custom-identity')
-  expect(identity.create).toHaveBeenCalled()
-
-  expect(identityModules[0].resolve({ relation: 'portable_settings' }).namespace).toEqual(
-    identityModules[0].resolve({
-      namespace: [{ role: 'schema', spelling: 'public' }],
-      relation: 'portable_settings',
-    }).namespace,
-  )
-
-  expect(naming.generate).toHaveBeenCalled()
-  expect(naming.validate).toHaveBeenCalled()
-  expect(naming.createRegistry).toHaveBeenCalled()
-}
-
-/**
- * Creates the custom planning dialect fixture used by the contract scenario.
- *
- * @returns The custom planning dialect fixture used by the contract scenario.
- */
-function createCustomPlanningDialect() {
-  const { identity, naming, compile, introspect, identityModules } =
-    createPlanningDialectSpies()
-
-  const lowerDesiredSchema = lowerCustomDesiredSchema
-  const inferColumnType = inferCustomPlanningType
-  const normalizeDataType = normalizeCustomPlanningType
-  const dialect: Dialect = {
-    id: 'mysql',
-    classifyDriverError: () => ({ kind: 'unknown', retryable: false }),
-    identity,
-    naming,
-    schema: {
-      lowerDesiredSchema,
-      inferColumnType,
-      normalizeDataType,
-    },
-    query: exactQueryAddressing(compile),
-    operations: {
-      /** Creates the connector's provider for exclusive native operation sessions. */
-      createSessionProvider: () => {
-        throw new Error('fake migration-planning operations are outside this contract')
-      },
-      compile,
-    },
-    migration: {
-      planning: {
-        identity,
-        naming,
-        schema: {
-          lowerDesiredSchema,
-          normalizeDataType,
-        },
-      },
-      catalog: { introspectCatalog: introspect },
-      /** Lowers for the current fixture scenario. */
-      lower: () => {
-        throw new Error('fake migration lowering is outside this contract')
-      },
-      /** Executes fixture SQL with the configured native observations. */
-      execute: async () => {
-        throw new Error('fake migration execution is outside this contract')
-      },
-    },
-    catalog: { introspectCatalog: introspect },
-  }
-
-  return { dialect, introspect, compile, identity, identityModules, naming }
-}
-
-/**
- * Creates the planning dialect spies fixture used by the contract scenario.
- *
- * @returns The planning dialect spies fixture used by the contract scenario.
- */
-function createPlanningDialectSpies() {
-  const introspect = vi.fn<Dialect['catalog']['introspectCatalog']>(
-    async (_executor, request) => completePostgresCatalog(emptyCatalog(), request),
-  )
-
-  const compile = vi.fn<() => CompiledQuery>(() => ({ sql: '', params: [] }))
-  const identityModules: CanonicalRelationIdentityModule[] = []
-  const identity = {
-    id: 'custom-identity',
-    create: vi.fn<Dialect['identity']['create']>(
-      (options: {
-        context: NamespaceContext
-        registrationDefault?: readonly NamespaceIdentifierInput[]
-      }) => {
-        const identities = createCanonicalRelationIdentityModule({
-          policy: POSTGRES_IDENTITY_POLICY,
-          ...options,
-        })
-
-        identityModules.push(identities)
-        return identities
-      },
-    ),
-  }
-
-  const naming = {
-    generate: vi.fn<Dialect['naming']['generate']>(
-      (seed: Parameters<typeof generatePhysicalName>[0]) =>
-        generatePhysicalName(seed, POSTGRES_PHYSICAL_NAMING),
-    ),
-    validate: vi.fn<Dialect['naming']['validate']>((name: string, description: string) =>
-      validatePhysicalName(name, description, POSTGRES_PHYSICAL_NAMING),
-    ),
-    createRegistry: vi.fn<Dialect['naming']['createRegistry']>(() =>
-      createPhysicalNameRegistry(POSTGRES_PHYSICAL_NAMING),
-    ),
-  }
-
-  return { identity, naming, compile, introspect, identityModules }
-}
-
-/** Creates the mixed accounts catalog fixture used by the contract scenario. */
-function createMixedAccountsCatalog(): CatalogSnapshot['tables'][number] {
-  return {
-    schema: 'public',
-    name: 'accounts',
-    columns: [
-      { name: 'removedZ', dataType: 'text', isNullable: true },
-      { name: 'indexFirst', dataType: 'text', isNullable: false },
-      { name: 'madeRequired', dataType: 'text', isNullable: true },
-      { name: 'id', dataType: 'uuid', isNullable: false },
-      { name: 'changedType', dataType: 'integer', isNullable: false },
-      { name: 'madeNullable', dataType: 'text', isNullable: false },
-      { name: 'uniqueEmail', dataType: 'text', isNullable: false },
-      { name: 'indexSecond', dataType: 'text', isNullable: false },
-      { name: 'removedA', dataType: 'text', isNullable: true },
-    ],
-    indexes: [
-      {
-        name: 'stale_z_idx',
-        columns: ['removedZ'],
-        unique: false,
-        ...SUPPORTED_CATALOG_SEMANTICS,
-      },
-      {
-        name: 'stale_a_idx',
-        columns: ['removedA'],
-        unique: false,
-        ...SUPPORTED_CATALOG_SEMANTICS,
-      },
-    ],
-    primaryKey: catalogPrimaryKey('accounts'),
-  }
-}
-
-const expectedCanonicalMigrationSteps = [
-  { kind: 'ensure_namespace', target: namespaceTarget('audit') },
-  { kind: 'create_table', target: relationTarget('audit', 'events') },
-  { kind: 'create_table', target: relationTarget('public', 'comments') },
-  {
-    kind: 'add_column',
-    target: columnTarget('public', 'accounts', 'addedReference'),
-    dataType: 'uuid',
-    notNull: true,
-  },
-  {
-    kind: 'add_column',
-    target: columnTarget('public', 'accounts', 'addedText'),
-    dataType: 'text',
-    notNull: true,
-  },
-  {
-    kind: 'alter_column_type',
-    target: columnTarget('public', 'accounts', 'changedType'),
-    dataType: 'text',
-  },
-  {
-    kind: 'drop_not_null',
-    target: columnTarget('public', 'accounts', 'madeNullable'),
-  },
-  {
-    kind: 'set_not_null',
-    target: columnTarget('public', 'accounts', 'madeRequired'),
-  },
-  {
-    kind: 'create_index',
-    target: indexTarget('public', 'accounts', 'accounts_ordered_idx'),
-    columns: columnIdentifiers('indexSecond', 'indexFirst'),
-    unique: false,
-  },
-  {
-    kind: 'add_unique_constraint',
-    target: columnTarget('public', 'accounts', 'uniqueEmail'),
-  },
-  {
-    kind: 'add_foreign_key',
-    target: columnTarget('public', 'accounts', 'addedReference'),
-    references: columnReference('public', 'users', 'id'),
-  },
-  {
-    kind: 'add_foreign_key',
-    target: columnTarget('public', 'comments', 'userId'),
-    references: columnReference('public', 'users', 'id'),
-  },
-  {
-    kind: 'drop_index',
-    target: indexTarget('public', 'accounts', 'stale_a_idx'),
-  },
-  {
-    kind: 'drop_index',
-    target: indexTarget('public', 'accounts', 'stale_z_idx'),
-  },
-  { kind: 'drop_column', target: columnTarget('public', 'accounts', 'removedA') },
-  { kind: 'drop_column', target: columnTarget('public', 'accounts', 'removedZ') },
-  { kind: 'drop_table', target: relationTarget('public', 'a_orphan') },
-  { kind: 'drop_table', target: relationTarget('public', 'z_orphan') },
-]
-
-/** Infers a supported physical SQL type from Valibot schema facts. */
-function inferCustomPlanningType() {
-  return 'custom_string'
-}
-
-/** Normalizes physical SQL type spelling for stable schema comparison. */
-function normalizeCustomPlanningType(dataType: string) {
-  return dataType === 'custom_string_alias' ? 'custom_string' : dataType
-}

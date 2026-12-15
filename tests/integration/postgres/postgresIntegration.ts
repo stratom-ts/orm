@@ -197,86 +197,7 @@ function createPostgresDatabase<const TSchemas extends readonly TableHandle[]>(
   })
 }
 
-/** Runs a callback with a unique namespace and retains callback and cleanup errors. */
-async function withPostgresDatabase<
-  const TSchemas extends readonly TableHandle[],
-  TResult,
->(
-  schemas: TSchemas,
-  callback: (context: PostgresDatabaseContext<TSchemas>) => Promise<TResult>,
-  options: PostgresDatabaseOptions = {},
-): Promise<TResult> {
-  if (!postgresUrl) {
-    throw new Error('POSTGRESQL_URL is required for PostgreSQL integration tests')
-  }
-
-  const schema = newTestSchema()
-  const alternateSchema = newTestSchema()
-  const admin = await createAdminClient()
-  const connector = postgresql({ url: postgresUrl })
-  const cleanup: (() => Promise<void>)[] = []
-  const databaseState: PostgresTestDatabaseState<TSchemas> = { db: undefined }
-  const callbackSettlement = await runPostgresCallback({
-    url: postgresUrl,
-    schemas,
-    callback,
-    options,
-    schema,
-    alternateSchema,
-    admin,
-    connector,
-    cleanup,
-    databaseState,
-  })
-
-  const cleanupErrors = await cleanupPostgresDatabase(
-    databaseState.db,
-    connector,
-    admin,
-    cleanup,
-  )
-
-  return unwrapPostgresCallback<TResult>(callbackSettlement, cleanupErrors)
-}
-
 const supported = { state: 'supported' as const }
-
-const postgresIntegrationAdapter: DialectIntegrationAdapter = {
-  name: 'PostgreSQL',
-  dialectId: 'postgresql',
-  readiness: waitForPostgres,
-  capabilities: {
-    lifecycle: supported,
-    query: supported,
-    transaction: supported,
-    migration: supported,
-    convergence: supported,
-  },
-  /** Runs the shared integration scenario with the adapter's isolated database client. */
-  withDatabase(schemas, callback) {
-    return withPostgresDatabase(schemas, ({ db, admin, schema }) =>
-      callback({
-        db,
-        /** Executes test-only physical DDL within this scenario's schema. */
-        async nativeSql(sql) {
-          await admin.query(`set search_path to ${quoteIdentifier(schema)}`)
-          await admin.query(sql)
-        },
-        /** Reads observed native storage independently of desired-schema inference. */
-        async readColumnTypes(table) {
-          const result = await admin.query<{ column_name: string; data_type: string }>(
-            'select column_name, data_type from information_schema.columns where table_schema = $1 and table_name = $2',
-            [schema, table],
-          )
-
-          return Object.fromEntries(
-            result.rows.map((row) => [row.column_name, row.data_type]),
-          )
-        },
-      }),
-    )
-  },
-}
 
 /**
  * Returns callback success or combines its rejection with cleanup failures in observation
@@ -414,37 +335,6 @@ type PostgresCallbackSetup<TSchemas extends readonly TableHandle[], TResult> = {
 }
 
 /**
- * Prepares namespace defaults and captures callback success or rejection before resource
- * cleanup.
- *
- * @param input - Postgres callback setup inputs and shared accumulators.
- *
- * @returns The callback value after the operation and required cleanup complete.
- */
-async function runPostgresCallback<TSchemas extends readonly TableHandle[], TResult>(
-  input: PostgresCallbackSetup<TSchemas, TResult>,
-): Promise<CallbackSettlement<TResult>> {
-  const { callback, options, schema, alternateSchema, admin, connector, cleanup } = input
-  try {
-    await preparePostgresNamespaces(admin, schema, cleanup, alternateSchema, options)
-
-    if (options.sessionSchema) {
-      const instance = await connector.getInstance()
-      await instance.query(
-        `set search_path to ${quoteIdentifier(
-          options.sessionSchema === 'isolated' ? schema : alternateSchema,
-        )}`,
-      )
-    }
-
-    const value = await callback(createPostgresCallbackContext(input))
-    return { status: 'fulfilled', value }
-  } catch (reason) {
-    return { status: 'rejected', reason }
-  }
-}
-
-/**
  * Creates the test client and exposes additional clients under the same isolated
  * namespace.
  *
@@ -490,6 +380,116 @@ function createPostgresCallbackContext<TSchemas extends readonly TableHandle[], 
       return additional
     },
   }
+}
+
+/**
+ * Prepares namespace defaults and captures callback success or rejection before resource
+ * cleanup.
+ *
+ * @param input - Postgres callback setup inputs and shared accumulators.
+ *
+ * @returns The callback value after the operation and required cleanup complete.
+ */
+async function runPostgresCallback<TSchemas extends readonly TableHandle[], TResult>(
+  input: PostgresCallbackSetup<TSchemas, TResult>,
+): Promise<CallbackSettlement<TResult>> {
+  const { callback, options, schema, alternateSchema, admin, connector, cleanup } = input
+  try {
+    await preparePostgresNamespaces(admin, schema, cleanup, alternateSchema, options)
+
+    if (options.sessionSchema) {
+      const instance = await connector.getInstance()
+      await instance.query(
+        `set search_path to ${quoteIdentifier(
+          options.sessionSchema === 'isolated' ? schema : alternateSchema,
+        )}`,
+      )
+    }
+
+    const value = await callback(createPostgresCallbackContext(input))
+    return { status: 'fulfilled', value }
+  } catch (reason) {
+    return { status: 'rejected', reason }
+  }
+}
+
+/** Runs a callback with a unique namespace and retains callback and cleanup errors. */
+async function withPostgresDatabase<
+  const TSchemas extends readonly TableHandle[],
+  TResult,
+>(
+  schemas: TSchemas,
+  callback: (context: PostgresDatabaseContext<TSchemas>) => Promise<TResult>,
+  options: PostgresDatabaseOptions = {},
+): Promise<TResult> {
+  if (!postgresUrl) {
+    throw new Error('POSTGRESQL_URL is required for PostgreSQL integration tests')
+  }
+
+  const schema = newTestSchema()
+  const alternateSchema = newTestSchema()
+  const admin = await createAdminClient()
+  const connector = postgresql({ url: postgresUrl })
+  const cleanup: (() => Promise<void>)[] = []
+  const databaseState: PostgresTestDatabaseState<TSchemas> = { db: undefined }
+  const callbackSettlement = await runPostgresCallback({
+    url: postgresUrl,
+    schemas,
+    callback,
+    options,
+    schema,
+    alternateSchema,
+    admin,
+    connector,
+    cleanup,
+    databaseState,
+  })
+
+  const cleanupErrors = await cleanupPostgresDatabase(
+    databaseState.db,
+    connector,
+    admin,
+    cleanup,
+  )
+
+  return unwrapPostgresCallback<TResult>(callbackSettlement, cleanupErrors)
+}
+
+const postgresIntegrationAdapter: DialectIntegrationAdapter = {
+  name: 'PostgreSQL',
+  dialectId: 'postgresql',
+  readiness: waitForPostgres,
+  capabilities: {
+    lifecycle: supported,
+    query: supported,
+    transaction: supported,
+    migration: supported,
+    convergence: supported,
+  },
+  /** Runs the shared integration scenario with the adapter's isolated database client. */
+  withDatabase(schemas, callback) {
+    return withPostgresDatabase(schemas, ({ db, admin, schema }) =>
+      callback({
+        db,
+        /** Executes test-only physical DDL within this scenario's schema. */
+        async nativeSql(sql) {
+          await admin.query(`set search_path to ${quoteIdentifier(schema)}`)
+          await admin.query(sql)
+        },
+        /** Reads observed native storage independently of desired-schema inference. */
+        async readColumnTypes(table) {
+          const result = await admin.query<{ column_name: string; data_type: string }>(
+            'select column_name, data_type from information_schema.columns where table_schema = $1 and table_name = $2',
+            [schema, table],
+          )
+
+          return Object.fromEntries(
+            result.rows.map((row) => [row.column_name, row.data_type]),
+          )
+        },
+      }),
+    )
+  },
 }
 
 export type { SessionEvent, PostgresDatabaseContext }

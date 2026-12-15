@@ -113,87 +113,6 @@ function rejected(settlement: Settlement<unknown>): unknown {
 
 beforeAll(waitForPostgres)
 
-describe('PostgreSQL transaction and coordination integration', () => {
-  it('should use savepoints for nested success and rollback on one physical session', async () => {
-    const events: SessionEvent[] = []
-
-    await withPostgresDatabase(
-      [TransactionRows],
-      async ({ db }) => {
-        await db.migrate().execute()
-        events.length = 0
-
-        await performNestedTransactions(db)
-
-        const rows = await db
-          .from(TransactionRows)
-          .select([TransactionRows.label])
-          .orderBy(TransactionRows.id, 'asc')
-          .execute()
-
-        expect(rows.map(({ label }) => label)).toEqual([
-          'outer before',
-          'nested success',
-          'outer after',
-        ])
-      },
-      {
-        hooks: {
-          /** Observes a physical SQL call before native execution. */
-          before(event) {
-            events.push(event)
-          },
-        },
-      },
-    )
-
-    assertSavepointSessionEvents(events)
-  })
-})
-
-describe('PostgreSQL coordination integration', () => {
-  it('should coordinate timeout, cancellation, release, and reacquisition across clients', async () => {
-    const firstReachedDdl = deferred()
-    const releaseFirst = deferred()
-    const applicationId = `postgres-integration-${randomUUID()}`
-
-    await withPostgresDatabase(
-      [CoordinatedRows],
-      async ({ db: first, createDatabase }) => {
-        const observer: LockObserver = { notify: undefined }
-        const second = createDatabase([CoordinatedRowsAfter], {
-          applicationId,
-          hooks: {
-            /** Observes a physical SQL call after native execution. */
-            after(event) {
-              if (/pg_try_advisory_lock/i.test(event.sql)) observer.notify?.()
-            },
-          },
-        })
-
-        const firstMigration = first.migrate().execute()
-        const firstOutcome = settle(firstMigration)
-        let firstCompletion!: Settlement<void>
-
-        try {
-          await assertLockContention(firstReachedDdl, firstOutcome, observer, second)
-        } finally {
-          releaseFirst.resolve()
-          firstCompletion = await firstOutcome
-        }
-
-        if (firstCompletion.status === 'rejected') throw firstCompletion.reason
-
-        await assertMigrationReacquisition(first, observer, second)
-      },
-      {
-        applicationId,
-        hooks: createCoordinationBarrierHooks(firstReachedDdl, releaseFirst),
-      },
-    )
-  })
-})
-
 type LockObserver = { notify: (() => void) | undefined }
 
 /**
@@ -270,30 +189,6 @@ async function assertMigrationReacquisition(
 }
 
 /**
- * Finds the committed transaction's event range before checking its nested savepoint
- * calls.
- *
- * @param events - Recorded session or migration events in their observed order.
- */
-function assertSavepointSessionEvents(
-  events: Readonly<{ sql: string; physicalSession: string }>[],
-) {
-  const begin = events.findIndex(({ sql }) => sql.toLowerCase() === 'begin')
-  const commit = events.findIndex(
-    ({ sql }, index) => index > begin && sql.toLowerCase() === 'commit',
-  )
-
-  expect(begin).toBeGreaterThanOrEqual(0)
-  expect(commit).toBeGreaterThan(begin)
-
-  if (begin < 0 || commit <= begin) throw new Error('Expected committed transaction')
-
-  const transactionEvents = events.slice(begin, commit + 1)
-  const sql = transactionEvents.map(({ sql: statement }) => statement.toLowerCase())
-  assertNestedSavepointEvents(sql, transactionEvents)
-}
-
-/**
  * Checks savepoint, rollback, insert, and physical-session evidence for nested
  * transactions.
  *
@@ -320,6 +215,101 @@ function assertNestedSavepointEvents(
   ).toBe(1)
 
   expect(transactionEvents[0]?.physicalSession).toMatch(/^\d+$/)
+}
+
+/**
+ * Finds the committed transaction's event range before checking its nested savepoint
+ * calls.
+ *
+ * @param events - Recorded session or migration events in their observed order.
+ */
+function assertSavepointSessionEvents(
+  events: Readonly<{ sql: string; physicalSession: string }>[],
+) {
+  const begin = events.findIndex(({ sql }) => sql.toLowerCase() === 'begin')
+  const commit = events.findIndex(
+    ({ sql }, index) => index > begin && sql.toLowerCase() === 'commit',
+  )
+
+  expect(begin).toBeGreaterThanOrEqual(0)
+  expect(commit).toBeGreaterThan(begin)
+
+  if (begin < 0 || commit <= begin) throw new Error('Expected committed transaction')
+
+  const transactionEvents = events.slice(begin, commit + 1)
+  const sql = transactionEvents.map(({ sql: statement }) => statement.toLowerCase())
+  assertNestedSavepointEvents(sql, transactionEvents)
+}
+
+describe('PostgreSQL transaction and coordination integration', () => {
+  it('should use savepoints for nested success and rollback on one physical session', async () => {
+    const events: SessionEvent[] = []
+
+    await withPostgresDatabase(
+      [TransactionRows],
+      async ({ db }) => {
+        await db.migrate().execute()
+        events.length = 0
+
+        await performNestedTransactions(db)
+
+        const rows = await db
+          .from(TransactionRows)
+          .select([TransactionRows.label])
+          .orderBy(TransactionRows.id, 'asc')
+          .execute()
+
+        expect(rows.map(({ label }) => label)).toEqual([
+          'outer before',
+          'nested success',
+          'outer after',
+        ])
+      },
+      {
+        hooks: {
+          /** Observes a physical SQL call before native execution. */
+          before(event) {
+            events.push(event)
+          },
+        },
+      },
+    )
+
+    assertSavepointSessionEvents(events)
+  })
+})
+
+/**
+ * Waits for observed lock acquisition attempts and checks that timeout prevents protected
+ * migration work.
+ *
+ * @param observer - Mutable session hooks and event observations used to coordinate
+ *   concurrent clients.
+ * @param second - Second observation used to detect changes.
+ */
+async function assertLockTimeout(observer: LockObserver, second: Db) {
+  let timeoutAttempts = 0
+  observer.notify = () => {
+    timeoutAttempts++
+  }
+
+  const timedOut = settle(second.migrate().execute({ lockTimeoutMs: 1000 }))
+  await within(
+    timedOut.then(() => undefined),
+    'the positive advisory-lock timeout',
+  )
+
+  expect(rejected(await timedOut)).toMatchObject({
+    _tag: 'MigrationError',
+    message: expect.stringContaining(
+      'Timed out acquiring the migration advisory lock',
+    ) as unknown,
+    stage: 'lock',
+    outcome: 'unchanged',
+    retryable: true,
+  })
+
+  expect(timeoutAttempts).toBeGreaterThan(0)
 }
 
 /**
@@ -378,39 +368,6 @@ async function assertLockContention(
 }
 
 /**
- * Waits for observed lock acquisition attempts and checks that timeout prevents protected
- * migration work.
- *
- * @param observer - Mutable session hooks and event observations used to coordinate
- *   concurrent clients.
- * @param second - Second observation used to detect changes.
- */
-async function assertLockTimeout(observer: LockObserver, second: Db) {
-  let timeoutAttempts = 0
-  observer.notify = () => {
-    timeoutAttempts++
-  }
-
-  const timedOut = settle(second.migrate().execute({ lockTimeoutMs: 1000 }))
-  await within(
-    timedOut.then(() => undefined),
-    'the positive advisory-lock timeout',
-  )
-
-  expect(rejected(await timedOut)).toMatchObject({
-    _tag: 'MigrationError',
-    message: expect.stringContaining(
-      'Timed out acquiring the migration advisory lock',
-    ) as unknown,
-    stage: 'lock',
-    outcome: 'unchanged',
-    retryable: true,
-  })
-
-  expect(timeoutAttempts).toBeGreaterThan(0)
-}
-
-/**
  * Holds the first protected DDL call until the test releases its synchronization barrier.
  *
  * @param firstReachedDdl - Barrier that resolves after the first client enters its
@@ -435,3 +392,46 @@ function createCoordinationBarrierHooks(
     },
   }
 }
+
+describe('PostgreSQL coordination integration', () => {
+  it('should coordinate timeout, cancellation, release, and reacquisition across clients', async () => {
+    const firstReachedDdl = deferred()
+    const releaseFirst = deferred()
+    const applicationId = `postgres-integration-${randomUUID()}`
+
+    await withPostgresDatabase(
+      [CoordinatedRows],
+      async ({ db: first, createDatabase }) => {
+        const observer: LockObserver = { notify: undefined }
+        const second = createDatabase([CoordinatedRowsAfter], {
+          applicationId,
+          hooks: {
+            /** Observes a physical SQL call after native execution. */
+            after(event) {
+              if (/pg_try_advisory_lock/i.test(event.sql)) observer.notify?.()
+            },
+          },
+        })
+
+        const firstMigration = first.migrate().execute()
+        const firstOutcome = settle(firstMigration)
+        let firstCompletion!: Settlement<void>
+
+        try {
+          await assertLockContention(firstReachedDdl, firstOutcome, observer, second)
+        } finally {
+          releaseFirst.resolve()
+          firstCompletion = await firstOutcome
+        }
+
+        if (firstCompletion.status === 'rejected') throw firstCompletion.reason
+
+        await assertMigrationReacquisition(first, observer, second)
+      },
+      {
+        applicationId,
+        hooks: createCoordinationBarrierHooks(firstReachedDdl, releaseFirst),
+      },
+    )
+  })
+})

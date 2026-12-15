@@ -718,61 +718,6 @@ function fixtureConstraintRows(version: string | undefined): unknown[] {
 }
 
 /**
- * Creates a catalog executor with configurable native observations and query-order
- * tracking.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure
- *   scenarios.
- *
- * @returns A catalog executor with configurable native observations and query-order
- *   tracking.
- */
-function executor(options: PostgresFixtureOptions = {}): CatalogExecutor {
-  /** Returns fixture rows in the configured observation order. */
-  const order = <T>(rows: T[]) => (options.reverse ? rows.reverse() : rows)
-  const queryState: PostgresFixtureQueryState = { relationQueries: 0, columnQueries: 0 }
-
-  return {
-    /** Executes fixture SQL with the configured native observations. */
-    execute: ({ sql }) => executePostgresFixture({ sql }, options, queryState, order),
-  }
-}
-
-/** Runs the public migration builder against the controlled PostgreSQL catalog rows. */
-function migrationWithCatalogFixture(options: PostgresFixtureOptions) {
-  const observed = executor(options)
-  const session: Executor = {
-    /** Returns stable advisory-lock acknowledgements around real catalog reads. */
-    async execute(query) {
-      if (query.sql.includes('pg_try_advisory_lock')) return [{ locked: true }]
-      if (query.sql.includes('pg_advisory_unlock')) return [{ unlocked: true }]
-
-      return observed.execute(query)
-    },
-    /** Acknowledges transaction statements without changing the controlled catalog. */
-    async run() {},
-  }
-
-  const Events = defineTable(
-    'events',
-    { id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })) },
-    { primaryKey: 'id' },
-  )
-
-  return createMigrateBuilder({
-    schemas: [Events],
-    migration: postgresDialect.migration,
-    runOperation: async (operation) =>
-      operation(
-        session,
-        'test',
-        () => undefined,
-        async () => undefined,
-      ),
-  })
-}
-
-/**
  * Builds catalog request evidence for schema reconciliation checks.
  *
  * @param relations - Resolved query relations or requested catalog relations.
@@ -801,19 +746,6 @@ function assertScopedCatalogQueries(
     expect(query.sql).toContain('n.nspname = any($1::text[])')
     expect(query.params).toEqual([['public']])
   }
-}
-
-/** Checks complete relation coverage when a whole namespace is requested. */
-async function assertCompleteNamespaceCoverage() {
-  const completeNamespace = await postgresDialect.catalog.introspectCatalog(executor(), {
-    relations: [],
-    absentRelations: [],
-    completeNamespaces: [[{ role: 'schema', spelling: 'public' }]],
-  })
-
-  expect(completeNamespace.namespaces.items[0].relations.coverage).toEqual({
-    state: 'complete',
-  })
 }
 
 /**
@@ -865,46 +797,6 @@ function assertPostgresNativeEvidence(richIndex: CatalogIndex, table: CatalogTab
       (index) => index.name.state === 'present' && index.name.value.includes('quoted'),
     )?.columns,
   ).toEqual([' payload,part ', 'NULL'])
-}
-
-/**
- * Projects evidence-bearing catalog facts into the shape used by normalization
- * assertions.
- *
- * @param snapshot - Observed catalog snapshot whose evidence is checked or projected.
- *
- * @returns Evidence-bearing catalog facts into the shape used by normalization
- *   assertions.
- */
-function catalogFixtureView(snapshot: CatalogSnapshot) {
-  const tables = snapshot.namespaces.items.flatMap((namespace) =>
-    namespace.relations.items.flatMap(catalogRelationView),
-  )
-
-  tables.sort((left, right) => {
-    if (right.schema < left.schema) return -1
-    if (right.schema > left.schema) return 1
-
-    return 0
-  })
-
-  return {
-    tables,
-    namespaceContext: snapshot.namespaceContext,
-    nameReservations: snapshot.nameReservations.items.map((reservation) => ({
-      schema: reservation.namespace.find(({ role }) => role === 'schema')!.identifier
-        .spelling,
-      name: reservation.name,
-    })),
-    constraintNameReservations: snapshot.constraintNameReservations.items.map(
-      (reservation) => ({
-        schema: reservation.relation.namespace.find(({ role }) => role === 'schema')!
-          .identifier.spelling,
-        table: reservation.relation.relation.spelling,
-        name: reservation.name,
-      }),
-    ),
-  }
 }
 
 /** Builds native columns used to check catalog type and default normalization. */
@@ -1189,6 +1081,29 @@ function fixtureRelationRows(
 }
 
 /**
+ * Projects native type, nullability, default, and generation facts into the fixture
+ * view.
+ */
+function catalogColumnView(column: CatalogColumn) {
+  return {
+    name: column.name,
+    dataType: column.dataType.state === 'present' ? column.dataType.value.native : '',
+    isNullable: column.nullable.state === 'present' && column.nullable.value,
+    hasDefault: column.default.state === 'present',
+    isIdentity: column.generation.state === 'present',
+    defaultExpression:
+      column.default.state === 'present' &&
+      column.default.value.comparisonKey.state === 'present'
+        ? column.default.value.comparisonKey.value
+        : null,
+    identityGeneration:
+      column.generation.state === 'present' && column.generation.value.kind === 'identity'
+        ? column.generation.value.mode
+        : null,
+  }
+}
+
+/**
  * Projects one relation's present table evidence into the normalization fixture view.
  *
  * @param relation - Authored or canonical relation addressed by this operation.
@@ -1243,29 +1158,105 @@ function catalogRelationView(relation: CatalogRelation) {
 }
 
 /**
- * Projects native type, nullability, default, and generation facts into the fixture
- * view.
+ * Projects evidence-bearing catalog facts into the shape used by normalization
+ * assertions.
+ *
+ * @param snapshot - Observed catalog snapshot whose evidence is checked or projected.
+ *
+ * @returns Evidence-bearing catalog facts into the shape used by normalization
+ *   assertions.
  */
-function catalogColumnView(column: CatalogColumn) {
+function catalogFixtureView(snapshot: CatalogSnapshot) {
+  const tables = snapshot.namespaces.items.flatMap((namespace) =>
+    namespace.relations.items.flatMap(catalogRelationView),
+  )
+
+  tables.sort((left, right) => {
+    if (right.schema < left.schema) return -1
+    if (right.schema > left.schema) return 1
+
+    return 0
+  })
+
   return {
-    name: column.name,
-    dataType: column.dataType.state === 'present' ? column.dataType.value.native : '',
-    isNullable: column.nullable.state === 'present' && column.nullable.value,
-    hasDefault: column.default.state === 'present',
-    isIdentity: column.generation.state === 'present',
-    defaultExpression:
-      column.default.state === 'present' &&
-      column.default.value.comparisonKey.state === 'present'
-        ? column.default.value.comparisonKey.value
-        : null,
-    identityGeneration:
-      column.generation.state === 'present' && column.generation.value.kind === 'identity'
-        ? column.generation.value.mode
-        : null,
+    tables,
+    namespaceContext: snapshot.namespaceContext,
+    nameReservations: snapshot.nameReservations.items.map((reservation) => ({
+      schema: reservation.namespace.find(({ role }) => role === 'schema')!.identifier
+        .spelling,
+      name: reservation.name,
+    })),
+    constraintNameReservations: snapshot.constraintNameReservations.items.map(
+      (reservation) => ({
+        schema: reservation.relation.namespace.find(({ role }) => role === 'schema')!
+          .identifier.spelling,
+        table: reservation.relation.relation.spelling,
+        name: reservation.name,
+      }),
+    ),
   }
 }
 
 type PostgresFixtureQueryState = { relationQueries: number; columnQueries: number }
+
+type PostgresFixtureOptions = {
+  reverse?: boolean
+  version?: string
+  raced?: boolean
+  deleted?: boolean
+  changedMembers?: boolean
+  malformedIndex?: boolean
+  returnedRelationName?: string
+  missingNamespace?: boolean
+  unrelatedRace?: boolean
+  relationKind?: 'r' | 'v'
+}
+
+/**
+ * Supplies native trigger evidence outside the portable catalog model.
+ *
+ * @param sql - Native SQL text being scanned, compiled, or observed.
+ *
+ * @returns Native trigger evidence outside the portable catalog model.
+ */
+function fixtureOpaqueRows(sql: string) {
+  if (sql.includes('as object_kind')) {
+    return [
+      {
+        schema: 'public',
+        table_name: 'events',
+        object_kind: 'trigger',
+        object_name: 'events_audit',
+        native_definition: 'create trigger events_audit ...',
+      },
+    ]
+  }
+
+  return undefined
+}
+
+/**
+ * Supplies native connection identity and server-version observations.
+ *
+ * @param sql - Native SQL text being scanned, compiled, or observed.
+ * @param options - Fixture controls for outcomes, observed calls, and failure
+ *   scenarios.
+ *
+ * @returns Native connection identity and server-version observations.
+ */
+function fixtureConnectionRows(sql: string, options: PostgresFixtureOptions) {
+  if (sql.includes('current_database()')) {
+    return [
+      {
+        database: 'test',
+        schema: 'public',
+        version: options.version ?? '160000',
+      },
+    ]
+  }
+
+  return undefined
+}
 
 /**
  * Dispatches native PostgreSQL catalog queries while recording repeat reads and
@@ -1329,63 +1320,72 @@ async function executePostgresFixture(
   return []
 }
 
-type PostgresFixtureOptions = {
-  reverse?: boolean
-  version?: string
-  raced?: boolean
-  deleted?: boolean
-  changedMembers?: boolean
-  malformedIndex?: boolean
-  returnedRelationName?: string
-  missingNamespace?: boolean
-  unrelatedRace?: boolean
-  relationKind?: 'r' | 'v'
-}
-
 /**
- * Supplies native trigger evidence outside the portable catalog model.
+ * Creates a catalog executor with configurable native observations and query-order
+ * tracking.
  *
- * @param sql - Native SQL text being scanned, compiled, or observed.
- *
- * @returns Native trigger evidence outside the portable catalog model.
- */
-function fixtureOpaqueRows(sql: string) {
-  if (sql.includes('as object_kind')) {
-    return [
-      {
-        schema: 'public',
-        table_name: 'events',
-        object_kind: 'trigger',
-        object_name: 'events_audit',
-        native_definition: 'create trigger events_audit ...',
-      },
-    ]
-  }
-
-  return undefined
-}
-
-/**
- * Supplies native connection identity and server-version observations.
- *
- * @param sql - Native SQL text being scanned, compiled, or observed.
  * @param options - Fixture controls for outcomes, observed calls, and failure
  *   scenarios.
  *
- * @returns Native connection identity and server-version observations.
+ * @returns A catalog executor with configurable native observations and query-order
+ *   tracking.
  */
-function fixtureConnectionRows(sql: string, options: PostgresFixtureOptions) {
-  if (sql.includes('current_database()')) {
-    return [
-      {
-        database: 'test',
-        schema: 'public',
-        version: options.version ?? '160000',
-      },
-    ]
+function executor(options: PostgresFixtureOptions = {}): CatalogExecutor {
+  /** Returns fixture rows in the configured observation order. */
+  const order = <T>(rows: T[]) => (options.reverse ? rows.reverse() : rows)
+  const queryState: PostgresFixtureQueryState = { relationQueries: 0, columnQueries: 0 }
+
+  return {
+    /** Executes fixture SQL with the configured native observations. */
+    execute: ({ sql }) => executePostgresFixture({ sql }, options, queryState, order),
+  }
+}
+
+/** Runs the public migration builder against the controlled PostgreSQL catalog rows. */
+function migrationWithCatalogFixture(options: PostgresFixtureOptions) {
+  const observed = executor(options)
+  const session: Executor = {
+    /** Returns stable advisory-lock acknowledgements around real catalog reads. */
+    async execute(query) {
+      if (query.sql.includes('pg_try_advisory_lock')) return [{ locked: true }]
+      if (query.sql.includes('pg_advisory_unlock')) return [{ unlocked: true }]
+
+      return observed.execute(query)
+    },
+    /** Acknowledges transaction statements without changing the controlled catalog. */
+    async run() {},
   }
 
-  return undefined
+  const Events = defineTable(
+    'events',
+    { id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })) },
+    { primaryKey: 'id' },
+  )
+
+  return createMigrateBuilder({
+    schemas: [Events],
+    migration: postgresDialect.migration,
+    runOperation: async (operation) =>
+      operation(
+        session,
+        'test',
+        () => undefined,
+        async () => undefined,
+      ),
+  })
+}
+
+/** Checks complete relation coverage when a whole namespace is requested. */
+async function assertCompleteNamespaceCoverage() {
+  const completeNamespace = await postgresDialect.catalog.introspectCatalog(executor(), {
+    relations: [],
+    absentRelations: [],
+    completeNamespaces: [[{ role: 'schema', spelling: 'public' }]],
+  })
+
+  expect(completeNamespace.namespaces.items[0].relations.coverage).toEqual({
+    state: 'complete',
+  })
 }
 
 const registerCatalogCases1 = () => {

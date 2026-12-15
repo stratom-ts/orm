@@ -108,6 +108,76 @@ function createMockStatement(rows: unknown[] = [], runError?: Error): Statement 
 }
 
 /**
+ * Projects fixture tables into native relation inventory observations.
+ *
+ * @param normalized - Portable catalog view used for normalized-evidence assertions.
+ * @param liveTables - Observed table definitions supplied to reconciliation.
+ *
+ * @returns Fixture tables into native relation inventory observations.
+ */
+function relationInventoryStatement(
+  normalized: string,
+  liveTables: LiveTable[],
+): Statement | undefined {
+  if (normalized.includes('as relation_kind')) {
+    return createMockStatement(
+      liveTables.map((table) => ({
+        object_id: `${table.schema}.${table.name}`,
+        schema: table.schema,
+        name: table.name,
+        relation_kind: 'r',
+        persistence: 'p',
+        owner: 'app',
+        can_inspect: true,
+        native_definition: null,
+        options: [],
+        partition_key: null,
+        row_level_security: false,
+        force_row_level_security: false,
+        replica_identity: 'd',
+        access_method: 'heap',
+        tablespace: null,
+        is_partition: false,
+        partition_bound: null,
+      })),
+    )
+  }
+
+  return undefined
+}
+
+/** Projects one fixture column into native type, default, and generation evidence. */
+function liveColumnCatalogRow(
+  table: LiveTable,
+  column: LiveTable['columns'][number],
+  index: number,
+) {
+  return {
+    schema: table.schema,
+    table_name: table.name,
+    column_name: column.name,
+    ordinal_position: index + 1,
+    data_type: column.dataType,
+    udt_name: column.dataType,
+    is_user_defined: false,
+    character_maximum_length: null,
+    numeric_precision: null,
+    numeric_scale: null,
+    is_nullable: column.isNullable ? 'YES' : 'NO',
+    column_default: column.defaultExpression ?? null,
+    is_identity: column.identityGeneration ? 'YES' : 'NO',
+    identity_generation:
+      column.identityGeneration === 'always'
+        ? 'ALWAYS'
+        : column.identityGeneration === 'byDefault'
+          ? 'BY DEFAULT'
+          : null,
+    is_generated: 'NEVER',
+    generation_expression: null,
+  }
+}
+
+/**
  * Supplies native namespace, relation, or column rows for migration introspection
  * queries.
  *
@@ -173,6 +243,249 @@ function indexCatalogStatement(liveTables: LiveTable[]): Statement {
       })),
     ),
   )
+}
+
+/**
+ * Reverts fixture DDL when its transaction rolls back, as PostgreSQL transactional DDL
+ * does.
+ *
+ * @param sql - Native SQL text being scanned, compiled, or observed.
+ * @param statement - The fixture statement whose execution marks transaction boundaries.
+ * @param liveTables - Observed table definitions supplied to reconciliation.
+ * @param checkpoints - Table definitions captured when each open transaction began.
+ *
+ * @returns The statement, restoring or discarding the checkpoint when it runs.
+ */
+function trackFixtureTransaction(
+  sql: string,
+  statement: Statement,
+  liveTables: LiveTable[],
+  checkpoints: LiveTable[][],
+): Statement {
+  const normalized = sql.replace(/\s+/g, ' ').trim().toLowerCase()
+  const run = statement.run.bind(statement)
+
+  statement.run = async (...args) => {
+    const result = await run(...args)
+
+    if (/^begin\b/.test(normalized)) checkpoints.push(structuredClone(liveTables))
+
+    if (normalized === 'commit') checkpoints.pop()
+
+    const restored = normalized === 'rollback' ? checkpoints.pop() : undefined
+
+    if (restored) liveTables.splice(0, liveTables.length, ...restored)
+
+    return result
+  }
+
+  return statement
+}
+
+/**
+ * Projects fixture foreign keys into ordered native constraint rows.
+ *
+ * @param table - Table metadata or evidence used to resolve its members.
+ *
+ * @returns Fixture foreign keys into ordered native constraint rows.
+ */
+function foreignKeyCatalogRows(table: LiveTable) {
+  return (table.foreignKeys ?? []).map((constraint) => ({
+    schema: table.schema,
+    table_name: table.name,
+    constraint_name: constraint.name,
+    constraint_type: 'f',
+    columns: constraint.columns,
+    referenced_schema: constraint.referencedSchema ?? 'public',
+    referenced_table: constraint.referencedTable,
+    referenced_columns: constraint.referencedColumns,
+    on_delete: constraint.onDelete ?? 'no action',
+    on_update: constraint.onUpdate ?? 'no action',
+    is_valid: true,
+    is_deferrable: false,
+    initially_deferred: false,
+    match_type: 's',
+    has_column_specific_delete_action: false,
+    native_definition: `foreign key (${constraint.columns.join(', ')}) references ${constraint.referencedTable}`,
+  }))
+}
+
+/**
+ * Projects fixture primary, unique, and foreign keys into native constraint rows.
+ *
+ * @param liveTables - Observed table definitions supplied to reconciliation.
+ *
+ * @returns Fixture primary, unique, and foreign keys into native constraint rows.
+ */
+function constraintCatalogStatement(liveTables: LiveTable[]) {
+  return createMockStatement(
+    liveTables.flatMap((table) => [
+      ...(table.primaryKey
+        ? [
+            {
+              schema: table.schema,
+              table_name: table.name,
+              constraint_name: `${table.name}_pkey`,
+              constraint_type: 'p',
+              columns: table.primaryKey,
+              is_valid: true,
+              is_deferrable: false,
+              initially_deferred: false,
+              backing_index_is_valid: true,
+              has_supported_backing_index_semantics: true,
+              backing_index_nulls_not_distinct: false,
+              native_definition: `primary key (${table.primaryKey.join(', ')})`,
+            },
+          ]
+        : []),
+      ...(table.uniqueConstraints ?? []).map((constraint) => ({
+        schema: table.schema,
+        table_name: table.name,
+        constraint_name: constraint.name,
+        constraint_type: 'u',
+        columns: constraint.columns,
+        is_valid: true,
+        is_deferrable: false,
+        initially_deferred: false,
+        backing_index_is_valid: true,
+        has_supported_backing_index_semantics: true,
+        backing_index_nulls_not_distinct: false,
+        native_definition: `unique (${constraint.columns.join(', ')})`,
+      })),
+      ...foreignKeyCatalogRows(table),
+    ]),
+  )
+}
+
+/**
+ * Supplies deterministic transaction and advisory-lock results while recording lifecycle
+ * SQL.
+ *
+ * @param normalized - Portable catalog view used for normalized-evidence assertions.
+ * @param runSql - SQL strings recorded in statement-execution order.
+ *
+ * @returns Deterministic transaction and advisory-lock results while recording lifecycle
+ *   SQL.
+ */
+function prepareSessionControlQuery(
+  normalized: string,
+  runSql: string[],
+): Statement | undefined {
+  if (/^begin\b/.test(normalized) || ['commit', 'rollback'].includes(normalized)) {
+    runSql.push(normalized)
+    return createMockStatement()
+  }
+
+  if (normalized.includes('pg_advisory_unlock')) {
+    runSql.push(normalized)
+    return createMockStatement([{ unlocked: true }])
+  }
+
+  if (normalized.includes('pg_try_advisory_lock')) {
+    runSql.push(normalized)
+    return createMockStatement([{ locked: true }])
+  }
+
+  if (normalized.includes('pg_advisory_lock')) {
+    runSql.push(normalized)
+    return createMockStatement()
+  }
+
+  return undefined
+}
+
+/**
+ * Builds relation and index name reservations, including objects outside the desired
+ * schema.
+ *
+ * @param liveTables - Observed table definitions supplied to reconciliation.
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ *
+ * @returns Relation and index name reservations, including objects outside the desired
+ *   schema.
+ */
+function catalogReservationRows(
+  liveTables: LiveTable[],
+  options: Parameters<typeof createMockConnector>[0],
+) {
+  return [
+    ...liveTables.flatMap((table) => [
+      { schema: table.schema, object_name: table.name },
+      ...(table.indexes ?? []).map((index) => ({
+        schema: table.schema,
+        object_name: index.name,
+      })),
+    ]),
+    ...(options?.pgClassOnlyReservations ?? []).map((reservation) => ({
+      schema: reservation.schema,
+      object_name: reservation.name,
+    })),
+  ]
+}
+
+/**
+ * Records prepared SQL and dispatches lifecycle, catalog, or DDL fixture behavior.
+ *
+ * @param sql - Native SQL text being scanned, compiled, or observed.
+ * @param prepared - SQL strings recorded in preparation order.
+ * @param runSql - SQL strings recorded in statement-execution order.
+ * @param liveTables - Observed table definitions supplied to reconciliation.
+ * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
+ *
+ * @returns The statement supplying the configured lifecycle, catalog, or DDL outcome.
+ */
+function prepareMockQuery(
+  sql: string,
+  prepared: string[],
+  runSql: string[],
+  liveTables: LiveTable[],
+  options: Parameters<typeof createMockConnector>[0],
+) {
+  prepared.push(sql)
+  const normalized = sql.replace(/\s+/g, ' ').trim().toLowerCase()
+
+  const control = prepareSessionControlQuery(normalized, runSql)
+
+  if (control) return control
+
+  const relationCatalog = relationCatalogStatement(normalized, liveTables)
+
+  if (relationCatalog) return relationCatalog
+
+  if (normalized.includes('con.contype as constraint_type'))
+    return constraintCatalogStatement(liveTables)
+
+  if (normalized.includes('c.relname as object_name')) {
+    return createMockStatement(catalogReservationRows(liveTables, options))
+  }
+
+  if (normalized.includes('from pg_index i')) return indexCatalogStatement(liveTables)
+
+  if (normalized === 'show lock_timeout')
+    return createMockStatement([{ lock_timeout: '0' }])
+
+  if (normalized.includes('count(*)') && normalized.includes(' is null')) {
+    return createMockStatement([{ count: options?.nullCount ?? 0 }])
+  }
+
+  if (/^(?:create|alter|drop)\s/.test(normalized)) {
+    runSql.push(sql)
+    const error = options?.failRun?.test(normalized)
+      ? new Error(`executor rejected: ${normalized}`)
+      : undefined
+
+    const statement = createMockStatement([], error)
+    const run = statement.run.bind(statement)
+    statement.run = async (...args) => {
+      const result = await run(...args)
+      applyPostgresFixtureDdl(sql, liveTables)
+      return result
+    }
+
+    return statement
+  }
+
+  return createMockStatement()
 }
 
 /**
@@ -1667,319 +1980,6 @@ describe('db.migrate() permissions and coordination: executes the complete plan 
     await db.close()
   })
 })
-
-/**
- * Projects fixture primary, unique, and foreign keys into native constraint rows.
- *
- * @param liveTables - Observed table definitions supplied to reconciliation.
- *
- * @returns Fixture primary, unique, and foreign keys into native constraint rows.
- */
-function constraintCatalogStatement(liveTables: LiveTable[]) {
-  return createMockStatement(
-    liveTables.flatMap((table) => [
-      ...(table.primaryKey
-        ? [
-            {
-              schema: table.schema,
-              table_name: table.name,
-              constraint_name: `${table.name}_pkey`,
-              constraint_type: 'p',
-              columns: table.primaryKey,
-              is_valid: true,
-              is_deferrable: false,
-              initially_deferred: false,
-              backing_index_is_valid: true,
-              has_supported_backing_index_semantics: true,
-              backing_index_nulls_not_distinct: false,
-              native_definition: `primary key (${table.primaryKey.join(', ')})`,
-            },
-          ]
-        : []),
-      ...(table.uniqueConstraints ?? []).map((constraint) => ({
-        schema: table.schema,
-        table_name: table.name,
-        constraint_name: constraint.name,
-        constraint_type: 'u',
-        columns: constraint.columns,
-        is_valid: true,
-        is_deferrable: false,
-        initially_deferred: false,
-        backing_index_is_valid: true,
-        has_supported_backing_index_semantics: true,
-        backing_index_nulls_not_distinct: false,
-        native_definition: `unique (${constraint.columns.join(', ')})`,
-      })),
-      ...foreignKeyCatalogRows(table),
-    ]),
-  )
-}
-
-/**
- * Reverts fixture DDL when its transaction rolls back, as PostgreSQL transactional DDL
- * does.
- *
- * @param sql - Native SQL text being scanned, compiled, or observed.
- * @param statement - The fixture statement whose execution marks transaction boundaries.
- * @param liveTables - Observed table definitions supplied to reconciliation.
- * @param checkpoints - Table definitions captured when each open transaction began.
- *
- * @returns The statement, restoring or discarding the checkpoint when it runs.
- */
-function trackFixtureTransaction(
-  sql: string,
-  statement: Statement,
-  liveTables: LiveTable[],
-  checkpoints: LiveTable[][],
-): Statement {
-  const normalized = sql.replace(/\s+/g, ' ').trim().toLowerCase()
-  const run = statement.run.bind(statement)
-
-  statement.run = async (...args) => {
-    const result = await run(...args)
-
-    if (/^begin\b/.test(normalized)) checkpoints.push(structuredClone(liveTables))
-
-    if (normalized === 'commit') checkpoints.pop()
-
-    const restored = normalized === 'rollback' ? checkpoints.pop() : undefined
-
-    if (restored) liveTables.splice(0, liveTables.length, ...restored)
-
-    return result
-  }
-
-  return statement
-}
-
-/**
- * Records prepared SQL and dispatches lifecycle, catalog, or DDL fixture behavior.
- *
- * @param sql - Native SQL text being scanned, compiled, or observed.
- * @param prepared - SQL strings recorded in preparation order.
- * @param runSql - SQL strings recorded in statement-execution order.
- * @param liveTables - Observed table definitions supplied to reconciliation.
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns The statement supplying the configured lifecycle, catalog, or DDL outcome.
- */
-function prepareMockQuery(
-  sql: string,
-  prepared: string[],
-  runSql: string[],
-  liveTables: LiveTable[],
-  options: Parameters<typeof createMockConnector>[0],
-) {
-  prepared.push(sql)
-  const normalized = sql.replace(/\s+/g, ' ').trim().toLowerCase()
-
-  const control = prepareSessionControlQuery(normalized, runSql)
-
-  if (control) return control
-
-  const relationCatalog = relationCatalogStatement(normalized, liveTables)
-
-  if (relationCatalog) return relationCatalog
-
-  if (normalized.includes('con.contype as constraint_type'))
-    return constraintCatalogStatement(liveTables)
-
-  if (normalized.includes('c.relname as object_name')) {
-    return createMockStatement(catalogReservationRows(liveTables, options))
-  }
-
-  if (normalized.includes('from pg_index i')) return indexCatalogStatement(liveTables)
-
-  if (normalized === 'show lock_timeout')
-    return createMockStatement([{ lock_timeout: '0' }])
-
-  if (normalized.includes('count(*)') && normalized.includes(' is null')) {
-    return createMockStatement([{ count: options?.nullCount ?? 0 }])
-  }
-
-  if (/^(?:create|alter|drop)\s/.test(normalized)) {
-    runSql.push(sql)
-    const error = options?.failRun?.test(normalized)
-      ? new Error(`executor rejected: ${normalized}`)
-      : undefined
-
-    const statement = createMockStatement([], error)
-    const run = statement.run.bind(statement)
-    statement.run = async (...args) => {
-      const result = await run(...args)
-      applyPostgresFixtureDdl(sql, liveTables)
-      return result
-    }
-
-    return statement
-  }
-
-  return createMockStatement()
-}
-
-/**
- * Projects fixture tables into native relation inventory observations.
- *
- * @param normalized - Portable catalog view used for normalized-evidence assertions.
- * @param liveTables - Observed table definitions supplied to reconciliation.
- *
- * @returns Fixture tables into native relation inventory observations.
- */
-function relationInventoryStatement(
-  normalized: string,
-  liveTables: LiveTable[],
-): Statement | undefined {
-  if (normalized.includes('as relation_kind')) {
-    return createMockStatement(
-      liveTables.map((table) => ({
-        object_id: `${table.schema}.${table.name}`,
-        schema: table.schema,
-        name: table.name,
-        relation_kind: 'r',
-        persistence: 'p',
-        owner: 'app',
-        can_inspect: true,
-        native_definition: null,
-        options: [],
-        partition_key: null,
-        row_level_security: false,
-        force_row_level_security: false,
-        replica_identity: 'd',
-        access_method: 'heap',
-        tablespace: null,
-        is_partition: false,
-        partition_bound: null,
-      })),
-    )
-  }
-
-  return undefined
-}
-
-/**
- * Supplies deterministic transaction and advisory-lock results while recording lifecycle
- * SQL.
- *
- * @param normalized - Portable catalog view used for normalized-evidence assertions.
- * @param runSql - SQL strings recorded in statement-execution order.
- *
- * @returns Deterministic transaction and advisory-lock results while recording lifecycle
- *   SQL.
- */
-function prepareSessionControlQuery(
-  normalized: string,
-  runSql: string[],
-): Statement | undefined {
-  if (/^begin\b/.test(normalized) || ['commit', 'rollback'].includes(normalized)) {
-    runSql.push(normalized)
-    return createMockStatement()
-  }
-
-  if (normalized.includes('pg_advisory_unlock')) {
-    runSql.push(normalized)
-    return createMockStatement([{ unlocked: true }])
-  }
-
-  if (normalized.includes('pg_try_advisory_lock')) {
-    runSql.push(normalized)
-    return createMockStatement([{ locked: true }])
-  }
-
-  if (normalized.includes('pg_advisory_lock')) {
-    runSql.push(normalized)
-    return createMockStatement()
-  }
-
-  return undefined
-}
-
-/**
- * Projects fixture foreign keys into ordered native constraint rows.
- *
- * @param table - Table metadata or evidence used to resolve its members.
- *
- * @returns Fixture foreign keys into ordered native constraint rows.
- */
-function foreignKeyCatalogRows(table: LiveTable) {
-  return (table.foreignKeys ?? []).map((constraint) => ({
-    schema: table.schema,
-    table_name: table.name,
-    constraint_name: constraint.name,
-    constraint_type: 'f',
-    columns: constraint.columns,
-    referenced_schema: constraint.referencedSchema ?? 'public',
-    referenced_table: constraint.referencedTable,
-    referenced_columns: constraint.referencedColumns,
-    on_delete: constraint.onDelete ?? 'no action',
-    on_update: constraint.onUpdate ?? 'no action',
-    is_valid: true,
-    is_deferrable: false,
-    initially_deferred: false,
-    match_type: 's',
-    has_column_specific_delete_action: false,
-    native_definition: `foreign key (${constraint.columns.join(', ')}) references ${constraint.referencedTable}`,
-  }))
-}
-
-/** Projects one fixture column into native type, default, and generation evidence. */
-function liveColumnCatalogRow(
-  table: LiveTable,
-  column: LiveTable['columns'][number],
-  index: number,
-) {
-  return {
-    schema: table.schema,
-    table_name: table.name,
-    column_name: column.name,
-    ordinal_position: index + 1,
-    data_type: column.dataType,
-    udt_name: column.dataType,
-    is_user_defined: false,
-    character_maximum_length: null,
-    numeric_precision: null,
-    numeric_scale: null,
-    is_nullable: column.isNullable ? 'YES' : 'NO',
-    column_default: column.defaultExpression ?? null,
-    is_identity: column.identityGeneration ? 'YES' : 'NO',
-    identity_generation:
-      column.identityGeneration === 'always'
-        ? 'ALWAYS'
-        : column.identityGeneration === 'byDefault'
-          ? 'BY DEFAULT'
-          : null,
-    is_generated: 'NEVER',
-    generation_expression: null,
-  }
-}
-
-/**
- * Builds relation and index name reservations, including objects outside the desired
- * schema.
- *
- * @param liveTables - Observed table definitions supplied to reconciliation.
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns Relation and index name reservations, including objects outside the desired
- *   schema.
- */
-function catalogReservationRows(
-  liveTables: LiveTable[],
-  options: Parameters<typeof createMockConnector>[0],
-) {
-  return [
-    ...liveTables.flatMap((table) => [
-      { schema: table.schema, object_name: table.name },
-      ...(table.indexes ?? []).map((index) => ({
-        schema: table.schema,
-        object_name: index.name,
-      })),
-    ]),
-    ...(options?.pgClassOnlyReservations ?? []).map((reservation) => ({
-      schema: reservation.schema,
-      object_name: reservation.name,
-    })),
-  ]
-}
 
 it('should retain a raw schema failure as primary when execution session cleanup also fails', async () => {
   const migrationPlanning = await import('@/ddl/migrationPlan')

@@ -180,6 +180,16 @@ function planChecksum(plan: MigrationHistoryPlan): string {
   return createHash('sha256').update(JSON.stringify(plan)).digest('hex')
 }
 
+function checked<T>(result: { success: true; output: T } | { success: false }): T {
+  if (!result.success)
+    throw new MigrationError({
+      message: 'Invalid migration history evidence',
+      stage: 'history',
+    })
+
+  return result.output
+}
+
 /** Hash the canonical redacted semantic plan independently of the desired schema. */
 function projectHistoryPlan(plan: MigrationPlan): MigrationHistoryPlan {
   const steps = plan.steps.map((item) => {
@@ -189,16 +199,6 @@ function projectHistoryPlan(plan: MigrationPlan): MigrationHistoryPlan {
   })
 
   return checked(safeParse(planSchema, { steps }))
-}
-
-function checked<T>(result: { success: true; output: T } | { success: false }): T {
-  if (!result.success)
-    throw new MigrationError({
-      message: 'Invalid migration history evidence',
-      stage: 'history',
-    })
-
-  return result.output
 }
 
 type Provenance = Pick<
@@ -242,6 +242,45 @@ function encodeProgress(facts: MigrationHistoryProgress): string {
   )
 }
 
+function validEvidence(facts: MigrationHistoryProgress, count: number): boolean {
+  const indexes = [
+    ...(facts.completedActions ?? []),
+    ...(facts.rolledBackActions ?? []),
+    ...(facts.uncertainActions ?? []),
+  ]
+
+  return (
+    indexes.every((index) => index < count) && new Set(indexes).size === indexes.length
+  )
+}
+
+function validCompletion(completion: MigrationHistoryCompletion, count: number): boolean {
+  if (
+    !validEvidence(completion, count) ||
+    (completion.actionIndex !== undefined && completion.actionIndex >= count)
+  )
+    return false
+
+  if (!completion.verified) {
+    if (completion.outcome === 'rolledBack' || completion.outcome === 'unchanged')
+      return (
+        Boolean(completion.rolledBackActions?.length) ===
+          (completion.outcome === 'rolledBack') &&
+        !completion.completedActions?.length &&
+        !completion.uncertainActions?.length &&
+        !completion.recovery
+      )
+
+    return true
+  }
+
+  return (
+    !completion.recovery &&
+    completion.outcome === (count ? 'applied' : 'unchanged') &&
+    completion.completedActions?.length === count
+  )
+}
+
 function encodeCompletion(
   facts: MigrationHistoryCompletion,
   actionCount: number,
@@ -257,18 +296,6 @@ function encodeCompletion(
     })
 
   return JSON.stringify(completion)
-}
-
-function validEvidence(facts: MigrationHistoryProgress, count: number): boolean {
-  const indexes = [
-    ...(facts.completedActions ?? []),
-    ...(facts.rolledBackActions ?? []),
-    ...(facts.uncertainActions ?? []),
-  ]
-
-  return (
-    indexes.every((index) => index < count) && new Set(indexes).size === indexes.length
-  )
 }
 
 function validRun(
@@ -302,33 +329,6 @@ function validRun(
   return !completion || validCompletion(completion, actions.length)
 }
 
-function validCompletion(completion: MigrationHistoryCompletion, count: number): boolean {
-  if (
-    !validEvidence(completion, count) ||
-    (completion.actionIndex !== undefined && completion.actionIndex >= count)
-  )
-    return false
-
-  if (!completion.verified) {
-    if (completion.outcome === 'rolledBack' || completion.outcome === 'unchanged')
-      return (
-        Boolean(completion.rolledBackActions?.length) ===
-          (completion.outcome === 'rolledBack') &&
-        !completion.completedActions?.length &&
-        !completion.uncertainActions?.length &&
-        !completion.recovery
-      )
-
-    return true
-  }
-
-  return (
-    !completion.recovery &&
-    completion.outcome === (count ? 'applied' : 'unchanged') &&
-    completion.completedActions?.length === count
-  )
-}
-
 function unsupportedVersion(input: unknown): boolean {
   return (
     !!input &&
@@ -337,6 +337,17 @@ function unsupportedVersion(input: unknown): boolean {
     typeof input.formatVersion === 'number' &&
     input.formatVersion !== 1
   )
+}
+
+function decodeSnapshot(text: string): DesiredSchemaSnapshot | 'format' {
+  try {
+    return parseDesiredSchemaSnapshot(text)
+  } catch (cause) {
+    if (isErrorTag(cause, 'SchemaError') && unsupportedVersion(JSON.parse(text)))
+      return 'format'
+
+    throw cause
+  }
 }
 
 /** No fallback through a corrupted or unsupported newer record. */
@@ -383,17 +394,6 @@ function decodeRun(
   }
 
   return validRun(run, dialect) ? run : 'invalidRecord'
-}
-
-function decodeSnapshot(text: string): DesiredSchemaSnapshot | 'format' {
-  try {
-    return parseDesiredSchemaSnapshot(text)
-  } catch (cause) {
-    if (isErrorTag(cause, 'SchemaError') && unsupportedVersion(JSON.parse(text)))
-      return 'format'
-
-    throw cause
-  }
 }
 
 function invalidDocument(cause: unknown): boolean {

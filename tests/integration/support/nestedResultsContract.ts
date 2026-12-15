@@ -89,6 +89,24 @@ async function populateNestedResults(db: Db): Promise<void> {
     .execute()
 }
 
+/** Loads the graph with enough sibling rows to gain a cross product in SQL. */
+function queryNestedResults(db: Db) {
+  return db
+    .from(Users)
+    .leftJoin(Posts, eq(Users.id, Posts.author))
+    .leftJoin(
+      Comments,
+      and(eq(Comments.author, Posts.author), eq(Comments.post, Posts.sequence)),
+    )
+    .leftJoin(featured, and(eq(Users.id, featured.author), eq(featured.sequence, 1)))
+    .leftJoin(reviewed, eq(reviewed.author, ada))
+    .orderBy(Users.id)
+    .orderBy(Posts.sequence)
+    .orderBy(Comments.id)
+    .orderBy(reviewed.sequence, 'desc')
+    .executeNested(nested)
+}
+
 /**
  * Exercises inferred result types, raw composite identity, nullability, and child
  * ordering.
@@ -140,24 +158,6 @@ async function assertNestedResults(db: Db): Promise<void> {
       reviewed: [{ sequence: 2 }, { sequence: 1 }],
     },
   ])
-}
-
-/** Loads the graph with enough sibling rows to gain a cross product in SQL. */
-function queryNestedResults(db: Db) {
-  return db
-    .from(Users)
-    .leftJoin(Posts, eq(Users.id, Posts.author))
-    .leftJoin(
-      Comments,
-      and(eq(Comments.author, Posts.author), eq(Comments.post, Posts.sequence)),
-    )
-    .leftJoin(featured, and(eq(Users.id, featured.author), eq(featured.sequence, 1)))
-    .leftJoin(reviewed, eq(reviewed.author, ada))
-    .orderBy(Users.id)
-    .orderBy(Posts.sequence)
-    .orderBy(Comments.id)
-    .orderBy(reviewed.sequence, 'desc')
-    .executeNested(nested)
 }
 
 const nestedTables = [Users, Posts, Comments] as const

@@ -465,6 +465,32 @@ type MigrationObservationOptions = Pick<
   | 'concurrentIndexes'
 >
 
+/** Resolves the executing profile independently from the planned registrations. */
+function expectedMigrationProfile(
+  schemas: readonly TableHandle[],
+  catalog: Parameters<typeof planMigration>[1],
+  planning: Parameters<typeof planMigration>[2],
+  defaultNamespace: readonly NamespaceIdentifierInput[] | undefined,
+): MigrationSemanticProfile {
+  return {
+    ...(planning.columnNames
+      ? {
+          columnNamesFingerprint: columnNamesFingerprint(
+            schemas,
+            planning.identity.create({
+              context: catalog.namespaceContext,
+              registrationDefault: defaultNamespace,
+            }),
+            planning.columnNames,
+          ),
+        }
+      : {}),
+    identityAdapter: planning.identity.id,
+    namespaceContext: catalog.namespaceContext,
+    ...(defaultNamespace === undefined ? {} : { registrationDefault: defaultNamespace }),
+  }
+}
+
 /**
  * Introspects the operation session and creates its canonical semantic plan.
  *
@@ -525,32 +551,6 @@ async function observeMigrationPlan(
   return {
     planned,
     expected: expectedMigrationProfile(schemas, catalog, planning, defaultNamespace),
-  }
-}
-
-/** Resolves the executing profile independently from the planned registrations. */
-function expectedMigrationProfile(
-  schemas: readonly TableHandle[],
-  catalog: Parameters<typeof planMigration>[1],
-  planning: Parameters<typeof planMigration>[2],
-  defaultNamespace: readonly NamespaceIdentifierInput[] | undefined,
-): MigrationSemanticProfile {
-  return {
-    ...(planning.columnNames
-      ? {
-          columnNamesFingerprint: columnNamesFingerprint(
-            schemas,
-            planning.identity.create({
-              context: catalog.namespaceContext,
-              registrationDefault: defaultNamespace,
-            }),
-            planning.columnNames,
-          ),
-        }
-      : {}),
-    identityAdapter: planning.identity.id,
-    namespaceContext: catalog.namespaceContext,
-    ...(defaultNamespace === undefined ? {} : { registrationDefault: defaultNamespace }),
   }
 }
 
@@ -691,6 +691,278 @@ type MigrateBuilderOptions = {
   assertCanExecute?: () => void
 }
 
+/** Checks the desired schema against the final authoritative catalog. */
+async function validateMigrationConvergence(
+  executor: Executor,
+  planningOptions: Parameters<typeof observeMigrationPlan>[1],
+  allowed: ReadonlySet<MigrationAllow>,
+  grants: readonly TargetGrant[],
+): Promise<void> {
+  const { planned, expected } = await observeMigrationPlan(executor, planningOptions)
+  const final = lowerPlan(
+    planningOptions.migration,
+    planned,
+    expected,
+    'execution',
+    loweringPolicy(allowed, grants, planningOptions),
+  )
+
+  if (planned.plan.steps.length || final.actions.length)
+    throw new MigrationError({
+      message: 'Migration did not converge to the desired schema',
+    })
+}
+
+/** Reports final observation and reconciliation failures at the validation stage. */
+async function validateMigrationResult(
+  executor: Executor,
+  planningOptions: Parameters<typeof observeMigrationPlan>[1],
+  allowed: ReadonlySet<MigrationAllow>,
+  grants: readonly TargetGrant[],
+): Promise<void> {
+  try {
+    await validateMigrationConvergence(executor, planningOptions, allowed, grants)
+  } catch (cause) {
+    if (isErrorTag(cause, 'MigrationError'))
+      throw enrichMigrationError(cause, { stage: 'validation' })
+
+    throw cause
+  }
+}
+
+/** Checks execution permission and preserves the permission failure's migration stage. */
+function assertMigrationPermission(assertCanExecute: (() => void) | undefined): void {
+  try {
+    assertCanExecute?.()
+  } catch (cause) {
+    throw phaseError(cause, 'permission')
+  }
+}
+
+/** Marks only invariant or unrecognized failures as defects. */
+function isDefect(cause: unknown): boolean {
+  return (
+    !isErrorTag(cause, 'MigrationError') &&
+    !isErrorTag(cause, 'QueryError') &&
+    !isErrorTag(cause, 'DriverError') &&
+    !isErrorTag(cause, 'SchemaError')
+  )
+}
+
+/**
+ * Reports session cleanup while preserving the acknowledged database outcome and primary
+ * failure.
+ *
+ * @param cause - Original rejection whose identity and failure details must be preserved.
+ * @param success - Acknowledged database outcome, if execution completed before cleanup
+ *   failed.
+ */
+function throwExecutionCleanup(
+  cause: unknown,
+  success: MigrationRuntimeSuccess | undefined,
+): never {
+  if (isErrorTag(cause, 'MigrationError')) throw cause
+
+  const cleanupFailures = operationCleanupFailures(cause)
+  cause = operationPrimaryFailure(cause)
+
+  if (
+    isErrorTag(cause, 'SchemaError') &&
+    success === undefined &&
+    cleanupFailures.length === 0
+  )
+    throw cause
+
+  if (success) {
+    throw new MigrationError({
+      message: `Migration session cleanup failed${isErrorTag(cause, 'SchemaError') ? `: ${cause.message}` : ''}`,
+      cause,
+      ...(isDefect(cause) ? { defect: true as const } : {}),
+      stage: 'sessionCleanup',
+      outcome: success.outcome,
+      ...(success.completedActions ? { completedActions: success.completedActions } : {}),
+      retryable: false,
+      cleanupFailures: [{ stage: 'sessionCleanup', cause }, ...cleanupFailures],
+    })
+  }
+
+  throw new MigrationError({
+    message: `Migration operation session failed${isErrorTag(cause, 'SchemaError') ? `: ${cause.message}` : ''}`,
+    cause,
+    ...(isDefect(cause) ? { defect: true as const } : {}),
+    stage: 'sessionCleanup',
+    outcome: 'unchanged',
+    retryable: false,
+    ...(cleanupFailures.length ? { cleanupFailures } : {}),
+  })
+}
+
+/**
+ * Preserves expected preview errors and leaves defects unchanged.
+ *
+ * @param operation - Work to run within the current session or error boundary.
+ *
+ * @returns The preview result after successful session cleanup.
+ */
+async function runMigrationPreview<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation()
+  } catch (error) {
+    const cleanupFailures = operationCleanupFailures(error)
+    const cause = operationPrimaryFailure(error)
+
+    if (isErrorTag(cause, 'MigrationError')) throw cause
+
+    if (
+      isErrorTag(cause, 'QueryError') ||
+      isErrorTag(cause, 'DriverError') ||
+      cleanupFailures.length
+    ) {
+      throw new MigrationError({
+        message: `Migration ${cleanupFailures.length ? 'session cleanup' : 'introspection'} failed${isErrorTag(cause, 'QueryError') ? `: ${cause.message}` : ''}`,
+        cause,
+        ...(isDefect(cause) ? { defect: true as const } : {}),
+        stage: cleanupFailures.length ? 'sessionCleanup' : 'introspection',
+        outcome: 'unchanged',
+        retryable: false,
+        ...(cleanupFailures.length ? { cleanupFailures } : {}),
+      })
+    }
+
+    throw cause
+  }
+}
+
+/**
+ * Builds planning and SQL-preview entry points without executing migration actions.
+ *
+ * @param options - Configuration and dependencies for this operation.
+ *
+ * @returns Planning and SQL-preview entry points without executing migration actions.
+ */
+function createMigrationPreview(
+  options: MigrateBuilderOptions,
+  allowed: ReadonlySet<MigrationAllow>,
+  grants: readonly TargetGrant[],
+  profile: MigrationPolicyProfile | undefined,
+): Pick<MigrateBuilder, 'plan' | 'dryRun'> {
+  const { migration, runOperation } = options
+  const planningOptions = options
+  return {
+    /** Builds a semantic Migration Plan without lowering or executing it. */
+    async plan() {
+      return runMigrationPreview(() =>
+        runOperation(
+          async (executor) =>
+            (await observeMigrationPlan(executor, planningOptions, 'preview')).planned
+              .plan,
+        ),
+      )
+    },
+
+    /** Builds and lowers the plan without executing physical actions. */
+    async dryRun() {
+      const policy = loweringPolicy(allowed, grants, planningOptions)
+
+      return runMigrationPreview(() =>
+        runOperation(async (executor) => {
+          const { planned, expected } = await observeMigrationPlan(
+            executor,
+            planningOptions,
+            'preview',
+          )
+
+          assertProfileAllows(profile, planned.plan.steps)
+
+          return dryRunProgram(lowerPlan(migration, planned, expected, 'preview', policy))
+        }),
+      )
+    },
+  }
+}
+
+/**
+ * Discards uncertain sessions when an adapter throws an unstructured execution failure.
+ *
+ * @param cause - Original rejection whose identity and failure details must be preserved.
+ * @param discard - Callback that prevents reuse of the current physical session.
+ */
+function throwAdapterExecutionError(cause: unknown, discard: () => void): never {
+  if (isErrorTag(cause, 'MigrationError')) throw cause
+  if (isErrorTag(cause, 'SchemaError')) throw cause
+
+  discard()
+  throw new MigrationError({
+    message: 'Migration DDL execution failed',
+    cause: cause,
+    ...(isDefect(cause) ? { defect: true as const } : {}),
+    stage: 'ddl',
+    outcome: 'unknown',
+    retryable: false,
+  })
+}
+
+/**
+ * Runs an authoritative migration and preserves its outcome through session cleanup
+ * failures.
+ *
+ * @param options - Configuration and dependencies for this operation.
+ * @param allowed - Destructive operations explicitly permitted for this migration
+ *   execution.
+ * @param executeOptions - Lock deadline and cancellation controls supplied by the caller.
+ */
+async function executeMigration(
+  options: MigrateBuilderOptions,
+  allowed: Set<MigrationAllow>,
+  grants: readonly TargetGrant[],
+  profile: MigrationPolicyProfile | undefined,
+  executeOptions: Parameters<MigrateBuilder['execute']>[0],
+): Promise<void> {
+  const { migration, runOperation, applicationId, assertCanExecute } = options
+  const controls = executionControls(executeOptions)
+
+  assertMigrationPermission(assertCanExecute)
+
+  let success: MigrationRuntimeSuccess | undefined
+
+  try {
+    await runOperation(async (executor, databaseIdentity, discard, cancel) => {
+      const history = createHistoryRecorder(options, databaseIdentity, profile)
+
+      const execution = await attempt(() =>
+        migration.execute({
+          ...(history ? { history } : {}),
+          executor,
+          databaseIdentity,
+          discard,
+          cancel,
+          ...controls,
+          ...(options.allowPartialApplication ? { allowPartialApplication: true } : {}),
+          ...(applicationId === undefined ? {} : { applicationId }),
+          /** Builds, validates, and lowers the plan inside the execution snapshot. */
+          prepare: () =>
+            preparePermittedMigration(
+              executor,
+              options,
+              allowed,
+              grants,
+              profile,
+              history,
+            ),
+          /** Checks the same desired schema against the final authoritative catalog. */
+          validate: () => validateMigrationResult(executor, options, allowed, grants),
+        }),
+      )
+
+      if (!execution.ok) throwAdapterExecutionError(execution.error, discard)
+
+      success = execution.value
+    })
+  } catch (cause) {
+    throwExecutionCleanup(cause, success)
+  }
+}
+
 /**
  * Desired-state migration orchestration. Planning and permissions remain generic;
  * lowering and all execution mechanics belong to the selected dialect migration facet.
@@ -806,278 +1078,6 @@ function createMigrateBuilder(options: MigrateBuilderOptions): MigrateBuilder {
   }
 
   return builder
-}
-
-/**
- * Runs an authoritative migration and preserves its outcome through session cleanup
- * failures.
- *
- * @param options - Configuration and dependencies for this operation.
- * @param allowed - Destructive operations explicitly permitted for this migration
- *   execution.
- * @param executeOptions - Lock deadline and cancellation controls supplied by the caller.
- */
-async function executeMigration(
-  options: MigrateBuilderOptions,
-  allowed: Set<MigrationAllow>,
-  grants: readonly TargetGrant[],
-  profile: MigrationPolicyProfile | undefined,
-  executeOptions: Parameters<MigrateBuilder['execute']>[0],
-): Promise<void> {
-  const { migration, runOperation, applicationId, assertCanExecute } = options
-  const controls = executionControls(executeOptions)
-
-  assertMigrationPermission(assertCanExecute)
-
-  let success: MigrationRuntimeSuccess | undefined
-
-  try {
-    await runOperation(async (executor, databaseIdentity, discard, cancel) => {
-      const history = createHistoryRecorder(options, databaseIdentity, profile)
-
-      const execution = await attempt(() =>
-        migration.execute({
-          ...(history ? { history } : {}),
-          executor,
-          databaseIdentity,
-          discard,
-          cancel,
-          ...controls,
-          ...(options.allowPartialApplication ? { allowPartialApplication: true } : {}),
-          ...(applicationId === undefined ? {} : { applicationId }),
-          /** Builds, validates, and lowers the plan inside the execution snapshot. */
-          prepare: () =>
-            preparePermittedMigration(
-              executor,
-              options,
-              allowed,
-              grants,
-              profile,
-              history,
-            ),
-          /** Checks the same desired schema against the final authoritative catalog. */
-          validate: () => validateMigrationResult(executor, options, allowed, grants),
-        }),
-      )
-
-      if (!execution.ok) throwAdapterExecutionError(execution.error, discard)
-
-      success = execution.value
-    })
-  } catch (cause) {
-    throwExecutionCleanup(cause, success)
-  }
-}
-
-/** Reports final observation and reconciliation failures at the validation stage. */
-async function validateMigrationResult(
-  executor: Executor,
-  planningOptions: Parameters<typeof observeMigrationPlan>[1],
-  allowed: ReadonlySet<MigrationAllow>,
-  grants: readonly TargetGrant[],
-): Promise<void> {
-  try {
-    await validateMigrationConvergence(executor, planningOptions, allowed, grants)
-  } catch (cause) {
-    if (isErrorTag(cause, 'MigrationError'))
-      throw enrichMigrationError(cause, { stage: 'validation' })
-
-    throw cause
-  }
-}
-
-/** Checks the desired schema against the final authoritative catalog. */
-async function validateMigrationConvergence(
-  executor: Executor,
-  planningOptions: Parameters<typeof observeMigrationPlan>[1],
-  allowed: ReadonlySet<MigrationAllow>,
-  grants: readonly TargetGrant[],
-): Promise<void> {
-  const { planned, expected } = await observeMigrationPlan(executor, planningOptions)
-  const final = lowerPlan(
-    planningOptions.migration,
-    planned,
-    expected,
-    'execution',
-    loweringPolicy(allowed, grants, planningOptions),
-  )
-
-  if (planned.plan.steps.length || final.actions.length)
-    throw new MigrationError({
-      message: 'Migration did not converge to the desired schema',
-    })
-}
-
-/**
- * Reports session cleanup while preserving the acknowledged database outcome and primary
- * failure.
- *
- * @param cause - Original rejection whose identity and failure details must be preserved.
- * @param success - Acknowledged database outcome, if execution completed before cleanup
- *   failed.
- */
-function throwExecutionCleanup(
-  cause: unknown,
-  success: MigrationRuntimeSuccess | undefined,
-): never {
-  if (isErrorTag(cause, 'MigrationError')) throw cause
-
-  const cleanupFailures = operationCleanupFailures(cause)
-  cause = operationPrimaryFailure(cause)
-
-  if (
-    isErrorTag(cause, 'SchemaError') &&
-    success === undefined &&
-    cleanupFailures.length === 0
-  )
-    throw cause
-
-  if (success) {
-    throw new MigrationError({
-      message: `Migration session cleanup failed${isErrorTag(cause, 'SchemaError') ? `: ${cause.message}` : ''}`,
-      cause,
-      ...(isDefect(cause) ? { defect: true as const } : {}),
-      stage: 'sessionCleanup',
-      outcome: success.outcome,
-      ...(success.completedActions ? { completedActions: success.completedActions } : {}),
-      retryable: false,
-      cleanupFailures: [{ stage: 'sessionCleanup', cause }, ...cleanupFailures],
-    })
-  }
-
-  throw new MigrationError({
-    message: `Migration operation session failed${isErrorTag(cause, 'SchemaError') ? `: ${cause.message}` : ''}`,
-    cause,
-    ...(isDefect(cause) ? { defect: true as const } : {}),
-    stage: 'sessionCleanup',
-    outcome: 'unchanged',
-    retryable: false,
-    ...(cleanupFailures.length ? { cleanupFailures } : {}),
-  })
-}
-
-/** Checks execution permission and preserves the permission failure's migration stage. */
-function assertMigrationPermission(assertCanExecute: (() => void) | undefined): void {
-  try {
-    assertCanExecute?.()
-  } catch (cause) {
-    throw phaseError(cause, 'permission')
-  }
-}
-
-/**
- * Builds planning and SQL-preview entry points without executing migration actions.
- *
- * @param options - Configuration and dependencies for this operation.
- *
- * @returns Planning and SQL-preview entry points without executing migration actions.
- */
-function createMigrationPreview(
-  options: MigrateBuilderOptions,
-  allowed: ReadonlySet<MigrationAllow>,
-  grants: readonly TargetGrant[],
-  profile: MigrationPolicyProfile | undefined,
-): Pick<MigrateBuilder, 'plan' | 'dryRun'> {
-  const { migration, runOperation } = options
-  const planningOptions = options
-  return {
-    /** Builds a semantic Migration Plan without lowering or executing it. */
-    async plan() {
-      return runMigrationPreview(() =>
-        runOperation(
-          async (executor) =>
-            (await observeMigrationPlan(executor, planningOptions, 'preview')).planned
-              .plan,
-        ),
-      )
-    },
-
-    /** Builds and lowers the plan without executing physical actions. */
-    async dryRun() {
-      const policy = loweringPolicy(allowed, grants, planningOptions)
-
-      return runMigrationPreview(() =>
-        runOperation(async (executor) => {
-          const { planned, expected } = await observeMigrationPlan(
-            executor,
-            planningOptions,
-            'preview',
-          )
-
-          assertProfileAllows(profile, planned.plan.steps)
-
-          return dryRunProgram(lowerPlan(migration, planned, expected, 'preview', policy))
-        }),
-      )
-    },
-  }
-}
-
-/**
- * Preserves expected preview errors and leaves defects unchanged.
- *
- * @param operation - Work to run within the current session or error boundary.
- *
- * @returns The preview result after successful session cleanup.
- */
-async function runMigrationPreview<T>(operation: () => Promise<T>): Promise<T> {
-  try {
-    return await operation()
-  } catch (error) {
-    const cleanupFailures = operationCleanupFailures(error)
-    const cause = operationPrimaryFailure(error)
-
-    if (isErrorTag(cause, 'MigrationError')) throw cause
-
-    if (
-      isErrorTag(cause, 'QueryError') ||
-      isErrorTag(cause, 'DriverError') ||
-      cleanupFailures.length
-    ) {
-      throw new MigrationError({
-        message: `Migration ${cleanupFailures.length ? 'session cleanup' : 'introspection'} failed${isErrorTag(cause, 'QueryError') ? `: ${cause.message}` : ''}`,
-        cause,
-        ...(isDefect(cause) ? { defect: true as const } : {}),
-        stage: cleanupFailures.length ? 'sessionCleanup' : 'introspection',
-        outcome: 'unchanged',
-        retryable: false,
-        ...(cleanupFailures.length ? { cleanupFailures } : {}),
-      })
-    }
-
-    throw cause
-  }
-}
-
-/**
- * Discards uncertain sessions when an adapter throws an unstructured execution failure.
- *
- * @param cause - Original rejection whose identity and failure details must be preserved.
- * @param discard - Callback that prevents reuse of the current physical session.
- */
-function throwAdapterExecutionError(cause: unknown, discard: () => void): never {
-  if (isErrorTag(cause, 'MigrationError')) throw cause
-  if (isErrorTag(cause, 'SchemaError')) throw cause
-
-  discard()
-  throw new MigrationError({
-    message: 'Migration DDL execution failed',
-    cause: cause,
-    ...(isDefect(cause) ? { defect: true as const } : {}),
-    stage: 'ddl',
-    outcome: 'unknown',
-    retryable: false,
-  })
-}
-
-/** Marks only invariant or unrecognized failures as defects. */
-function isDefect(cause: unknown): boolean {
-  return (
-    !isErrorTag(cause, 'MigrationError') &&
-    !isErrorTag(cause, 'QueryError') &&
-    !isErrorTag(cause, 'DriverError') &&
-    !isErrorTag(cause, 'SchemaError')
-  )
 }
 
 export type {

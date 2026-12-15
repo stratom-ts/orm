@@ -632,6 +632,10 @@ async function readBatchedTableMetadata(
   return result
 }
 
+function isTableEvidenceRow(row: TableRow): boolean {
+  return row.type === 'table' || row.type === 'virtual' || row.type === 'shadow'
+}
+
 /**
  * Acquires all three inventories while leaving per-table payload decoding in its original
  * order.
@@ -664,10 +668,6 @@ async function readInitialTableMetadata(
   return { columns, indexes, foreignKeys }
 }
 
-function isTableEvidenceRow(row: TableRow): boolean {
-  return row.type === 'table' || row.type === 'virtual' || row.type === 'shadow'
-}
-
 /**
  * Finds the native schema definition associated with one table.
  *
@@ -686,6 +686,50 @@ function schemaForTable(
       (row.type === 'table' || row.type === 'view') &&
       asciiFoldSqliteIdentifier(row.name) === asciiFoldSqliteIdentifier(name),
   )
+}
+
+/** Keeps an owned proof failure local to its relation. */
+function decodeTableObservation<T>(
+  table: string,
+  errors: Map<string, string>,
+  decode: () => T,
+): T | undefined {
+  try {
+    return decode()
+  } catch (error) {
+    if (!(error instanceof SqliteTableMetadataError)) throw error
+    if (!errors.has(table)) errors.set(table, error.message)
+
+    return undefined
+  }
+}
+
+function assertSqliteSchemaRelation(
+  schemaRow: SchemaRow,
+  observedOwner: TableRow | undefined,
+  scopeIdentity: (name: string) => CanonicalRelationIdentity,
+) {
+  if (
+    (schemaRow.type === 'table' || schemaRow.type === 'view') &&
+    scopeIdentity(schemaRow.name).relation.comparisonKey !==
+      scopeIdentity(schemaRow.tbl_name).relation.comparisonKey
+  )
+    throw new SqliteTableMetadataError(
+      `SQLite sqlite_schema ${schemaRow.type} row ${JSON.stringify(schemaRow.name)} has mismatched tbl_name ${JSON.stringify(schemaRow.tbl_name)}`,
+    )
+
+  if (
+    (schemaRow.type === 'table' || schemaRow.type === 'view') &&
+    observedOwner === undefined
+  )
+    throw new SqliteTableMetadataError(
+      `SQLite sqlite_schema relation ${JSON.stringify(schemaRow.name)} is missing from table_list`,
+    )
+
+  if (schemaRow.type === 'index' && observedOwner === undefined)
+    throw new SqliteTableMetadataError(
+      `SQLite sqlite_schema index ${JSON.stringify(schemaRow.name)} references a missing table`,
+    )
 }
 
 /**
@@ -826,6 +870,33 @@ function assertUniqueSchemaNames(schemaRows: readonly SchemaRow[]) {
   }
 }
 
+/**
+ * Sorts and deduplicates physical names under SQLite identifier rules.
+ *
+ * @param names - Mutable set of local binding names used for dependency detection.
+ *
+ * @returns Physical-name reservations in deterministic identity order.
+ */
+function normalizeNameReservations(names: CatalogNameReservation[]) {
+  const reservations = new Map<string, CatalogNameReservation>()
+
+  for (const entry of names) {
+    const key = asciiFoldSqliteIdentifier(entry.name)
+    const previous = reservations.get(key)
+
+    if (previous !== undefined && previous.name !== entry.name)
+      throw new InvariantError(
+        `Conflicting SQLite catalog reservations ${JSON.stringify(previous.name)} and ${JSON.stringify(entry.name)}`,
+      )
+
+    if (previous === undefined) reservations.set(key, entry)
+  }
+
+  return [...reservations]
+    .sort(([left], [right]) => compare(left, right))
+    .map(([, entry]) => entry)
+}
+
 /** Checks table indexes against their schema definitions. */
 /** Collects reserved names and determines constraint name coverage. */
 function collectNameReservations(
@@ -880,33 +951,6 @@ function collectNameReservations(
   return { names: uniqueNames, constraintNameCoverage }
 }
 
-/**
- * Sorts and deduplicates physical names under SQLite identifier rules.
- *
- * @param names - Mutable set of local binding names used for dependency detection.
- *
- * @returns Physical-name reservations in deterministic identity order.
- */
-function normalizeNameReservations(names: CatalogNameReservation[]) {
-  const reservations = new Map<string, CatalogNameReservation>()
-
-  for (const entry of names) {
-    const key = asciiFoldSqliteIdentifier(entry.name)
-    const previous = reservations.get(key)
-
-    if (previous !== undefined && previous.name !== entry.name)
-      throw new InvariantError(
-        `Conflicting SQLite catalog reservations ${JSON.stringify(previous.name)} and ${JSON.stringify(entry.name)}`,
-      )
-
-    if (previous === undefined) reservations.set(key, entry)
-  }
-
-  return [...reservations]
-    .sort(([left], [right]) => compare(left, right))
-    .map(([, entry]) => entry)
-}
-
 /** Determines initial relation management and preserves opaque dependencies. */
 function collectSqliteDependencyEvidence(
   hasExternalNamespace: boolean,
@@ -942,6 +986,53 @@ function collectSqliteDependencyEvidence(
   }
 
   return initialManaged
+}
+
+/**
+ * Validates the server version required to interpret native catalog evidence.
+ *
+ * @param versionRows - Native server-version observations supplied by the fixture.
+ *
+ * @returns The validated native SQLite version used to select catalog capabilities.
+ */
+function decodeSqliteVersion(versionRows: unknown[]) {
+  if (versionRows.length !== 1)
+    throw new InvariantError('SQLite sqlite_version() must return exactly one row')
+
+  const versionRow = rowAt(versionRows[0], 'sqlite_version', 0)
+  const version = stringAt(versionRow, 'version', 'sqlite_version', 0)
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)
+
+  if (!match)
+    throw new InvariantError(
+      'Malformed SQLite sqlite_version row 0: "version" must be semantic numeric version',
+    )
+
+  const actualVersion = [Number(match[1]), Number(match[2]), Number(match[3])]
+
+  if (actualVersion.some((part) => !Number.isSafeInteger(part)))
+    throw new InvariantError(
+      'Malformed SQLite sqlite_version row 0: version components must be safe integers',
+    )
+
+  return { actualVersion, version }
+}
+
+function readSqliteVersionEvidence(versionRows: unknown[]) {
+  try {
+    const decoded = decodeSqliteVersion(versionRows)
+    return {
+      version: decoded.version,
+      versionLimited:
+        decoded.actualVersion[0] < 3 ||
+        (decoded.actualVersion[0] === 3 && decoded.actualVersion[1] < 37),
+      versionError: undefined as string | undefined,
+    }
+  } catch (error) {
+    if (!(error instanceof InvariantError)) throw error
+
+    return { version: 'unknown', versionLimited: false, versionError: error.message }
+  }
 }
 
 /** Reads the version and resolves the supported catalog request context. */
@@ -989,51 +1080,38 @@ async function readCatalogContext(executor: CatalogExecutor, request: CatalogReq
   }
 }
 
-function readSqliteVersionEvidence(versionRows: unknown[]) {
-  try {
-    const decoded = decodeSqliteVersion(versionRows)
-    return {
-      version: decoded.version,
-      versionLimited:
-        decoded.actualVersion[0] < 3 ||
-        (decoded.actualVersion[0] === 3 && decoded.actualVersion[1] < 37),
-      versionError: undefined as string | undefined,
-    }
-  } catch (error) {
-    if (!(error instanceof InvariantError)) throw error
-
-    return { version: 'unknown', versionLimited: false, versionError: error.message }
-  }
-}
-
 /**
- * Validates the server version required to interpret native catalog evidence.
+ * Validates attached database aliases and reports external namespaces.
  *
- * @param versionRows - Native server-version observations supplied by the fixture.
+ * @param dbRows - Native database-list observations before validation.
  *
- * @returns The validated native SQLite version used to select catalog capabilities.
+ * @returns Validated database aliases and explicit external-namespace evidence.
  */
-function decodeSqliteVersion(versionRows: unknown[]) {
-  if (versionRows.length !== 1)
-    throw new InvariantError('SQLite sqlite_version() must return exactly one row')
+function decodeSqliteDatabases(dbRows: unknown[]) {
+  const databases = stableRows(dbRows).map((value, index) => {
+    const row = rowAt(value, 'database_list', index)
+    return {
+      seq: integerAt(row, 'seq', 'database_list', index),
+      name: stringAt(row, 'name', 'database_list', index),
+      file: nullableStringAt(row, 'file', 'database_list', index),
+    }
+  })
 
-  const versionRow = rowAt(versionRows[0], 'sqlite_version', 0)
-  const version = stringAt(versionRow, 'version', 'sqlite_version', 0)
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)
+  if (new Set(databases.map((entry) => entry.seq)).size !== databases.length)
+    throw new InvariantError('SQLite database_list sequence values must be unique')
 
-  if (!match)
+  if (
+    new Set(databases.map((entry) => asciiFoldSqliteIdentifier(entry.name))).size !==
+    databases.length
+  )
+    throw new InvariantError('SQLite database_list aliases must be unique')
+
+  if (databases.filter((entry) => entry.name === 'main').length !== 1)
     throw new InvariantError(
-      'Malformed SQLite sqlite_version row 0: "version" must be semantic numeric version',
+      'SQLite database_list must contain exactly one main database',
     )
 
-  const actualVersion = [Number(match[1]), Number(match[2]), Number(match[3])]
-
-  if (actualVersion.some((part) => !Number.isSafeInteger(part)))
-    throw new InvariantError(
-      'Malformed SQLite sqlite_version row 0: version components must be safe integers',
-    )
-
-  return { actualVersion, version }
+  return databases
 }
 
 /** Reads database aliases and diagnoses attached and temporary namespaces. */
@@ -1076,38 +1154,96 @@ async function readDatabaseContext(executor: CatalogExecutor) {
   return { databases, databaseAliases, temporaryDatabase, attached, diagnostics }
 }
 
-/**
- * Validates attached database aliases and reports external namespaces.
- *
- * @param dbRows - Native database-list observations before validation.
- *
- * @returns Validated database aliases and explicit external-namespace evidence.
- */
-function decodeSqliteDatabases(dbRows: unknown[]) {
-  const databases = stableRows(dbRows).map((value, index) => {
-    const row = rowAt(value, 'database_list', index)
-    return {
-      seq: integerAt(row, 'seq', 'database_list', index),
-      name: stringAt(row, 'name', 'database_list', index),
-      file: nullableStringAt(row, 'file', 'database_list', index),
-    }
-  })
+/** Keeps a malformed successful native row local to its relation. */
+function decodeNativeRowObservation<T>(
+  table: string,
+  errors: Map<string, string>,
+  decode: () => T,
+): T | undefined {
+  try {
+    return decode()
+  } catch (error) {
+    if (!(error instanceof InvariantError)) throw error
+    if (!errors.has(table)) errors.set(table, error.message)
 
-  if (new Set(databases.map((entry) => entry.seq)).size !== databases.length)
-    throw new InvariantError('SQLite database_list sequence values must be unique')
+    return undefined
+  }
+}
 
-  if (
-    new Set(databases.map((entry) => asciiFoldSqliteIdentifier(entry.name))).size !==
-    databases.length
+/** Routes each index batch back to its observed table and retains local decoding failures. */
+async function readIndexMemberEvidence(
+  executor: CatalogExecutor,
+  indexLists: Map<string, IndexListRow[]>,
+  indexInfos: Map<string, IndexInfoRow[]>,
+  errors: Map<string, string>,
+) {
+  const memberErrors = new Map<string, string>()
+  const members = await readBatchedTableMetadata(
+    executor,
+    'indexMembers',
+    [
+      ...new Set(
+        [...indexLists.values()].flatMap((indexes) => indexes.map((index) => index.name)),
+      ),
+    ],
+    memberErrors,
   )
-    throw new InvariantError('SQLite database_list aliases must be unique')
 
-  if (databases.filter((entry) => entry.name === 'main').length !== 1)
-    throw new InvariantError(
-      'SQLite database_list must contain exactly one main database',
+  const targets = [...indexLists].flatMap(([table, indexes]) =>
+    indexes.map((index) => ({ table, index })),
+  )
+
+  for (const { table, index } of targets) {
+    const error = memberErrors.get(index.name)
+
+    if (error !== undefined && !errors.has(table)) errors.set(table, error)
+
+    const decoded = decodeNativeRowObservation(table, errors, () =>
+      decodeIndexInfoRows(members.get(index.name) ?? [], table, index.name),
     )
 
-  return databases
+    if (decoded) indexInfos.set(`${table}\0${index.name}`, decoded)
+  }
+}
+
+/**
+ * Decodes one table's inventories in their original order.
+ *
+ * @param xinfo - Native table-column observations indexed by table name.
+ * @param row - Current native catalog row, insert row, or result object.
+ * @param indexLists - Native index-list observations indexed by owning table.
+ * @param foreignKeys - Observed foreign keys or native composite-key rows to decode.
+ * @param errors - First recognized acquisition failure for each relation.
+ * @param raw - Batched native inventories awaiting relation-specific field validation.
+ */
+function readSqliteTableEvidence(
+  xinfo: Map<string, XInfoRow[]>,
+  row: TableRow,
+  indexLists: Map<string, IndexListRow[]>,
+  foreignKeys: Map<string, ForeignKeyRow[]>,
+  errors: Map<string, string>,
+  raw: Awaited<ReturnType<typeof readInitialTableMetadata>>,
+) {
+  const columns = raw.columns.get(row.name) ?? []
+  const decodedColumns = decodeNativeRowObservation(row.name, errors, () =>
+    decodeXInfoRows(columns, row.name),
+  )
+
+  if (decodedColumns) xinfo.set(row.name, decodedColumns)
+
+  const indexes = raw.indexes.get(row.name) ?? []
+  const decodedIndexes = decodeNativeRowObservation(row.name, errors, () =>
+    decodeIndexListRows(indexes, row.name),
+  )
+
+  if (decodedIndexes) indexLists.set(row.name, decodedIndexes)
+
+  const keys = raw.foreignKeys.get(row.name) ?? []
+  const decodedKeys = decodeNativeRowObservation(row.name, errors, () =>
+    decodeForeignKeyRows(keys, row.name),
+  )
+
+  if (decodedKeys) foreignKeys.set(row.name, decodedKeys)
 }
 
 /** Acquires batched inventories while retaining per-table decoding decisions. */
@@ -1152,165 +1288,6 @@ async function readTableEvidence(
   }
 
   return { xinfo, indexLists, indexInfos, foreignKeys, reservationIndexLists, errors }
-}
-
-/** Routes each index batch back to its observed table and retains local decoding failures. */
-async function readIndexMemberEvidence(
-  executor: CatalogExecutor,
-  indexLists: Map<string, IndexListRow[]>,
-  indexInfos: Map<string, IndexInfoRow[]>,
-  errors: Map<string, string>,
-) {
-  const memberErrors = new Map<string, string>()
-  const members = await readBatchedTableMetadata(
-    executor,
-    'indexMembers',
-    [
-      ...new Set(
-        [...indexLists.values()].flatMap((indexes) => indexes.map((index) => index.name)),
-      ),
-    ],
-    memberErrors,
-  )
-
-  const targets = [...indexLists].flatMap(([table, indexes]) =>
-    indexes.map((index) => ({ table, index })),
-  )
-
-  for (const { table, index } of targets) {
-    const error = memberErrors.get(index.name)
-
-    if (error !== undefined && !errors.has(table)) errors.set(table, error)
-
-    const decoded = decodeNativeRowObservation(table, errors, () =>
-      decodeIndexInfoRows(members.get(index.name) ?? [], table, index.name),
-    )
-
-    if (decoded) indexInfos.set(`${table}\0${index.name}`, decoded)
-  }
-}
-
-/** Keeps an owned proof failure local to its relation. */
-function decodeTableObservation<T>(
-  table: string,
-  errors: Map<string, string>,
-  decode: () => T,
-): T | undefined {
-  try {
-    return decode()
-  } catch (error) {
-    if (!(error instanceof SqliteTableMetadataError)) throw error
-    if (!errors.has(table)) errors.set(table, error.message)
-
-    return undefined
-  }
-}
-
-/** Keeps a malformed successful native row local to its relation. */
-function decodeNativeRowObservation<T>(
-  table: string,
-  errors: Map<string, string>,
-  decode: () => T,
-): T | undefined {
-  try {
-    return decode()
-  } catch (error) {
-    if (!(error instanceof InvariantError)) throw error
-    if (!errors.has(table)) errors.set(table, error.message)
-
-    return undefined
-  }
-}
-
-/**
- * Decodes one table's inventories in their original order.
- *
- * @param xinfo - Native table-column observations indexed by table name.
- * @param row - Current native catalog row, insert row, or result object.
- * @param indexLists - Native index-list observations indexed by owning table.
- * @param foreignKeys - Observed foreign keys or native composite-key rows to decode.
- * @param errors - First recognized acquisition failure for each relation.
- * @param raw - Batched native inventories awaiting relation-specific field validation.
- */
-function readSqliteTableEvidence(
-  xinfo: Map<string, XInfoRow[]>,
-  row: TableRow,
-  indexLists: Map<string, IndexListRow[]>,
-  foreignKeys: Map<string, ForeignKeyRow[]>,
-  errors: Map<string, string>,
-  raw: Awaited<ReturnType<typeof readInitialTableMetadata>>,
-) {
-  const columns = raw.columns.get(row.name) ?? []
-  const decodedColumns = decodeNativeRowObservation(row.name, errors, () =>
-    decodeXInfoRows(columns, row.name),
-  )
-
-  if (decodedColumns) xinfo.set(row.name, decodedColumns)
-
-  const indexes = raw.indexes.get(row.name) ?? []
-  const decodedIndexes = decodeNativeRowObservation(row.name, errors, () =>
-    decodeIndexListRows(indexes, row.name),
-  )
-
-  if (decodedIndexes) indexLists.set(row.name, decodedIndexes)
-
-  const keys = raw.foreignKeys.get(row.name) ?? []
-  const decodedKeys = decodeNativeRowObservation(row.name, errors, () =>
-    decodeForeignKeyRows(keys, row.name),
-  )
-
-  if (decodedKeys) foreignKeys.set(row.name, decodedKeys)
-}
-
-/** Rejects changed catalog observations before building a snapshot. */
-async function assertCatalogUnchanged(input: SqliteCatalogConsistency): Promise<void> {
-  const {
-    executor,
-    databases,
-    tableRows,
-    schemaRows,
-    scopeRows,
-    resolvedRequest,
-    identities,
-    evidence,
-  } = input
-
-  const { xinfo, indexLists, indexInfos, foreignKeys, reservationIndexLists, errors } =
-    evidence
-
-  /**
-   * Keeps table observations covered by the resolved catalog request.
-   *
-   * @param rows - Ordered native observations or result rows to process.
-   *
-   * @returns Native rows within the requested canonical namespace scope.
-   */
-  const scopedRows = (rows: readonly TableRow[]) =>
-    scopedSqliteCatalogRows(rows, resolvedRequest, identities)
-
-  /** Rejects native catalog observations that changed between reads. */
-  const assertSame = assertSameCatalogObservation
-
-  await assertSqliteInventoryUnchanged(
-    assertSame,
-    databases,
-    executor,
-    scopedRows,
-    tableRows,
-    schemaRows,
-    reservationIndexLists,
-  )
-
-  await assertSqliteTableEvidenceUnchanged(
-    scopeRows,
-    executor,
-    assertSame,
-    xinfo,
-    indexLists,
-    foreignKeys,
-    indexInfos,
-    errors,
-  )
 }
 
 /**
@@ -1418,6 +1395,101 @@ async function assertSqliteTableEvidenceUnchanged(
   }
 }
 
+/** Compares fresh decoded scalar-field rows as multisets, including duplicate rows. */
+function assertSameCatalogObservation(
+  label: string,
+  first: readonly Readonly<Record<string, string | number | null>>[] | undefined,
+  second: readonly Readonly<Record<string, string | number | null>>[] | undefined,
+): void {
+  // Decoders construct each row kind with fixed field order before this boundary.
+  const initial = first?.map((row) => JSON.stringify(row)).sort(compare)
+  const final = second?.map((row) => JSON.stringify(row)).sort(compare)
+
+  if (
+    initial?.length !== final?.length ||
+    initial?.some((row, index) => row !== final?.[index])
+  )
+    throw new InvariantError(
+      `SQLite catalog changed during introspection: ${label} observations differ`,
+    )
+}
+
+/**
+ * Keeps native main-database tables covered by the resolved ownership request.
+ *
+ * @param rows - Native table-list observations from either catalog read.
+ * @param resolvedRequest - Canonical relation and namespace ownership scope.
+ * @param identities - SQLite identity operations under the native namespace context.
+ *
+ * @returns Requested main-database rows in their observed order.
+ */
+function scopedSqliteCatalogRows(
+  rows: readonly TableRow[],
+  resolvedRequest: ResolvedCatalogRequest,
+  identities: CanonicalRelationIdentityModule,
+): TableRow[] {
+  return rows.filter(
+    (row) =>
+      row.schema === 'main' &&
+      relationRequested(
+        identities.resolve(relationInput('main', row.name)),
+        resolvedRequest,
+        identities,
+      ),
+  )
+}
+
+/** Rejects changed catalog observations before building a snapshot. */
+async function assertCatalogUnchanged(input: SqliteCatalogConsistency): Promise<void> {
+  const {
+    executor,
+    databases,
+    tableRows,
+    schemaRows,
+    scopeRows,
+    resolvedRequest,
+    identities,
+    evidence,
+  } = input
+
+  const { xinfo, indexLists, indexInfos, foreignKeys, reservationIndexLists, errors } =
+    evidence
+
+  /**
+   * Keeps table observations covered by the resolved catalog request.
+   *
+   * @param rows - Ordered native observations or result rows to process.
+   *
+   * @returns Native rows within the requested canonical namespace scope.
+   */
+  const scopedRows = (rows: readonly TableRow[]) =>
+    scopedSqliteCatalogRows(rows, resolvedRequest, identities)
+
+  /** Rejects native catalog observations that changed between reads. */
+  const assertSame = assertSameCatalogObservation
+
+  await assertSqliteInventoryUnchanged(
+    assertSame,
+    databases,
+    executor,
+    scopedRows,
+    tableRows,
+    schemaRows,
+    reservationIndexLists,
+  )
+
+  await assertSqliteTableEvidenceUnchanged(
+    scopeRows,
+    executor,
+    assertSame,
+    xinfo,
+    indexLists,
+    foreignKeys,
+    indexInfos,
+    errors,
+  )
+}
+
 /** Validates native relation evidence and resolves its catalog kind. */
 function versionLimitedCatalog(
   context: Awaited<ReturnType<typeof readCatalogContext>>,
@@ -1449,6 +1521,20 @@ function versionLimitedCatalog(
         message: `SQLite catalog introspection requires version 3.37.0; observed ${version}`,
       },
     ],
+  }
+}
+
+/** Reports the native catalog capabilities of a supported SQLite version. */
+function catalogCapabilities(): CatalogSnapshot['capabilities'] {
+  return {
+    namespaces: { state: 'supported', fidelity: 'native' },
+    relationOwner: {
+      state: 'unsupported',
+      by: 'engine',
+      reason: 'SQLite has no relation owner',
+    },
+    identity: { state: 'supported', fidelity: 'native' },
+    richObjects: { state: 'supported', fidelity: 'opaque' },
   }
 }
 
@@ -1500,143 +1586,6 @@ function validateTableList(
   }
 }
 
-/** Reports the native catalog capabilities of a supported SQLite version. */
-function catalogCapabilities(): CatalogSnapshot['capabilities'] {
-  return {
-    namespaces: { state: 'supported', fidelity: 'native' },
-    relationOwner: {
-      state: 'unsupported',
-      by: 'engine',
-      reason: 'SQLite has no relation owner',
-    },
-    identity: { state: 'supported', fidelity: 'native' },
-    richObjects: { state: 'supported', fidelity: 'opaque' },
-  }
-}
-
-/** Production SQLite evidence-bearing catalog introspector. */
-async function introspectSqliteCatalog(
-  executor: CatalogExecutor,
-  request: CatalogRequest,
-): Promise<CatalogSnapshot> {
-  const queryErrors = new Set<unknown>()
-  const trackedExecutor = trackSqliteExecutorErrors(executor, queryErrors)
-  const snapshot = await readSqliteCatalog(trackedExecutor, request, queryErrors)
-
-  const observeDependencies =
-    typeof request.observeRenameDependencies === 'function'
-      ? request.observeRenameDependencies(snapshot)
-      : request.observeRenameDependencies
-
-  return observeDependencies
-    ? observeSqliteRenameDependencies(executor, snapshot)
-    : snapshot
-}
-
-/** Reads the requested catalog while retaining acquisition failures by identity. */
-async function readSqliteCatalog(
-  trackedExecutor: CatalogExecutor,
-  request: CatalogRequest,
-  queryErrors: Set<unknown>,
-): Promise<CatalogSnapshot> {
-  const context = await readCatalogContext(trackedExecutor, request)
-
-  if (context.versionError) return invalidSqliteCatalog(context, context.versionError)
-  if (context.versionLimited) return versionLimitedCatalog(context)
-
-  let inventory: Awaited<ReturnType<typeof readSqliteInventory>>
-  try {
-    inventory = await readSqliteInventory(trackedExecutor, context.identities)
-  } catch (error) {
-    if (!(error instanceof InvariantError) || queryErrors.has(error)) throw error
-
-    return invalidSqliteCatalog(context, error.message)
-  }
-
-  let evidence: Awaited<ReturnType<typeof prepareSqliteCatalogEvidence>>
-  try {
-    evidence = await prepareSqliteCatalogEvidence(trackedExecutor, context, inventory)
-  } catch (error) {
-    if (!(error instanceof SqliteTableMetadataError) || queryErrors.has(error))
-      throw error
-
-    return invalidSqliteCatalog(context, error.message)
-  }
-
-  let reservations: ReturnType<typeof collectNameReservations>
-  try {
-    reservations = await collectConsistentNameReservations(
-      {
-        ...context,
-        ...inventory,
-        ...evidence,
-        executor: trackedExecutor,
-        evidence: {
-          ...evidence.tableEvidence,
-          errors: evidence.proof.acquisitionErrors,
-        },
-      },
-      inventory.mainTables,
-      inventory.hasExternalNamespace,
-    )
-  } catch (error) {
-    if (
-      queryErrors.has(error) ||
-      (!(error instanceof SqliteTableMetadataError) && !(error instanceof InvariantError))
-    )
-      throw error
-
-    return invalidSqliteCatalog(context, error.message)
-  }
-
-  return buildSqliteSnapshot({ ...context, ...inventory, ...evidence, reservations })
-}
-
-/** Observes main dependencies without extending the requested migration ownership. */
-async function observeSqliteRenameDependencies(
-  executor: CatalogExecutor,
-  snapshot: CatalogSnapshot,
-): Promise<CatalogSnapshot> {
-  const dependency = await introspectSqliteCatalog(executor, {
-    relations: [],
-    absentRelations: [],
-    completeNamespaces: [mainNamespace],
-  })
-
-  return {
-    ...snapshot,
-    renameDependencies: {
-      items: dependency.namespaces.items.flatMap(
-        (namespace) => namespace.relations.items,
-      ),
-      coverage:
-        dependency.namespaces.coverage.state === 'complete' &&
-        dependency.namespaces.items.every(
-          (namespace) => namespace.relations.coverage.state === 'complete',
-        )
-          ? complete
-          : unknown('Incomplete SQLite rename dependency coverage'),
-    },
-  }
-}
-
-/** Records executor rejections so acquisition guards preserve their identity. */
-function trackSqliteExecutorErrors(
-  executor: CatalogExecutor,
-  queryErrors: Set<unknown>,
-): CatalogExecutor {
-  return {
-    async execute(query) {
-      try {
-        return await executor.execute(query)
-      } catch (error) {
-        queryErrors.add(error)
-        throw error
-      }
-    },
-  }
-}
-
 /** Confirms the catalog is stable before proving global name reservations. */
 async function collectConsistentNameReservations(
   consistency: SqliteCatalogConsistency,
@@ -1653,6 +1602,100 @@ async function collectConsistentNameReservations(
     hasExternalNamespace,
     consistency.reserveHistory,
   )
+}
+
+/** Applies observed dependencies after local table proof. */
+function applyExternalSqliteRestrictions(
+  relation: CatalogRelation,
+  input: SqliteNamespaceAssembly,
+): CatalogRelation {
+  const opaque =
+    relation.table.state === 'present'
+      ? [...relation.table.value.opaqueObjects.items]
+      : []
+
+  const managed = collectSqliteDependencyEvidence(
+    input.hasExternalNamespace,
+    relation.management === 'managed',
+    opaque,
+    [...input.viewObjects, ...input.triggerObjects],
+  )
+
+  if (relation.table.state !== 'present')
+    return { ...relation, management: managed ? 'managed' : 'unmanaged' }
+
+  return {
+    ...relation,
+    management: managed ? 'managed' : 'unmanaged',
+    table: present({
+      ...relation.table.value,
+      opaqueObjects: {
+        items: opaque.sort(compareSqliteOpaque),
+        coverage: input.hasExternalNamespace
+          ? {
+              state: 'partial',
+              remainder: unknown(
+                'Attached and temporary SQLite opaque dependencies are not fully observable',
+              ),
+            }
+          : complete,
+      },
+    }),
+  }
+}
+
+/**
+ * Builds the main namespace with relation evidence and requested coverage.
+ *
+ * @param input - Sqlite namespace assembly inputs and shared accumulators.
+ *
+ * @returns The main namespace with relation evidence and requested coverage.
+ */
+function buildMainCatalogNamespace(input: SqliteNamespaceAssembly) {
+  const { identities, completeMain, proof } = input
+  const relations = proof.relations.map((relation) =>
+    proof.errors.has(relation.identity.relation.spelling)
+      ? relation
+      : applyExternalSqliteRestrictions(relation, input),
+  )
+
+  const namespace: CatalogNamespace = {
+    identity: identities.resolveNamespace(mainNamespace),
+    owner: unsupportedByEngine('SQLite has no namespace owner'),
+    relations: {
+      items: relations,
+      coverage:
+        proof.errors.size > 0
+          ? {
+              state: 'partial',
+              remainder: unknown('SQLite relation metadata is invalid'),
+            }
+          : completeMain
+            ? complete
+            : {
+                state: 'partial',
+                remainder: unmanaged(
+                  'Relations outside the requested catalog scope are unmanaged',
+                ),
+              },
+    },
+  }
+
+  return { namespace, errors: proof.errors }
+}
+
+/** Reports a relation-associated metadata failure in the public catalog. */
+function appendMetadataDiagnostic(
+  diagnostics: CatalogDiagnostic[],
+  identities: CanonicalRelationIdentityModule,
+  name: string,
+  reason: string,
+): void {
+  diagnostics.push({
+    code: 'catalog.sqlite.metadata',
+    message: reason,
+    target: identities.resolve(relationInput('main', name)),
+  })
 }
 
 /**
@@ -1732,100 +1775,6 @@ async function readTableInventory(
 }
 
 /**
- * Builds the main namespace with relation evidence and requested coverage.
- *
- * @param input - Sqlite namespace assembly inputs and shared accumulators.
- *
- * @returns The main namespace with relation evidence and requested coverage.
- */
-function buildMainCatalogNamespace(input: SqliteNamespaceAssembly) {
-  const { identities, completeMain, proof } = input
-  const relations = proof.relations.map((relation) =>
-    proof.errors.has(relation.identity.relation.spelling)
-      ? relation
-      : applyExternalSqliteRestrictions(relation, input),
-  )
-
-  const namespace: CatalogNamespace = {
-    identity: identities.resolveNamespace(mainNamespace),
-    owner: unsupportedByEngine('SQLite has no namespace owner'),
-    relations: {
-      items: relations,
-      coverage:
-        proof.errors.size > 0
-          ? {
-              state: 'partial',
-              remainder: unknown('SQLite relation metadata is invalid'),
-            }
-          : completeMain
-            ? complete
-            : {
-                state: 'partial',
-                remainder: unmanaged(
-                  'Relations outside the requested catalog scope are unmanaged',
-                ),
-              },
-    },
-  }
-
-  return { namespace, errors: proof.errors }
-}
-
-/** Applies observed dependencies after local table proof. */
-function applyExternalSqliteRestrictions(
-  relation: CatalogRelation,
-  input: SqliteNamespaceAssembly,
-): CatalogRelation {
-  const opaque =
-    relation.table.state === 'present'
-      ? [...relation.table.value.opaqueObjects.items]
-      : []
-
-  const managed = collectSqliteDependencyEvidence(
-    input.hasExternalNamespace,
-    relation.management === 'managed',
-    opaque,
-    [...input.viewObjects, ...input.triggerObjects],
-  )
-
-  if (relation.table.state !== 'present')
-    return { ...relation, management: managed ? 'managed' : 'unmanaged' }
-
-  return {
-    ...relation,
-    management: managed ? 'managed' : 'unmanaged',
-    table: present({
-      ...relation.table.value,
-      opaqueObjects: {
-        items: opaque.sort(compareSqliteOpaque),
-        coverage: input.hasExternalNamespace
-          ? {
-              state: 'partial',
-              remainder: unknown(
-                'Attached and temporary SQLite opaque dependencies are not fully observable',
-              ),
-            }
-          : complete,
-      },
-    }),
-  }
-}
-
-/** Reports a relation-associated metadata failure in the public catalog. */
-function appendMetadataDiagnostic(
-  diagnostics: CatalogDiagnostic[],
-  identities: CanonicalRelationIdentityModule,
-  name: string,
-  reason: string,
-): void {
-  diagnostics.push({
-    code: 'catalog.sqlite.metadata',
-    message: reason,
-    target: identities.resolve(relationInput('main', name)),
-  })
-}
-
-/**
  * Reports views, triggers, and external namespaces that limit migration authority.
  *
  * @param viewObjects - Native view observations used to verify dependency handling.
@@ -1880,46 +1829,6 @@ function appendDependencyDiagnostics(
       message: `SQLite ${asciiFoldSqliteIdentifier(row.schema) === 'temp' ? 'temporary' : 'attached'} relation ${JSON.stringify(row.name)} is observed but its schema dependencies are not managed`,
     })
   return hasExternalNamespace
-}
-
-/**
- * Combines primary-key, table SQL, and rowid evidence into portable key facts.
- *
- * @param row - Current native catalog row, insert row, or result object.
- * @param columns - Ordered column names, references, or observations used by this
- *   operation.
- * @param evidence - Validated native observations used to assemble portable catalog
- *   facts.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param schema - Native schema definition used to check table SQL and relation identity.
- * @param nativeDefinition - Present, absent, or unsupported evidence for the native SQL
- *   definition.
- * @param tableOpaque - Mutable opaque evidence attached to the current table.
- * @param decodedColumns - Portable columns accumulated in native ordinal order.
- * @param managed - Whether the evidence still supports complete table management.
- *
- * @returns Primary-key, table SQL, and rowid evidence into portable key facts.
- */
-type SqliteSnapshotAssembly = {
-  schemaRows: SchemaRow[]
-  scopeRows: TableRow[]
-  resolvedRequest: ResolvedCatalogRequest
-  identities: CanonicalRelationIdentityModule
-  tableEvidence: Awaited<ReturnType<typeof readTableEvidence>>
-  proof: ReturnType<typeof proveSqliteTables>
-  mainTables: TableRow[]
-  reservations: ReturnType<typeof collectNameReservations>
-  hasExternalNamespace: boolean
-  viewObjects: SchemaRow[]
-  triggerObjects: SchemaRow[]
-  completeMain: boolean
-  version: string
-  namespaceContext: { writableDefault: { role: 'database'; spelling: string }[] }
-  diagnostics: Readonly<{
-    code: string
-    message: string
-    target?: CanonicalRelationIdentity
-  }>[]
 }
 
 async function readSqliteInventory(
@@ -2057,6 +1966,170 @@ async function prepareSqliteCatalogEvidence(
   }
 }
 
+/** Reads the requested catalog while retaining acquisition failures by identity. */
+async function readSqliteCatalog(
+  trackedExecutor: CatalogExecutor,
+  request: CatalogRequest,
+  queryErrors: Set<unknown>,
+): Promise<CatalogSnapshot> {
+  const context = await readCatalogContext(trackedExecutor, request)
+
+  if (context.versionError) return invalidSqliteCatalog(context, context.versionError)
+  if (context.versionLimited) return versionLimitedCatalog(context)
+
+  let inventory: Awaited<ReturnType<typeof readSqliteInventory>>
+  try {
+    inventory = await readSqliteInventory(trackedExecutor, context.identities)
+  } catch (error) {
+    if (!(error instanceof InvariantError) || queryErrors.has(error)) throw error
+
+    return invalidSqliteCatalog(context, error.message)
+  }
+
+  let evidence: Awaited<ReturnType<typeof prepareSqliteCatalogEvidence>>
+  try {
+    evidence = await prepareSqliteCatalogEvidence(trackedExecutor, context, inventory)
+  } catch (error) {
+    if (!(error instanceof SqliteTableMetadataError) || queryErrors.has(error))
+      throw error
+
+    return invalidSqliteCatalog(context, error.message)
+  }
+
+  let reservations: ReturnType<typeof collectNameReservations>
+  try {
+    reservations = await collectConsistentNameReservations(
+      {
+        ...context,
+        ...inventory,
+        ...evidence,
+        executor: trackedExecutor,
+        evidence: {
+          ...evidence.tableEvidence,
+          errors: evidence.proof.acquisitionErrors,
+        },
+      },
+      inventory.mainTables,
+      inventory.hasExternalNamespace,
+    )
+  } catch (error) {
+    if (
+      queryErrors.has(error) ||
+      (!(error instanceof SqliteTableMetadataError) && !(error instanceof InvariantError))
+    )
+      throw error
+
+    return invalidSqliteCatalog(context, error.message)
+  }
+
+  return buildSqliteSnapshot({ ...context, ...inventory, ...evidence, reservations })
+}
+
+/** Observes main dependencies without extending the requested migration ownership. */
+async function observeSqliteRenameDependencies(
+  introspect: typeof introspectSqliteCatalog,
+  executor: CatalogExecutor,
+  snapshot: CatalogSnapshot,
+): Promise<CatalogSnapshot> {
+  const dependency = await introspect(executor, {
+    relations: [],
+    absentRelations: [],
+    completeNamespaces: [mainNamespace],
+  })
+
+  return {
+    ...snapshot,
+    renameDependencies: {
+      items: dependency.namespaces.items.flatMap(
+        (namespace) => namespace.relations.items,
+      ),
+      coverage:
+        dependency.namespaces.coverage.state === 'complete' &&
+        dependency.namespaces.items.every(
+          (namespace) => namespace.relations.coverage.state === 'complete',
+        )
+          ? complete
+          : unknown('Incomplete SQLite rename dependency coverage'),
+    },
+  }
+}
+
+/** Records executor rejections so acquisition guards preserve their identity. */
+function trackSqliteExecutorErrors(
+  executor: CatalogExecutor,
+  queryErrors: Set<unknown>,
+): CatalogExecutor {
+  return {
+    async execute(query) {
+      try {
+        return await executor.execute(query)
+      } catch (error) {
+        queryErrors.add(error)
+        throw error
+      }
+    },
+  }
+}
+
+/** Production SQLite evidence-bearing catalog introspector. */
+async function introspectSqliteCatalog(
+  executor: CatalogExecutor,
+  request: CatalogRequest,
+): Promise<CatalogSnapshot> {
+  const queryErrors = new Set<unknown>()
+  const trackedExecutor = trackSqliteExecutorErrors(executor, queryErrors)
+  const snapshot = await readSqliteCatalog(trackedExecutor, request, queryErrors)
+
+  const observeDependencies =
+    typeof request.observeRenameDependencies === 'function'
+      ? request.observeRenameDependencies(snapshot)
+      : request.observeRenameDependencies
+
+  return observeDependencies
+    ? observeSqliteRenameDependencies(introspectSqliteCatalog, executor, snapshot)
+    : snapshot
+}
+
+/**
+ * Combines primary-key, table SQL, and rowid evidence into portable key facts.
+ *
+ * @param row - Current native catalog row, insert row, or result object.
+ * @param columns - Ordered column names, references, or observations used by this
+ *   operation.
+ * @param evidence - Validated native observations used to assemble portable catalog
+ *   facts.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param schema - Native schema definition used to check table SQL and relation identity.
+ * @param nativeDefinition - Present, absent, or unsupported evidence for the native SQL
+ *   definition.
+ * @param tableOpaque - Mutable opaque evidence attached to the current table.
+ * @param decodedColumns - Portable columns accumulated in native ordinal order.
+ * @param managed - Whether the evidence still supports complete table management.
+ *
+ * @returns Primary-key, table SQL, and rowid evidence into portable key facts.
+ */
+type SqliteSnapshotAssembly = {
+  schemaRows: SchemaRow[]
+  scopeRows: TableRow[]
+  resolvedRequest: ResolvedCatalogRequest
+  identities: CanonicalRelationIdentityModule
+  tableEvidence: Awaited<ReturnType<typeof readTableEvidence>>
+  proof: ReturnType<typeof proveSqliteTables>
+  mainTables: TableRow[]
+  reservations: ReturnType<typeof collectNameReservations>
+  hasExternalNamespace: boolean
+  viewObjects: SchemaRow[]
+  triggerObjects: SchemaRow[]
+  completeMain: boolean
+  version: string
+  namespaceContext: { writableDefault: { role: 'database'; spelling: string }[] }
+  diagnostics: Readonly<{
+    code: string
+    message: string
+    target?: CanonicalRelationIdentity
+  }>[]
+}
+
 type SqliteNamespaceAssembly = {
   scopeRows: TableRow[]
   mainTables: TableRow[]
@@ -2081,78 +2154,6 @@ type SqliteCatalogConsistency = {
   resolvedRequest: ResolvedCatalogRequest
   identities: ReturnType<typeof sqliteIdentity.create>
   evidence: Awaited<ReturnType<typeof readTableEvidence>>
-}
-
-function assertSqliteSchemaRelation(
-  schemaRow: SchemaRow,
-  observedOwner: TableRow | undefined,
-  scopeIdentity: (name: string) => CanonicalRelationIdentity,
-) {
-  if (
-    (schemaRow.type === 'table' || schemaRow.type === 'view') &&
-    scopeIdentity(schemaRow.name).relation.comparisonKey !==
-      scopeIdentity(schemaRow.tbl_name).relation.comparisonKey
-  )
-    throw new SqliteTableMetadataError(
-      `SQLite sqlite_schema ${schemaRow.type} row ${JSON.stringify(schemaRow.name)} has mismatched tbl_name ${JSON.stringify(schemaRow.tbl_name)}`,
-    )
-
-  if (
-    (schemaRow.type === 'table' || schemaRow.type === 'view') &&
-    observedOwner === undefined
-  )
-    throw new SqliteTableMetadataError(
-      `SQLite sqlite_schema relation ${JSON.stringify(schemaRow.name)} is missing from table_list`,
-    )
-
-  if (schemaRow.type === 'index' && observedOwner === undefined)
-    throw new SqliteTableMetadataError(
-      `SQLite sqlite_schema index ${JSON.stringify(schemaRow.name)} references a missing table`,
-    )
-}
-
-/** Compares fresh decoded scalar-field rows as multisets, including duplicate rows. */
-function assertSameCatalogObservation(
-  label: string,
-  first: readonly Readonly<Record<string, string | number | null>>[] | undefined,
-  second: readonly Readonly<Record<string, string | number | null>>[] | undefined,
-): void {
-  // Decoders construct each row kind with fixed field order before this boundary.
-  const initial = first?.map((row) => JSON.stringify(row)).sort(compare)
-  const final = second?.map((row) => JSON.stringify(row)).sort(compare)
-
-  if (
-    initial?.length !== final?.length ||
-    initial?.some((row, index) => row !== final?.[index])
-  )
-    throw new InvariantError(
-      `SQLite catalog changed during introspection: ${label} observations differ`,
-    )
-}
-
-/**
- * Keeps native main-database tables covered by the resolved ownership request.
- *
- * @param rows - Native table-list observations from either catalog read.
- * @param resolvedRequest - Canonical relation and namespace ownership scope.
- * @param identities - SQLite identity operations under the native namespace context.
- *
- * @returns Requested main-database rows in their observed order.
- */
-function scopedSqliteCatalogRows(
-  rows: readonly TableRow[],
-  resolvedRequest: ResolvedCatalogRequest,
-  identities: CanonicalRelationIdentityModule,
-): TableRow[] {
-  return rows.filter(
-    (row) =>
-      row.schema === 'main' &&
-      relationRequested(
-        identities.resolve(relationInput('main', row.name)),
-        resolvedRequest,
-        identities,
-      ),
-  )
 }
 
 /** SQLite catalog observation. */

@@ -157,6 +157,36 @@ function usersCatalog(
   }
 }
 
+/** Creates the managed users catalog fixture used by the contract scenario. */
+function createManagedUsersCatalog(): CatalogSnapshot['tables'][number] {
+  return {
+    schema: 'public',
+    name: 'managed_users',
+    columns: structuredClone(managedCatalogData),
+    indexes: [
+      {
+        name: 'managed_users_status_idx',
+        columns: ['status'],
+        unique: false,
+        ...SUPPORTED_CATALOG_SEMANTICS,
+      },
+    ],
+    primaryKey: {
+      name: 'managed_users_pkey',
+      columns: ['id'],
+      ...SUPPORTED_CATALOG_SEMANTICS,
+    },
+    uniqueConstraints: [
+      {
+        name: 'managed_users_email_key',
+        columns: ['email'],
+        ...SUPPORTED_CATALOG_SEMANTICS,
+      },
+    ],
+    foreignKeys: [],
+  }
+}
+
 /** Builds managed catalog evidence for schema reconciliation checks. */
 function managedCatalog(): CatalogSnapshot {
   return {
@@ -412,6 +442,28 @@ describe('Migration reconciliation identities and constraint order', () => {
   })
 })
 
+/** Creates the dotted catalog fixture used by the contract scenario. */
+function createDottedCatalog(): CatalogSnapshot {
+  return {
+    namespaceContext: POSTGRES_NAMESPACE_CONTEXT,
+    ...emptyCatalogReservations(),
+    tables: [
+      {
+        schema: 'a.b',
+        name: 'c',
+        columns: [{ name: 'id', dataType: 'uuid', isNullable: false }],
+        primaryKey: catalogPrimaryKey('c'),
+      },
+      {
+        schema: 'a',
+        name: 'b.c',
+        columns: [{ name: 'id', dataType: 'uuid', isNullable: false }],
+        primaryKey: catalogPrimaryKey('b.c'),
+      },
+    ],
+  }
+}
+
 describe('Migration reconciliation identities and constraint order: matches dotted desired and catalog tuples without collisions', () => {
   it('should match dotted desired and catalog tuples without collisions', () => {
     const DottedSchema = defineTable(
@@ -495,6 +547,109 @@ describe('Migration reconciliation identities and constraint order: matches dott
     )
   })
 })
+
+/**
+ * Builds a fresh teams table handle for the schema scenario.
+ *
+ * @returns A fresh teams table handle for the schema scenario.
+ */
+function createTeamsTable() {
+  return defineTable(
+    'teams',
+    {
+      tenantId: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+      teamId: pipe(
+        string(),
+        column({ physicalType: { postgresql: 'uuid' }, unique: true }),
+      ),
+    },
+    {
+      primaryKey: ['tenantId', 'teamId'],
+      namespace: [{ role: 'schema', spelling: 'public' }],
+    },
+  )
+}
+
+/** Creates the memberships catalog fixture used by the contract scenario. */
+function createMembershipsCatalog(): CatalogSnapshot['tables'][number] {
+  return {
+    schema: 'public',
+    name: 'memberships',
+    columns: [
+      { name: 'secondaryEmail', dataType: 'text', isNullable: false },
+      { name: 'primaryTeamId', dataType: 'uuid', isNullable: false },
+      { name: 'id', dataType: 'uuid', isNullable: false },
+      { name: 'secondaryTeamId', dataType: 'uuid', isNullable: false },
+      { name: 'primaryEmail', dataType: 'text', isNullable: false },
+    ],
+    primaryKey: catalogPrimaryKey('memberships'),
+    uniqueConstraints: [
+      {
+        name: 'memberships_secondary_email_key',
+        columns: ['secondaryEmail'],
+        ...SUPPORTED_CATALOG_SEMANTICS,
+      },
+      {
+        name: 'memberships_primary_email_key',
+        columns: ['primaryEmail'],
+        ...SUPPORTED_CATALOG_SEMANTICS,
+      },
+    ],
+    foreignKeys: [
+      {
+        name: 'memberships_secondary_team_fkey',
+        columns: ['secondaryTeamId'],
+        referencedSchema: 'public',
+        referencedTable: 'teams',
+        referencedColumns: ['teamId'],
+        onDelete: 'no action',
+        onUpdate: 'no action',
+        ...SUPPORTED_CATALOG_SEMANTICS,
+      },
+      {
+        name: 'memberships_primary_team_fkey',
+        columns: ['primaryTeamId'],
+        referencedSchema: 'public',
+        referencedTable: 'teams',
+        referencedColumns: ['teamId'],
+        onDelete: 'no action',
+        onUpdate: 'no action',
+        ...SUPPORTED_CATALOG_SEMANTICS,
+      },
+    ],
+  }
+}
+
+/** Creates the ordering catalog fixture used by the contract scenario. */
+function createOrderingCatalog(): CatalogSnapshot {
+  return {
+    namespaceContext: POSTGRES_NAMESPACE_CONTEXT,
+    ...emptyCatalogReservations(),
+    tables: [
+      {
+        schema: 'public',
+        name: 'teams',
+        columns: [
+          { name: 'teamId', dataType: 'uuid', isNullable: false },
+          { name: 'tenantId', dataType: 'uuid', isNullable: false },
+        ],
+        primaryKey: {
+          name: 'teams_pkey',
+          columns: ['tenantId', 'teamId'],
+          ...SUPPORTED_CATALOG_SEMANTICS,
+        },
+        uniqueConstraints: [
+          {
+            name: 'teams_team_id_key',
+            columns: ['teamId'],
+            ...SUPPORTED_CATALOG_SEMANTICS,
+          },
+        ],
+      },
+      createMembershipsCatalog(),
+    ],
+  }
+}
 
 describe('Migration reconciliation constraint ordering', () => {
   it('should ignore non-semantic constraint order but preserves ordered key sequences', () => {
@@ -660,6 +815,64 @@ describe('Migration reconciliation diagnostics: uses fixed property order for is
     expect(error.message).toMatch(/primary key.*managed_users/i)
   })
 })
+
+/**
+ * Builds a fresh reversed table handle for the schema scenario.
+ *
+ * @returns A fresh reversed table handle for the schema scenario.
+ */
+function createReversedTable() {
+  return defineTable(
+    'ordered_settings',
+    {
+      zeta: pipe(
+        string(),
+        column({
+          physicalType: { postgresql: 'text' },
+          databaseDefault: { kind: 'literal', value: 'zeta' },
+        }),
+      ),
+      alpha: pipe(
+        string(),
+        column({
+          physicalType: { postgresql: 'text' },
+          databaseDefault: { kind: 'literal', value: 'alpha' },
+        }),
+      ),
+      id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+    },
+    { primaryKey: 'id' },
+  )
+}
+
+/**
+ * Builds a fresh forward table handle for the schema scenario.
+ *
+ * @returns A fresh forward table handle for the schema scenario.
+ */
+function createForwardTable() {
+  return defineTable(
+    'ordered_settings',
+    {
+      id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+      alpha: pipe(
+        string(),
+        column({
+          physicalType: { postgresql: 'text' },
+          databaseDefault: { kind: 'literal', value: 'alpha' },
+        }),
+      ),
+      zeta: pipe(
+        string(),
+        column({
+          physicalType: { postgresql: 'text' },
+          databaseDefault: { kind: 'literal', value: 'zeta' },
+        }),
+      ),
+    },
+    { primaryKey: 'id' },
+  )
+}
 
 describe('Migration reconciliation diagnostics: selects the same column issue across desired-property and catalog permutations', () => {
   it('should select the same column issue across desired-property and catalog permutations', () => {
@@ -878,219 +1091,6 @@ describe('Migration reconciliation invalid inputs and ownership: does not infer 
     expect(planMigration([Users], catalog, postgresDialect)).toEqual({ steps: [] })
   })
 })
-
-/** Creates the dotted catalog fixture used by the contract scenario. */
-function createDottedCatalog(): CatalogSnapshot {
-  return {
-    namespaceContext: POSTGRES_NAMESPACE_CONTEXT,
-    ...emptyCatalogReservations(),
-    tables: [
-      {
-        schema: 'a.b',
-        name: 'c',
-        columns: [{ name: 'id', dataType: 'uuid', isNullable: false }],
-        primaryKey: catalogPrimaryKey('c'),
-      },
-      {
-        schema: 'a',
-        name: 'b.c',
-        columns: [{ name: 'id', dataType: 'uuid', isNullable: false }],
-        primaryKey: catalogPrimaryKey('b.c'),
-      },
-    ],
-  }
-}
-
-/**
- * Builds a fresh reversed table handle for the schema scenario.
- *
- * @returns A fresh reversed table handle for the schema scenario.
- */
-function createReversedTable() {
-  return defineTable(
-    'ordered_settings',
-    {
-      zeta: pipe(
-        string(),
-        column({
-          physicalType: { postgresql: 'text' },
-          databaseDefault: { kind: 'literal', value: 'zeta' },
-        }),
-      ),
-      alpha: pipe(
-        string(),
-        column({
-          physicalType: { postgresql: 'text' },
-          databaseDefault: { kind: 'literal', value: 'alpha' },
-        }),
-      ),
-      id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-    },
-    { primaryKey: 'id' },
-  )
-}
-
-/**
- * Builds a fresh forward table handle for the schema scenario.
- *
- * @returns A fresh forward table handle for the schema scenario.
- */
-function createForwardTable() {
-  return defineTable(
-    'ordered_settings',
-    {
-      id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-      alpha: pipe(
-        string(),
-        column({
-          physicalType: { postgresql: 'text' },
-          databaseDefault: { kind: 'literal', value: 'alpha' },
-        }),
-      ),
-      zeta: pipe(
-        string(),
-        column({
-          physicalType: { postgresql: 'text' },
-          databaseDefault: { kind: 'literal', value: 'zeta' },
-        }),
-      ),
-    },
-    { primaryKey: 'id' },
-  )
-}
-
-/**
- * Builds a fresh teams table handle for the schema scenario.
- *
- * @returns A fresh teams table handle for the schema scenario.
- */
-function createTeamsTable() {
-  return defineTable(
-    'teams',
-    {
-      tenantId: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-      teamId: pipe(
-        string(),
-        column({ physicalType: { postgresql: 'uuid' }, unique: true }),
-      ),
-    },
-    {
-      primaryKey: ['tenantId', 'teamId'],
-      namespace: [{ role: 'schema', spelling: 'public' }],
-    },
-  )
-}
-
-/** Creates the ordering catalog fixture used by the contract scenario. */
-function createOrderingCatalog(): CatalogSnapshot {
-  return {
-    namespaceContext: POSTGRES_NAMESPACE_CONTEXT,
-    ...emptyCatalogReservations(),
-    tables: [
-      {
-        schema: 'public',
-        name: 'teams',
-        columns: [
-          { name: 'teamId', dataType: 'uuid', isNullable: false },
-          { name: 'tenantId', dataType: 'uuid', isNullable: false },
-        ],
-        primaryKey: {
-          name: 'teams_pkey',
-          columns: ['tenantId', 'teamId'],
-          ...SUPPORTED_CATALOG_SEMANTICS,
-        },
-        uniqueConstraints: [
-          {
-            name: 'teams_team_id_key',
-            columns: ['teamId'],
-            ...SUPPORTED_CATALOG_SEMANTICS,
-          },
-        ],
-      },
-      createMembershipsCatalog(),
-    ],
-  }
-}
-
-/** Creates the managed users catalog fixture used by the contract scenario. */
-function createManagedUsersCatalog(): CatalogSnapshot['tables'][number] {
-  return {
-    schema: 'public',
-    name: 'managed_users',
-    columns: structuredClone(managedCatalogData),
-    indexes: [
-      {
-        name: 'managed_users_status_idx',
-        columns: ['status'],
-        unique: false,
-        ...SUPPORTED_CATALOG_SEMANTICS,
-      },
-    ],
-    primaryKey: {
-      name: 'managed_users_pkey',
-      columns: ['id'],
-      ...SUPPORTED_CATALOG_SEMANTICS,
-    },
-    uniqueConstraints: [
-      {
-        name: 'managed_users_email_key',
-        columns: ['email'],
-        ...SUPPORTED_CATALOG_SEMANTICS,
-      },
-    ],
-    foreignKeys: [],
-  }
-}
-
-/** Creates the memberships catalog fixture used by the contract scenario. */
-function createMembershipsCatalog(): CatalogSnapshot['tables'][number] {
-  return {
-    schema: 'public',
-    name: 'memberships',
-    columns: [
-      { name: 'secondaryEmail', dataType: 'text', isNullable: false },
-      { name: 'primaryTeamId', dataType: 'uuid', isNullable: false },
-      { name: 'id', dataType: 'uuid', isNullable: false },
-      { name: 'secondaryTeamId', dataType: 'uuid', isNullable: false },
-      { name: 'primaryEmail', dataType: 'text', isNullable: false },
-    ],
-    primaryKey: catalogPrimaryKey('memberships'),
-    uniqueConstraints: [
-      {
-        name: 'memberships_secondary_email_key',
-        columns: ['secondaryEmail'],
-        ...SUPPORTED_CATALOG_SEMANTICS,
-      },
-      {
-        name: 'memberships_primary_email_key',
-        columns: ['primaryEmail'],
-        ...SUPPORTED_CATALOG_SEMANTICS,
-      },
-    ],
-    foreignKeys: [
-      {
-        name: 'memberships_secondary_team_fkey',
-        columns: ['secondaryTeamId'],
-        referencedSchema: 'public',
-        referencedTable: 'teams',
-        referencedColumns: ['teamId'],
-        onDelete: 'no action',
-        onUpdate: 'no action',
-        ...SUPPORTED_CATALOG_SEMANTICS,
-      },
-      {
-        name: 'memberships_primary_team_fkey',
-        columns: ['primaryTeamId'],
-        referencedSchema: 'public',
-        referencedTable: 'teams',
-        referencedColumns: ['teamId'],
-        onDelete: 'no action',
-        onUpdate: 'no action',
-        ...SUPPORTED_CATALOG_SEMANTICS,
-      },
-    ],
-  }
-}
 
 describe('ranked identifier failures', () => {
   it('should select an earlier reconciliation issue in either desired and catalog order', () => {
@@ -1405,32 +1405,6 @@ it('should rank identifiers reachable through namespace ownership', () => {
   ).toThrow(/accounts.*default|default.*accounts/i)
 })
 
-it.each(['explicit', 'generated'])(
-  'should use canonical member order for %s index name failures',
-  (origin) => {
-    const name = 'Z'.repeat(64)
-    const Accounts = defineTable(
-      'accounts',
-      { id: string(), aaa: string() },
-      {
-        primaryKey: 'id',
-        indexes: [{ columns: ['id'], ...(origin === 'explicit' ? { name } : {}) }],
-      },
-    )
-
-    const dialect = foldingIdentifierDialect(name)
-    const catalog = invalidIdentifierCatalog('desired column')
-    catalog.tables[0].columns = [
-      { name: 'id', dataType: 'text', isNullable: false },
-      { name: 'aaa', dataType: 'text', isNullable: false, defaultExpression: "'old'" },
-    ]
-
-    expect(identifierError([Accounts], catalog, dialect).message).toMatch(
-      /default.*aaa|aaa.*default/i,
-    )
-  },
-)
-
 function foldingIdentifierDialect(generatedName: string) {
   return {
     ...postgresDialect,
@@ -1457,3 +1431,29 @@ function foldingIdentifierDialect(generatedName: string) {
     },
   }
 }
+
+it.each(['explicit', 'generated'])(
+  'should use canonical member order for %s index name failures',
+  (origin) => {
+    const name = 'Z'.repeat(64)
+    const Accounts = defineTable(
+      'accounts',
+      { id: string(), aaa: string() },
+      {
+        primaryKey: 'id',
+        indexes: [{ columns: ['id'], ...(origin === 'explicit' ? { name } : {}) }],
+      },
+    )
+
+    const dialect = foldingIdentifierDialect(name)
+    const catalog = invalidIdentifierCatalog('desired column')
+    catalog.tables[0].columns = [
+      { name: 'id', dataType: 'text', isNullable: false },
+      { name: 'aaa', dataType: 'text', isNullable: false, defaultExpression: "'old'" },
+    ]
+
+    expect(identifierError([Accounts], catalog, dialect).message).toMatch(
+      /default.*aaa|aaa.*default/i,
+    )
+  },
+)

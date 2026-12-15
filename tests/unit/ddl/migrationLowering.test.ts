@@ -482,6 +482,39 @@ const rejectsAMismatchedCaseBeforePhysicalStepCompilationCases1 = [
   },
 ] as const
 
+/**
+ * Builds a step whose physical-type getter detects compilation after a profile mismatch.
+ *
+ * @param planned - Migration Plan with its resolved Semantic Profile and desired-schema
+ *   registrations.
+ * @param compilation - Spy recording whether physical compilation occurred.
+ *
+ * @returns A step whose physical-type getter detects compilation after a profile
+ *   mismatch.
+ */
+function createGuardedMigrationStep(planned: PlannedMigration, compilation: () => never) {
+  const relation = planned.identities.resolve({ relation: 'users' })
+  const guardedStep = {
+    kind: 'add_column' as const,
+    target: {
+      kind: 'column' as const,
+      relation,
+      column: planned.identities.member('column', 'guarded_column'),
+    },
+    /**
+     * Records physical-type access to detect compilation before semantic-profile
+     * validation.
+     */
+    get dataType(): string {
+      compilation()
+      return 'text'
+    },
+    notNull: false,
+  }
+
+  return guardedStep
+}
+
 describe('PostgreSQL whole-plan validation: rejects a mismatched $field before physical step compilation', () => {
   it.each(rejectsAMismatchedCaseBeforePhysicalStepCompilationCases1)(
     'should reject a mismatched $field before physical step compilation',
@@ -565,6 +598,18 @@ describe('PostgreSQL whole-plan validation: accepts equivalent spellings of one 
   })
 })
 
+/** Checks malformed plan issues in the current test scenario. */
+function assertMalformedPlanIssues(
+  result: MigrationLoweringResult,
+  malformed: PlannedMigration,
+) {
+  expect(result).toEqual(
+    structuredClone(assertReturnsEveryDeterministicIssueAndNoPartialProgramForData),
+  )
+
+  expect(postgresDialect.migration.lower(malformed, expectedProfile)).toEqual(result)
+}
+
 describe('PostgreSQL lowering dependencies and malformed steps', () => {
   it('should return every deterministic issue and no partial program for malformed steps', () => {
     const planned = plan()
@@ -613,6 +658,57 @@ describe('PostgreSQL lowering dependencies and malformed steps', () => {
   })
 })
 
+/** Builds relation drops whose retained foreign key requires the child to run first. */
+function createDependentDropPlan(
+  planned: PlannedMigration,
+  parent: CanonicalRelationIdentity,
+  child: CanonicalRelationIdentity,
+): PlannedMigration {
+  return {
+    ...planned,
+    plan: {
+      steps: [
+        { kind: 'drop_table', target: { kind: 'relation', relation: parent } },
+        { kind: 'drop_table', target: { kind: 'relation', relation: child } },
+      ],
+    },
+    planningCatalog: {
+      ...planned.planningCatalog,
+      tables: [
+        {
+          identity: parent,
+          columns: [],
+          indexes: [],
+          primaryKey: null,
+          uniqueConstraints: [],
+          foreignKeys: [],
+          opaqueObjects: [],
+        },
+        {
+          identity: child,
+          columns: [],
+          indexes: [],
+          primaryKey: null,
+          uniqueConstraints: [],
+          foreignKeys: [
+            {
+              name: 'posts_author_fkey',
+              columns: ['authorId'],
+              semanticCompleteness: 'supportedSimple',
+              isValid: true,
+              referencedRelation: parent,
+              referencedColumns: ['id'],
+              onDelete: 'no action',
+              onUpdate: 'no action',
+            },
+          ],
+          opaqueObjects: [],
+        },
+      ],
+    },
+  }
+}
+
 describe('PostgreSQL lowering dependencies and malformed steps: orders child table drops before retained catalog parents', () => {
   it('should order child table drops before retained catalog parents', () => {
     const planned = plan()
@@ -634,6 +730,56 @@ describe('PostgreSQL lowering dependencies and malformed steps: orders child tab
     ])
   })
 })
+
+/** Builds mutually referencing relation drops that have no supported dependency order. */
+function createCyclicDropPlan(
+  planned: PlannedMigration,
+  parent: CanonicalRelationIdentity,
+  child: CanonicalRelationIdentity,
+  foreignKey: (referencedRelation: CanonicalRelationIdentity) => {
+    name: string
+    columns: string[]
+    semanticCompleteness: 'supportedSimple'
+    isValid: boolean
+    referencedRelation: CanonicalRelationIdentity
+    referencedColumns: string[]
+    onDelete: 'no action'
+    onUpdate: 'no action'
+  },
+): PlannedMigration {
+  return {
+    ...planned,
+    plan: {
+      steps: [
+        { kind: 'drop_table', target: { kind: 'relation', relation: parent } },
+        { kind: 'drop_table', target: { kind: 'relation', relation: child } },
+      ],
+    },
+    planningCatalog: {
+      ...planned.planningCatalog,
+      tables: [
+        {
+          identity: parent,
+          columns: [],
+          indexes: [],
+          primaryKey: null,
+          uniqueConstraints: [],
+          foreignKeys: [foreignKey(child)],
+          opaqueObjects: [],
+        },
+        {
+          identity: child,
+          columns: [],
+          indexes: [],
+          primaryKey: null,
+          uniqueConstraints: [],
+          foreignKeys: [foreignKey(parent)],
+          opaqueObjects: [],
+        },
+      ],
+    },
+  }
+}
 
 describe('PostgreSQL lowering dependencies and malformed steps: reports unsupported retained foreign-key drop cycles without a program', () => {
   it('should report unsupported retained foreign-key drop cycles without a program', () => {
@@ -714,49 +860,6 @@ describe('PostgreSQL lowering preconditions and target validation', () => {
     ])
   })
 })
-
-function createSqliteSelectiveDropFixture() {
-  const namespaceContext = {
-    writableDefault: [{ role: 'database' as const, spelling: 'main' }],
-  }
-
-  const identities = sqliteIdentity.create({ context: namespaceContext })
-  const relation = identities.resolve({ relation: 'users' })
-
-  const first = {
-    kind: 'column' as const,
-    relation,
-    column: identities.member('column', 'legacy'),
-  }
-
-  const second = {
-    kind: 'column' as const,
-    relation,
-    column: identities.member('column', 'obsolete'),
-  }
-
-  const observedColumns = createSqliteObservedColumns()
-  const table = createSqliteObservedTable(observedColumns)
-  const catalogRelation = createSqliteCatalogRelation(relation, table)
-  const namespace = relation.namespace
-
-  const planned = {
-    ...plan(),
-    identities,
-    profile: { identityAdapter: 'sqlite', namespaceContext },
-    plan: {
-      steps: [
-        { kind: 'drop_column' as const, target: first },
-        { kind: 'drop_column' as const, target: second },
-      ],
-    },
-    desiredTables: new Map(),
-    catalogSnapshot: createSqliteCatalogSnapshot(namespace, catalogRelation),
-    planningCatalog: createSqlitePlanningCatalog(relation, namespace, observedColumns),
-  } as unknown as PlannedMigration
-
-  return { planned, first, second }
-}
 
 function createSqlitePlanningCatalog(
   relation: CanonicalRelationIdentity,
@@ -869,6 +972,49 @@ function createSqliteCatalogSnapshot(
   }
 }
 
+function createSqliteSelectiveDropFixture() {
+  const namespaceContext = {
+    writableDefault: [{ role: 'database' as const, spelling: 'main' }],
+  }
+
+  const identities = sqliteIdentity.create({ context: namespaceContext })
+  const relation = identities.resolve({ relation: 'users' })
+
+  const first = {
+    kind: 'column' as const,
+    relation,
+    column: identities.member('column', 'legacy'),
+  }
+
+  const second = {
+    kind: 'column' as const,
+    relation,
+    column: identities.member('column', 'obsolete'),
+  }
+
+  const observedColumns = createSqliteObservedColumns()
+  const table = createSqliteObservedTable(observedColumns)
+  const catalogRelation = createSqliteCatalogRelation(relation, table)
+  const namespace = relation.namespace
+
+  const planned = {
+    ...plan(),
+    identities,
+    profile: { identityAdapter: 'sqlite', namespaceContext },
+    plan: {
+      steps: [
+        { kind: 'drop_column' as const, target: first },
+        { kind: 'drop_column' as const, target: second },
+      ],
+    },
+    desiredTables: new Map(),
+    catalogSnapshot: createSqliteCatalogSnapshot(namespace, catalogRelation),
+    planningCatalog: createSqlitePlanningCatalog(relation, namespace, observedColumns),
+  } as unknown as PlannedMigration
+
+  return { planned, first, second }
+}
+
 describe('SQLite lowering preconditions and target validation', () => {
   it('should guard only column drops without an exact dangerous grant and retain source steps', () => {
     const { planned, first, second } = createSqliteSelectiveDropFixture()
@@ -910,6 +1056,30 @@ describe('PostgreSQL NOT NULL lowering precondition', () => {
     ])
   })
 })
+
+/**
+ * Copies a canonical identity with a different database component.
+ *
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ *
+ * @returns A canonical identity with a different database component.
+ */
+function otherDatabaseIdentity(
+  identity: ReturnType<PlannedMigration['identities']['resolve']>,
+) {
+  return {
+    ...identity,
+    namespace: identity.namespace.map((segment, index) =>
+      index === 0
+        ? {
+            ...segment,
+            identifier: { spelling: 'other', comparisonKey: 'other' },
+          }
+        : segment,
+    ),
+  }
+}
 
 describe('PostgreSQL lowering preconditions and target validation: rejects cross-database step and foreign-key reference targets', () => {
   it('should reject cross-database step and foreign-key reference targets', () => {
@@ -1023,173 +1193,3 @@ describe('PostgreSQL lowering preconditions and target validation: rejects Postg
     },
   )
 })
-
-/**
- * Builds a step whose physical-type getter detects compilation after a profile mismatch.
- *
- * @param planned - Migration Plan with its resolved Semantic Profile and desired-schema
- *   registrations.
- * @param compilation - Spy recording whether physical compilation occurred.
- *
- * @returns A step whose physical-type getter detects compilation after a profile
- *   mismatch.
- */
-function createGuardedMigrationStep(planned: PlannedMigration, compilation: () => never) {
-  const relation = planned.identities.resolve({ relation: 'users' })
-  const guardedStep = {
-    kind: 'add_column' as const,
-    target: {
-      kind: 'column' as const,
-      relation,
-      column: planned.identities.member('column', 'guarded_column'),
-    },
-    /**
-     * Records physical-type access to detect compilation before semantic-profile
-     * validation.
-     */
-    get dataType(): string {
-      compilation()
-      return 'text'
-    },
-    notNull: false,
-  }
-
-  return guardedStep
-}
-
-/** Builds mutually referencing relation drops that have no supported dependency order. */
-function createCyclicDropPlan(
-  planned: PlannedMigration,
-  parent: CanonicalRelationIdentity,
-  child: CanonicalRelationIdentity,
-  foreignKey: (referencedRelation: CanonicalRelationIdentity) => {
-    name: string
-    columns: string[]
-    semanticCompleteness: 'supportedSimple'
-    isValid: boolean
-    referencedRelation: CanonicalRelationIdentity
-    referencedColumns: string[]
-    onDelete: 'no action'
-    onUpdate: 'no action'
-  },
-): PlannedMigration {
-  return {
-    ...planned,
-    plan: {
-      steps: [
-        { kind: 'drop_table', target: { kind: 'relation', relation: parent } },
-        { kind: 'drop_table', target: { kind: 'relation', relation: child } },
-      ],
-    },
-    planningCatalog: {
-      ...planned.planningCatalog,
-      tables: [
-        {
-          identity: parent,
-          columns: [],
-          indexes: [],
-          primaryKey: null,
-          uniqueConstraints: [],
-          foreignKeys: [foreignKey(child)],
-          opaqueObjects: [],
-        },
-        {
-          identity: child,
-          columns: [],
-          indexes: [],
-          primaryKey: null,
-          uniqueConstraints: [],
-          foreignKeys: [foreignKey(parent)],
-          opaqueObjects: [],
-        },
-      ],
-    },
-  }
-}
-
-/** Builds relation drops whose retained foreign key requires the child to run first. */
-function createDependentDropPlan(
-  planned: PlannedMigration,
-  parent: CanonicalRelationIdentity,
-  child: CanonicalRelationIdentity,
-): PlannedMigration {
-  return {
-    ...planned,
-    plan: {
-      steps: [
-        { kind: 'drop_table', target: { kind: 'relation', relation: parent } },
-        { kind: 'drop_table', target: { kind: 'relation', relation: child } },
-      ],
-    },
-    planningCatalog: {
-      ...planned.planningCatalog,
-      tables: [
-        {
-          identity: parent,
-          columns: [],
-          indexes: [],
-          primaryKey: null,
-          uniqueConstraints: [],
-          foreignKeys: [],
-          opaqueObjects: [],
-        },
-        {
-          identity: child,
-          columns: [],
-          indexes: [],
-          primaryKey: null,
-          uniqueConstraints: [],
-          foreignKeys: [
-            {
-              name: 'posts_author_fkey',
-              columns: ['authorId'],
-              semanticCompleteness: 'supportedSimple',
-              isValid: true,
-              referencedRelation: parent,
-              referencedColumns: ['id'],
-              onDelete: 'no action',
-              onUpdate: 'no action',
-            },
-          ],
-          opaqueObjects: [],
-        },
-      ],
-    },
-  }
-}
-
-/** Checks malformed plan issues in the current test scenario. */
-function assertMalformedPlanIssues(
-  result: MigrationLoweringResult,
-  malformed: PlannedMigration,
-) {
-  expect(result).toEqual(
-    structuredClone(assertReturnsEveryDeterministicIssueAndNoPartialProgramForData),
-  )
-
-  expect(postgresDialect.migration.lower(malformed, expectedProfile)).toEqual(result)
-}
-
-/**
- * Copies a canonical identity with a different database component.
- *
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- *
- * @returns A canonical identity with a different database component.
- */
-function otherDatabaseIdentity(
-  identity: ReturnType<PlannedMigration['identities']['resolve']>,
-) {
-  return {
-    ...identity,
-    namespace: identity.namespace.map((segment, index) =>
-      index === 0
-        ? {
-            ...segment,
-            identifier: { spelling: 'other', comparisonKey: 'other' },
-          }
-        : segment,
-    ),
-  }
-}

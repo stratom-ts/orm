@@ -232,6 +232,110 @@ type OperationContext = Readonly<{
   cancel(): Promise<void>
 }>
 
+/**
+ * Exposes pinned query and statement rejections under the selected member's policy.
+ *
+ * @param session - Pinned physical session whose identity and lifecycle must remain
+ *   valid.
+ *
+ * @returns A pinned-session executor preserving unrecognized rejection identity.
+ */
+function createSessionExecutor(
+  session: OperationSession,
+  classify?: DriverErrorClassifier,
+  tracing?: QueryTracing,
+): Executor {
+  return {
+    async execute(query, options) {
+      try {
+        return await traceQuery(
+          query,
+          options,
+          'query',
+          () => session.query(query),
+          options?.tracing ?? tracing,
+        )
+      } catch (failure) {
+        throw classify ? classifyDriverError(failure, classify) : failure
+      }
+    },
+    async run(query, options) {
+      try {
+        return await traceQuery(
+          query,
+          options,
+          'run',
+          () => session.run(query),
+          options?.tracing ?? tracing,
+        )
+      } catch (failure) {
+        throw classify ? classifyDriverError(failure, classify) : failure
+      }
+    },
+  }
+}
+
+type OperationState<T> = {
+  session: OperationSession | undefined
+  disposition: OperationSessionDisposition
+  operationFailed: boolean
+  operationError: unknown
+  result: T | undefined
+  capturedIdentity: OperationSessionIdentity | undefined
+}
+
+/**
+ * Marks a session for discard when final identity verification fails.
+ *
+ * @param state - Shared mutable state that preserves progress and cleanup outcomes across
+ *   calls.
+ */
+async function verifyOperationSession<T>(state: OperationState<T>): Promise<void> {
+  if (state.session && state.capturedIdentity) {
+    const activeSession = state.session
+    const identity = state.capturedIdentity
+    const verification = await attempt(async () =>
+      assertStableSessionIdentity(activeSession, identity),
+    )
+
+    if (!verification.ok) {
+      state.disposition = 'discard'
+      const failure = mergeOperationFailure(
+        state.operationFailed,
+        state.operationError,
+        verification.error,
+      )
+
+      state.operationFailed = failure.failed
+      state.operationError = failure.error
+    }
+  }
+}
+
+/**
+ * Releases the lease and preserves earlier operation or verification failures.
+ *
+ * @param state - Shared mutable state that preserves progress and cleanup outcomes across
+ *   calls.
+ */
+async function releaseOperationSession<T>(state: OperationState<T>): Promise<void> {
+  if (state.session) {
+    const activeSession = state.session
+    const release = await attempt(() => activeSession.release(state.disposition))
+
+    if (!release.ok) {
+      const failure = mergeOperationFailure(
+        state.operationFailed,
+        state.operationError,
+        release.error,
+      )
+
+      state.operationFailed = failure.failed
+      state.operationError = failure.error
+    }
+  }
+}
+
 class OperationCoordinator {
   private tail = Promise.resolve()
   private closing = false
@@ -471,110 +575,6 @@ class OperationCoordinator {
       .finally(() => {
         token.active = false
       })
-  }
-}
-
-/**
- * Exposes pinned query and statement rejections under the selected member's policy.
- *
- * @param session - Pinned physical session whose identity and lifecycle must remain
- *   valid.
- *
- * @returns A pinned-session executor preserving unrecognized rejection identity.
- */
-function createSessionExecutor(
-  session: OperationSession,
-  classify?: DriverErrorClassifier,
-  tracing?: QueryTracing,
-): Executor {
-  return {
-    async execute(query, options) {
-      try {
-        return await traceQuery(
-          query,
-          options,
-          'query',
-          () => session.query(query),
-          options?.tracing ?? tracing,
-        )
-      } catch (failure) {
-        throw classify ? classifyDriverError(failure, classify) : failure
-      }
-    },
-    async run(query, options) {
-      try {
-        return await traceQuery(
-          query,
-          options,
-          'run',
-          () => session.run(query),
-          options?.tracing ?? tracing,
-        )
-      } catch (failure) {
-        throw classify ? classifyDriverError(failure, classify) : failure
-      }
-    },
-  }
-}
-
-type OperationState<T> = {
-  session: OperationSession | undefined
-  disposition: OperationSessionDisposition
-  operationFailed: boolean
-  operationError: unknown
-  result: T | undefined
-  capturedIdentity: OperationSessionIdentity | undefined
-}
-
-/**
- * Marks a session for discard when final identity verification fails.
- *
- * @param state - Shared mutable state that preserves progress and cleanup outcomes across
- *   calls.
- */
-async function verifyOperationSession<T>(state: OperationState<T>): Promise<void> {
-  if (state.session && state.capturedIdentity) {
-    const activeSession = state.session
-    const identity = state.capturedIdentity
-    const verification = await attempt(async () =>
-      assertStableSessionIdentity(activeSession, identity),
-    )
-
-    if (!verification.ok) {
-      state.disposition = 'discard'
-      const failure = mergeOperationFailure(
-        state.operationFailed,
-        state.operationError,
-        verification.error,
-      )
-
-      state.operationFailed = failure.failed
-      state.operationError = failure.error
-    }
-  }
-}
-
-/**
- * Releases the lease and preserves earlier operation or verification failures.
- *
- * @param state - Shared mutable state that preserves progress and cleanup outcomes across
- *   calls.
- */
-async function releaseOperationSession<T>(state: OperationState<T>): Promise<void> {
-  if (state.session) {
-    const activeSession = state.session
-    const release = await attempt(() => activeSession.release(state.disposition))
-
-    if (!release.ok) {
-      const failure = mergeOperationFailure(
-        state.operationFailed,
-        state.operationError,
-        release.error,
-      )
-
-      state.operationFailed = failure.failed
-      state.operationError = failure.error
-    }
   }
 }
 

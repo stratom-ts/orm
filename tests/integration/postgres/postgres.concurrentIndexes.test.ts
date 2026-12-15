@@ -157,6 +157,40 @@ function registerCreationCases() {
   })
 }
 
+async function assertRepairPermissions(
+  migration: MigrateBuilder,
+  target: MigrationIndexTarget,
+): Promise<void> {
+  await expect(migration.execute()).rejects.toMatchObject({
+    stage: 'permission',
+    outcome: 'unchanged',
+  })
+
+  await expect(migration.allow('dropIndex').execute()).rejects.toMatchObject({
+    stage: 'permission',
+  })
+
+  await expect(migration.policy('sync').execute()).rejects.toMatchObject({
+    stage: 'permission',
+  })
+
+  await expect(migration.allowFor(target, 'dropIndex').execute()).rejects.toMatchObject({
+    stage: 'permission',
+  })
+
+  await expect(
+    migration
+      .allowFor(
+        { ...target, index: { spelling: 'wrong', comparisonKey: 'wrong' } },
+        'repairInvalidIndex',
+      )
+      .execute(),
+  ).rejects.toMatchObject({ stage: 'permission' })
+
+  // @ts-expect-error Repair is never a global permission.
+  expect(() => migration.allow('repairInvalidIndex')).toThrow('requires allowFor')
+}
+
 function registerRepairCases() {
   it('should preserve earlier commits, expose real invalid residue, and require exact recovery permission', async () => {
     await withConcurrentDatabase(
@@ -324,40 +358,6 @@ function registerGeneratedRepairCases() {
       },
     )
   })
-}
-
-async function assertRepairPermissions(
-  migration: MigrateBuilder,
-  target: MigrationIndexTarget,
-): Promise<void> {
-  await expect(migration.execute()).rejects.toMatchObject({
-    stage: 'permission',
-    outcome: 'unchanged',
-  })
-
-  await expect(migration.allow('dropIndex').execute()).rejects.toMatchObject({
-    stage: 'permission',
-  })
-
-  await expect(migration.policy('sync').execute()).rejects.toMatchObject({
-    stage: 'permission',
-  })
-
-  await expect(migration.allowFor(target, 'dropIndex').execute()).rejects.toMatchObject({
-    stage: 'permission',
-  })
-
-  await expect(
-    migration
-      .allowFor(
-        { ...target, index: { spelling: 'wrong', comparisonKey: 'wrong' } },
-        'repairInvalidIndex',
-      )
-      .execute(),
-  ).rejects.toMatchObject({ stage: 'permission' })
-
-  // @ts-expect-error Repair is never a global permission.
-  expect(() => migration.allow('repairInvalidIndex')).toThrow('requires allowFor')
 }
 
 /** Keeps a writer transaction open so concurrent index commands must wait in PostgreSQL. */

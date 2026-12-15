@@ -61,56 +61,6 @@ const StandardTransforms = defineTable(
   { primaryKey: 'id' },
 )
 
-/** Exercises known transforms through write validation and output-aware CRUD mapping. */
-async function assertStandardTransformCrud(
-  db: Db<readonly [typeof StandardTransforms]>,
-  dialect: 'postgres' | 'sqlite',
-) {
-  await db.migrate().execute()
-
-  const input = {
-    id: 'first',
-    startsTrimmed: '  left',
-    endsTrimmed: 'right  ',
-    lower: 'MiXeD',
-    upper: 'ß',
-    nfc: 'e\u0301',
-    nfd: 'é',
-    nfkc: '①',
-    nfkd: '①',
-    boundedNumber: 150,
-    boundedBigint: 99n,
-    parsedBigint: '9007199254740993',
-    boundedStorageBigint: '0',
-    checkedUpper: 'once',
-    shortUpper: 'a',
-  }
-
-  const expected = {
-    ...input,
-    startsTrimmed: 'left',
-    endsTrimmed: 'right',
-    lower: 'mixed',
-    upper: 'SS',
-    nfc: 'é',
-    nfd: 'e\u0301',
-    nfkc: '1',
-    nfkd: '1',
-    boundedNumber: 100,
-    boundedBigint: 5n,
-    parsedBigint: 9007199254740993n,
-    boundedStorageBigint: 0n,
-    checkedUpper: 'ONCE',
-    shortUpper: 'A',
-  }
-
-  await assertInsertReadAndUpdate(db, input, expected)
-
-  await assertRejectedWrites(db, input)
-  await assertBigintLimits(db, input)
-  await assertDialectBigint(db, input, dialect)
-}
-
 async function assertInsertReadAndUpdate(
   db: Db<readonly [typeof StandardTransforms]>,
   input: InferInsert<typeof StandardTransforms>,
@@ -223,6 +173,56 @@ async function assertBigintLimits(
       })
       .execute(),
   ).rejects.toThrow(ValidationError)
+}
+
+/** Exercises known transforms through write validation and output-aware CRUD mapping. */
+async function assertStandardTransformCrud(
+  db: Db<readonly [typeof StandardTransforms]>,
+  dialect: 'postgres' | 'sqlite',
+) {
+  await db.migrate().execute()
+
+  const input = {
+    id: 'first',
+    startsTrimmed: '  left',
+    endsTrimmed: 'right  ',
+    lower: 'MiXeD',
+    upper: 'ß',
+    nfc: 'e\u0301',
+    nfd: 'é',
+    nfkc: '①',
+    nfkd: '①',
+    boundedNumber: 150,
+    boundedBigint: 99n,
+    parsedBigint: '9007199254740993',
+    boundedStorageBigint: '0',
+    checkedUpper: 'once',
+    shortUpper: 'a',
+  }
+
+  const expected = {
+    ...input,
+    startsTrimmed: 'left',
+    endsTrimmed: 'right',
+    lower: 'mixed',
+    upper: 'SS',
+    nfc: 'é',
+    nfd: 'e\u0301',
+    nfkc: '1',
+    nfkd: '1',
+    boundedNumber: 100,
+    boundedBigint: 5n,
+    parsedBigint: 9007199254740993n,
+    boundedStorageBigint: 0n,
+    checkedUpper: 'ONCE',
+    shortUpper: 'A',
+  }
+
+  await assertInsertReadAndUpdate(db, input, expected)
+
+  await assertRejectedWrites(db, input)
+  await assertBigintLimits(db, input)
+  await assertDialectBigint(db, input, dialect)
 }
 
 export { StandardTransforms, assertStandardTransformCrud }

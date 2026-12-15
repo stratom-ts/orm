@@ -13,6 +13,30 @@ type Enrichment = Readonly<{
   cleanupFailures?: readonly MigrationCleanupFailure[]
 }>
 
+/** Preserves optional guard diagnostics without exceeding reconstruction complexity. */
+function preconditionDetails(error: MigrationError) {
+  return error.preconditionFailure === undefined
+    ? {}
+    : { preconditionFailure: error.preconditionFailure }
+}
+
+/** Progress survives every diagnostic and cleanup envelope. */
+function progressDetails(
+  error:
+    | Pick<MigrationError, 'completedActions' | 'rolledBackActions' | 'recovery'>
+    | undefined,
+) {
+  return {
+    ...(error?.completedActions === undefined
+      ? {}
+      : { completedActions: error.completedActions }),
+    ...(error?.rolledBackActions === undefined
+      ? {}
+      : { rolledBackActions: error.rolledBackActions }),
+    ...(error?.recovery === undefined ? {} : { recovery: error.recovery }),
+  }
+}
+
 /** Adds phase or release diagnostics without changing the primary failure. */
 function enrichMigrationError(
   error: MigrationError,
@@ -68,30 +92,6 @@ function enrichMigrationError(
     ...progressDetails(error),
     ...cleanupFailures,
   })
-}
-
-/** Preserves optional guard diagnostics without exceeding reconstruction complexity. */
-function preconditionDetails(error: MigrationError) {
-  return error.preconditionFailure === undefined
-    ? {}
-    : { preconditionFailure: error.preconditionFailure }
-}
-
-/** Progress survives every diagnostic and cleanup envelope. */
-function progressDetails(
-  error:
-    | Pick<MigrationError, 'completedActions' | 'rolledBackActions' | 'recovery'>
-    | undefined,
-) {
-  return {
-    ...(error?.completedActions === undefined
-      ? {}
-      : { completedActions: error.completedActions }),
-    ...(error?.rolledBackActions === undefined
-      ? {}
-      : { rolledBackActions: error.rolledBackActions }),
-    ...(error?.recovery === undefined ? {} : { recovery: error.recovery }),
-  }
 }
 
 type ExecutionFacts = Readonly<{

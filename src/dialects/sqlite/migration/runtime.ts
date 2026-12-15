@@ -120,14 +120,16 @@ async function retryWait(
   if (!duration) return
 
   await new Promise<void>((resolve) => {
-    const finish = () => {
-      clearTimeout(timer)
-      options.signal?.removeEventListener('abort', finish)
-      resolve()
+    const wait = {
+      timer: setTimeout(() => wait.finish(), duration),
+      finish: () => {
+        clearTimeout(wait.timer)
+        options.signal?.removeEventListener('abort', wait.finish)
+        resolve()
+      },
     }
 
-    const timer = setTimeout(finish, duration)
-    options.signal?.addEventListener('abort', finish, { once: true })
+    options.signal?.addEventListener('abort', wait.finish, { once: true })
   })
 }
 
@@ -197,6 +199,19 @@ async function attemptBegin(
   }
 }
 
+function lockFailure(
+  options: MigrationRuntimeOptions,
+  state: State,
+  cause: unknown,
+): void {
+  state.primary = { cause, stage: 'lock' }
+
+  if (!(isErrorTag(cause, 'MigrationError') && cause.retryable)) {
+    state.uncertain = true
+    options.discard()
+  }
+}
+
 /** Each writer acquisition uses the same deadline and one immediate try. */
 async function beginWriter(
   options: MigrationRuntimeOptions,
@@ -211,17 +226,22 @@ async function beginWriter(
   }
 }
 
-function lockFailure(
-  options: MigrationRuntimeOptions,
-  state: State,
-  cause: unknown,
-): void {
-  state.primary = { cause, stage: 'lock' }
+/** Reads the native FK policy before following SQLite's documented rebuild sequence. */
+async function readForeignKeys(options: MigrationRuntimeOptions): Promise<number> {
+  const rows = await options.executor.execute(
+    {
+      sql: 'pragma foreign_keys',
+      params: [],
+    },
+    { source: 'lifecycle' },
+  )
 
-  if (!(isErrorTag(cause, 'MigrationError') && cause.retryable)) {
-    state.uncertain = true
-    options.discard()
-  }
+  const value = (rows[0] as { foreign_keys?: unknown } | undefined)?.foreign_keys
+
+  if (value !== 0 && value !== 1)
+    throw new InvariantError('SQLite did not report a valid foreign_keys policy')
+
+  return value
 }
 
 /** Takes the writer transaction before any preparation or DDL. */
@@ -281,64 +301,6 @@ function validateProgram(program: MigrationProgram): void {
   }
 }
 
-/** Checks the structured main relation target and its authoritative NULL count. */
-async function assertPrecondition(
-  options: MigrationRuntimeOptions,
-  precondition: MigrationPrecondition,
-): Promise<void> {
-  if (precondition.kind === 'column_has_only_nulls')
-    return assertColumnDropPrecondition(options, precondition)
-
-  if (precondition.kind === 'column_rename')
-    return assertRenamePrecondition(options, precondition)
-
-  const segment = precondition.relation.namespace[0]
-  const table = precondition.relation.relation.spelling
-
-  if (
-    precondition.relation.namespace.length !== 1 ||
-    segment.role !== 'database' ||
-    asciiFoldSqliteIdentifier(segment.identifier.spelling) !== 'main' ||
-    segment.identifier.comparisonKey !== 'main' ||
-    precondition.relation.relation.comparisonKey !== asciiFoldSqliteIdentifier(table) ||
-    !table ||
-    !precondition.column
-  ) {
-    throw new MigrationError({
-      message: 'Invalid SQLite main relation precondition target',
-      stage: 'precondition',
-      outcome: 'unchanged',
-      retryable: false,
-      sourceStepIndexes: precondition.sourceStepIndexes,
-    })
-  }
-
-  const rows = await options.executor.execute(
-    {
-      sql: `select count(*) as count from "main".${quoteSqliteIdentifier(table)} where ${quoteSqliteIdentifier(precondition.column)} is null`,
-      params: [],
-    },
-    { source: 'catalog' },
-  )
-
-  const count = (rows[0] as { count?: unknown } | undefined)?.count
-
-  if (typeof count !== 'number' && typeof count !== 'bigint')
-    throw new InvariantError('SQLite returned an invalid NULL count')
-
-  if (count < 0 || !Number.isSafeInteger(Number(count)))
-    throw new InvariantError('SQLite returned an invalid NULL count')
-
-  if (count > 0)
-    throw new MigrationError({
-      message: `Column ${quoteSqliteIdentifier(precondition.column)} contains NULL values`,
-      stage: 'precondition',
-      outcome: 'unchanged',
-      retryable: false,
-      sourceStepIndexes: precondition.sourceStepIndexes,
-    })
-}
-
 /** Verifies both physical names before any action can write. */
 async function assertRenamePrecondition(
   options: MigrationRuntimeOptions,
@@ -365,6 +327,32 @@ async function assertRenamePrecondition(
       stage: 'precondition',
       outcome: 'unchanged',
       retryable: true,
+      sourceStepIndexes: precondition.sourceStepIndexes,
+    })
+}
+
+/** Rejects a forged or non-main SQLite guard target. */
+function assertSqliteGuardTarget(
+  precondition: Extract<MigrationPrecondition, { kind: 'column_has_only_nulls' }>,
+): void {
+  const { target } = precondition
+  const relation = target.relation
+  const segment = relation.namespace[0]
+
+  if (
+    relation.namespace.length !== 1 ||
+    segment.role !== 'database' ||
+    segment.identifier.comparisonKey !== 'main' ||
+    asciiFoldSqliteIdentifier(segment.identifier.spelling) !== 'main' ||
+    relation.relation.comparisonKey !==
+      asciiFoldSqliteIdentifier(relation.relation.spelling) ||
+    target.column.comparisonKey !== asciiFoldSqliteIdentifier(target.column.spelling)
+  )
+    throw new MigrationError({
+      message: 'Invalid SQLite column-drop precondition target',
+      stage: 'precondition',
+      outcome: 'unchanged',
+      retryable: false,
       sourceStepIndexes: precondition.sourceStepIndexes,
     })
 }
@@ -418,25 +406,57 @@ async function assertColumnDropPrecondition(
     throw failure('contains_non_null_values')
 }
 
-/** Rejects a forged or non-main SQLite guard target. */
-function assertSqliteGuardTarget(
-  precondition: Extract<MigrationPrecondition, { kind: 'column_has_only_nulls' }>,
-): void {
-  const { target } = precondition
-  const relation = target.relation
-  const segment = relation.namespace[0]
+/** Checks the structured main relation target and its authoritative NULL count. */
+async function assertPrecondition(
+  options: MigrationRuntimeOptions,
+  precondition: MigrationPrecondition,
+): Promise<void> {
+  if (precondition.kind === 'column_has_only_nulls')
+    return assertColumnDropPrecondition(options, precondition)
+
+  if (precondition.kind === 'column_rename')
+    return assertRenamePrecondition(options, precondition)
+
+  const segment = precondition.relation.namespace[0]
+  const table = precondition.relation.relation.spelling
 
   if (
-    relation.namespace.length !== 1 ||
+    precondition.relation.namespace.length !== 1 ||
     segment.role !== 'database' ||
-    segment.identifier.comparisonKey !== 'main' ||
     asciiFoldSqliteIdentifier(segment.identifier.spelling) !== 'main' ||
-    relation.relation.comparisonKey !==
-      asciiFoldSqliteIdentifier(relation.relation.spelling) ||
-    target.column.comparisonKey !== asciiFoldSqliteIdentifier(target.column.spelling)
-  )
+    segment.identifier.comparisonKey !== 'main' ||
+    precondition.relation.relation.comparisonKey !== asciiFoldSqliteIdentifier(table) ||
+    !table ||
+    !precondition.column
+  ) {
     throw new MigrationError({
-      message: 'Invalid SQLite column-drop precondition target',
+      message: 'Invalid SQLite main relation precondition target',
+      stage: 'precondition',
+      outcome: 'unchanged',
+      retryable: false,
+      sourceStepIndexes: precondition.sourceStepIndexes,
+    })
+  }
+
+  const rows = await options.executor.execute(
+    {
+      sql: `select count(*) as count from "main".${quoteSqliteIdentifier(table)} where ${quoteSqliteIdentifier(precondition.column)} is null`,
+      params: [],
+    },
+    { source: 'catalog' },
+  )
+
+  const count = (rows[0] as { count?: unknown } | undefined)?.count
+
+  if (typeof count !== 'number' && typeof count !== 'bigint')
+    throw new InvariantError('SQLite returned an invalid NULL count')
+
+  if (count < 0 || !Number.isSafeInteger(Number(count)))
+    throw new InvariantError('SQLite returned an invalid NULL count')
+
+  if (count > 0)
+    throw new MigrationError({
+      message: `Column ${quoteSqliteIdentifier(precondition.column)} contains NULL values`,
       stage: 'precondition',
       outcome: 'unchanged',
       retryable: false,
@@ -519,53 +539,6 @@ async function prepareProgram(
   }
 }
 
-/** Reject a stale reservation or changed plan before any application action. */
-async function prepareAndExecute(
-  options: MigrationRuntimeOptions,
-  state: State,
-): Promise<void> {
-  if (state.primary) return
-
-  try {
-    if (options.history && !(await options.history.isCurrent(historyExecutor(options)))) {
-      throw new MigrationError({
-        message:
-          'SQLite migration history reservation was superseded. Replan before retrying.',
-        stage: 'history',
-        retryable: true,
-      })
-    }
-
-    const program = await prepareProgram(options, state)
-
-    if (!program) return
-
-    options.history?.assertPrepared(program)
-    await executeProgram(options, state, program)
-    await validateFinalState(options, state, program)
-  } catch (cause) {
-    state.primary = { cause, stage: 'history' }
-  }
-}
-
-/** Reads the native FK policy before following SQLite's documented rebuild sequence. */
-async function readForeignKeys(options: MigrationRuntimeOptions): Promise<number> {
-  const rows = await options.executor.execute(
-    {
-      sql: 'pragma foreign_keys',
-      params: [],
-    },
-    { source: 'lifecycle' },
-  )
-
-  const value = (rows[0] as { foreign_keys?: unknown } | undefined)?.foreign_keys
-
-  if (value !== 0 && value !== 1)
-    throw new InvariantError('SQLite did not report a valid foreign_keys policy')
-
-  return value
-}
-
 /**
  * Checks referential integrity, storage integrity and desired-state convergence before
  * commit.
@@ -612,6 +585,49 @@ async function validateFinalState(
         ...new Set(program.actions.flatMap((action) => action.sourceStepIndexes)),
       ].sort((left, right) => left - right),
     }
+  }
+}
+
+/** Observe cancellation between storage inspection and any subsequent write. */
+function historyExecutor(options: MigrationRuntimeOptions): Executor {
+  return {
+    execute(query, context) {
+      assertNotAborted(options, 'history')
+      return options.executor.execute(query, context)
+    },
+    run(query, context) {
+      assertNotAborted(options, 'history')
+      return options.executor.run(query, context)
+    },
+  }
+}
+
+/** Reject a stale reservation or changed plan before any application action. */
+async function prepareAndExecute(
+  options: MigrationRuntimeOptions,
+  state: State,
+): Promise<void> {
+  if (state.primary) return
+
+  try {
+    if (options.history && !(await options.history.isCurrent(historyExecutor(options)))) {
+      throw new MigrationError({
+        message:
+          'SQLite migration history reservation was superseded. Replan before retrying.',
+        stage: 'history',
+        retryable: true,
+      })
+    }
+
+    const program = await prepareProgram(options, state)
+
+    if (!program) return
+
+    options.history?.assertPrepared(program)
+    await executeProgram(options, state, program)
+    await validateFinalState(options, state, program)
+  } catch (cause) {
+    state.primary = { cause, stage: 'history' }
   }
 }
 
@@ -752,20 +768,6 @@ function transactionState(): State {
     rollbackAcknowledged: false,
     uncertain: false,
     cleanupFailures: [],
-  }
-}
-
-/** Observe cancellation between storage inspection and any subsequent write. */
-function historyExecutor(options: MigrationRuntimeOptions): Executor {
-  return {
-    execute(query, context) {
-      assertNotAborted(options, 'history')
-      return options.executor.execute(query, context)
-    },
-    run(query, context) {
-      assertNotAborted(options, 'history')
-      return options.executor.run(query, context)
-    },
   }
 }
 

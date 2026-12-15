@@ -100,27 +100,6 @@ function postgresCatalogPrimaryKey(semantics: SupportedSimpleSemantics) {
   })
 }
 
-/** Completes fixture catalog evidence before invoking migration planning. */
-const planPostgresMigration = (
-  schemas: Parameters<typeof planMigrationWithContext>[0],
-  catalog: PostgresCatalogSnapshotFixture,
-  dialect: Parameters<typeof planMigrationWithContext>[2],
-  options?: Parameters<typeof planMigrationWithContext>[3],
-) =>
-  planMigrationWithContext(
-    schemas,
-    completePostgresCatalog(
-      catalog,
-      createCatalogRequest(
-        schemas,
-        options?.migrationOwnership ?? [],
-        options?.registrationDefault,
-      ),
-    ),
-    dialect,
-    options,
-  ).plan
-
 /**
  * Preserves explicit unsupported key semantics or supplies supported simple-key evidence.
  *
@@ -154,65 +133,6 @@ function keyConstraint(fixture: PostgresCatalogKeyFixture): CatalogKeyConstraint
       value: fixture.isValid === false ? 'invalid' : 'valid',
     },
     nativeDefinition: { state: 'present', value: fixture.name },
-  }
-}
-
-/**
- * Builds complete table evidence from the native catalog fixture.
- *
- * @param fixture - Native catalog or connector fixture used by the test.
- * @param identities - Canonical identity operations for the resolved namespace context.
- *
- * @returns Complete portable table evidence for the native fixture definition.
- */
-function buildFixtureTable(
-  fixture: PostgresCatalogTableFixture,
-  identities: ReturnType<typeof createCanonicalRelationIdentityModule>,
-): CatalogTable {
-  /** Resolves the supplied schema and relation under the fixture identity policy. */
-  const relationIdentity = (schema: string, relation: string) =>
-    identities.resolve({ namespace: [{ role: 'schema', spelling: schema }], relation })
-
-  const columns = buildFixtureColumns(fixture)
-  const primaryKey = fixture.primaryKey
-    ? ({ state: 'present', value: keyConstraint(fixture.primaryKey) } as const)
-    : ({ state: 'absent' } as const)
-
-  return fixtureTableEvidence(fixture, relationIdentity, columns, primaryKey)
-}
-
-/**
- * Builds table evidence from fixture columns, keys, indexes, and opaque native objects.
- *
- * @param fixture - Native catalog or connector fixture used by the test.
- * @param relationIdentity - Canonical relation identity or resolver used to match catalog
- *   fixtures.
- * @param columns - Ordered column names, references, or observations used by this
- *   operation.
- * @param primaryKey - Observed primary-key evidence in declared column order.
- *
- * @returns Table evidence from fixture columns, keys, indexes, and opaque native objects.
- */
-function fixtureTableEvidence(
-  fixture: PostgresCatalogTableFixture,
-  relationIdentity: (schema: string, relation: string) => CanonicalRelationIdentity,
-  columns: CatalogTable['columns']['items'],
-  primaryKey: CatalogTable['primaryKey'],
-): CatalogTable {
-  const { uniqueConstraints, foreignKeys, indexes, opaqueObjects } =
-    buildFixtureConstraints(fixture, relationIdentity)
-
-  return {
-    columns: { items: columns, coverage: { state: 'complete' } },
-    primaryKey,
-    uniqueConstraints: {
-      items: uniqueConstraints,
-      coverage: { state: 'complete' },
-    },
-    foreignKeys: { items: foreignKeys, coverage: { state: 'complete' } },
-    indexes: { items: indexes, coverage: { state: 'complete' } },
-    options: { items: [], coverage: { state: 'complete' } },
-    opaqueObjects: { items: opaqueObjects, coverage: { state: 'complete' } },
   }
 }
 
@@ -270,6 +190,41 @@ function buildFixtureConstraints(
 }
 
 /**
+ * Builds table evidence from fixture columns, keys, indexes, and opaque native objects.
+ *
+ * @param fixture - Native catalog or connector fixture used by the test.
+ * @param relationIdentity - Canonical relation identity or resolver used to match catalog
+ *   fixtures.
+ * @param columns - Ordered column names, references, or observations used by this
+ *   operation.
+ * @param primaryKey - Observed primary-key evidence in declared column order.
+ *
+ * @returns Table evidence from fixture columns, keys, indexes, and opaque native objects.
+ */
+function fixtureTableEvidence(
+  fixture: PostgresCatalogTableFixture,
+  relationIdentity: (schema: string, relation: string) => CanonicalRelationIdentity,
+  columns: CatalogTable['columns']['items'],
+  primaryKey: CatalogTable['primaryKey'],
+): CatalogTable {
+  const { uniqueConstraints, foreignKeys, indexes, opaqueObjects } =
+    buildFixtureConstraints(fixture, relationIdentity)
+
+  return {
+    columns: { items: columns, coverage: { state: 'complete' } },
+    primaryKey,
+    uniqueConstraints: {
+      items: uniqueConstraints,
+      coverage: { state: 'complete' },
+    },
+    foreignKeys: { items: foreignKeys, coverage: { state: 'complete' } },
+    indexes: { items: indexes, coverage: { state: 'complete' } },
+    options: { items: [], coverage: { state: 'complete' } },
+    opaqueObjects: { items: opaqueObjects, coverage: { state: 'complete' } },
+  }
+}
+
+/**
  * Builds ordered native column evidence with explicit storage and generation facts.
  *
  * @param fixture - Native catalog or connector fixture used by the test.
@@ -317,64 +272,27 @@ function buildFixtureColumns(fixture: PostgresCatalogTableFixture) {
 }
 
 /**
- * Builds complete postgres catalog evidence for schema reconciliation checks.
+ * Builds complete table evidence from the native catalog fixture.
  *
- * @param input - Postgres catalog snapshot fixture inputs and shared accumulators.
- * @param request - Requested relations, declared absences, and completely owned
- *   namespaces.
+ * @param fixture - Native catalog or connector fixture used by the test.
+ * @param identities - Canonical identity operations for the resolved namespace context.
  *
- * @returns Complete postgres catalog evidence for schema reconciliation checks.
+ * @returns Complete portable table evidence for the native fixture definition.
  */
-function completePostgresCatalog(
-  input: PostgresCatalogSnapshotFixture,
-  request: CatalogRequest,
-): CompletePostgresCatalogFixture {
-  const tables = input.tables
-  const identities = createCanonicalRelationIdentityModule({
-    policy: POSTGRES_IDENTITY_POLICY,
-    context: input.namespaceContext,
-    ...(request.registrationDefault === undefined
-      ? {}
-      : { registrationDefault: request.registrationDefault }),
-  })
-
-  const defaultSchema = input.namespaceContext.writableDefault.find(
-    ({ role }) => role === 'schema',
-  )?.spelling
-
+function buildFixtureTable(
+  fixture: PostgresCatalogTableFixture,
+  identities: ReturnType<typeof createCanonicalRelationIdentityModule>,
+): CatalogTable {
   /** Resolves the supplied schema and relation under the fixture identity policy. */
   const relationIdentity = (schema: string, relation: string) =>
-    identities.resolve({
-      namespace: [{ role: 'schema', spelling: schema }],
-      relation,
-    })
+    identities.resolve({ namespace: [{ role: 'schema', spelling: schema }], relation })
 
-  /** Resolves the supplied schema under the fixture namespace default. */
-  const namespaceIdentity = (schema: string) =>
-    identities.resolveNamespace([{ role: 'schema', spelling: schema }])
+  const columns = buildFixtureColumns(fixture)
+  const primaryKey = fixture.primaryKey
+    ? ({ state: 'present', value: keyConstraint(fixture.primaryKey) } as const)
+    : ({ state: 'absent' } as const)
 
-  const resolvedRequest = resolveFixtureCatalogRequest(request, identities)
-  /** Builds namespaces for the current fixture scenario. */
-  const buildNamespaces = () =>
-    buildFixtureNamespaces(
-      defaultSchema,
-      input,
-      tables,
-      namespaceIdentity,
-      relationIdentity,
-      identities,
-    )
-
-  const namespaces = buildNamespaces()
-
-  return assembleFixtureCatalog(
-    tables,
-    resolvedRequest,
-    input,
-    namespaces,
-    namespaceIdentity,
-    relationIdentity,
-  )
+  return fixtureTableEvidence(fixture, relationIdentity, columns, primaryKey)
 }
 
 /**
@@ -526,6 +444,88 @@ function buildFixtureNamespaces(
     },
   }))
 }
+
+/**
+ * Builds complete postgres catalog evidence for schema reconciliation checks.
+ *
+ * @param input - Postgres catalog snapshot fixture inputs and shared accumulators.
+ * @param request - Requested relations, declared absences, and completely owned
+ *   namespaces.
+ *
+ * @returns Complete postgres catalog evidence for schema reconciliation checks.
+ */
+function completePostgresCatalog(
+  input: PostgresCatalogSnapshotFixture,
+  request: CatalogRequest,
+): CompletePostgresCatalogFixture {
+  const tables = input.tables
+  const identities = createCanonicalRelationIdentityModule({
+    policy: POSTGRES_IDENTITY_POLICY,
+    context: input.namespaceContext,
+    ...(request.registrationDefault === undefined
+      ? {}
+      : { registrationDefault: request.registrationDefault }),
+  })
+
+  const defaultSchema = input.namespaceContext.writableDefault.find(
+    ({ role }) => role === 'schema',
+  )?.spelling
+
+  /** Resolves the supplied schema and relation under the fixture identity policy. */
+  const relationIdentity = (schema: string, relation: string) =>
+    identities.resolve({
+      namespace: [{ role: 'schema', spelling: schema }],
+      relation,
+    })
+
+  /** Resolves the supplied schema under the fixture namespace default. */
+  const namespaceIdentity = (schema: string) =>
+    identities.resolveNamespace([{ role: 'schema', spelling: schema }])
+
+  const resolvedRequest = resolveFixtureCatalogRequest(request, identities)
+  /** Builds namespaces for the current fixture scenario. */
+  const buildNamespaces = () =>
+    buildFixtureNamespaces(
+      defaultSchema,
+      input,
+      tables,
+      namespaceIdentity,
+      relationIdentity,
+      identities,
+    )
+
+  const namespaces = buildNamespaces()
+
+  return assembleFixtureCatalog(
+    tables,
+    resolvedRequest,
+    input,
+    namespaces,
+    namespaceIdentity,
+    relationIdentity,
+  )
+}
+
+/** Completes fixture catalog evidence before invoking migration planning. */
+const planPostgresMigration = (
+  schemas: Parameters<typeof planMigrationWithContext>[0],
+  catalog: PostgresCatalogSnapshotFixture,
+  dialect: Parameters<typeof planMigrationWithContext>[2],
+  options?: Parameters<typeof planMigrationWithContext>[3],
+) =>
+  planMigrationWithContext(
+    schemas,
+    completePostgresCatalog(
+      catalog,
+      createCatalogRequest(
+        schemas,
+        options?.migrationOwnership ?? [],
+        options?.registrationDefault,
+      ),
+    ),
+    dialect,
+    options,
+  ).plan
 
 export type {
   PostgresCatalogColumnFixture,

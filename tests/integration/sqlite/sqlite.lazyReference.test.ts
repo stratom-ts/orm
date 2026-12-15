@@ -7,25 +7,30 @@ import { defineTable, eq, reference } from '@/index'
 import { withSqliteDatabase } from './sqliteIntegration'
 
 it('should migrate and query mutually circular lazy references with enforced foreign keys', async () => {
-  const A = defineTable(
-    'a',
-    {
-      id: string(),
-      bId: nullable(
-        reference(string(), (): ReferenceTarget => B, 'id', { onDelete: 'set null' }),
-      ),
-    },
-    { primaryKey: 'id' },
-  )
+  const tables = {
+    A: defineTable(
+      'a',
+      {
+        id: string(),
+        bId: nullable(
+          reference(string(), (): ReferenceTarget => tables.B, 'id', {
+            onDelete: 'set null',
+          }),
+        ),
+      },
+      { primaryKey: 'id' },
+    ),
+    B: defineTable(
+      'b',
+      {
+        id: string(),
+        aId: reference(string(), (): ReferenceTarget => tables.A, 'id'),
+      },
+      { primaryKey: 'id' },
+    ),
+  }
 
-  const B = defineTable(
-    'b',
-    {
-      id: string(),
-      aId: reference(string(), (): ReferenceTarget => A, 'id'),
-    },
-    { primaryKey: 'id' },
-  )
+  const { A, B } = tables
 
   await withSqliteDatabase([B, A], async ({ db, native }) => {
     native.exec('pragma foreign_keys = on')

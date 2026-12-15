@@ -31,34 +31,6 @@ type ClientQueryContext = Omit<Parameters<typeof createTableBuilder>[0], 'handle
   isRegistered: (handle: TableHandle) => boolean
 }
 
-/** Creates the query entry points for a database client. */
-function createQueryMethods(
-  context: ClientQueryContext,
-): Pick<Db, 'cte' | 'with' | 'from' | 'insert' | 'update' | 'delete'> {
-  const with_ = (...sources: readonly CteHandle<unknown>[]) => {
-    context.ensureClientOpen()
-    const query = { ...context.query }
-    cteAttachments.set(query, sources)
-    return {
-      from: <T extends ReadSource>(source: T) => queryFrom(source, { ...context, query }),
-    }
-  }
-
-  return {
-    ...createCteMethods(context.executor, context.query, context.ensureClientOpen),
-    with: with_,
-    /** Starts a read query for a registered table handle. */
-    from: <THandle extends ReadSource>(handle: THandle) => queryFrom(handle, context),
-    /** Starts an insert operation for a registered table handle. */
-    insert: <THandle extends TableHandle>(handle: THandle) => insertInto(handle, context),
-    /** Starts an update operation for a registered table handle. */
-    update: <THandle extends TableHandle>(handle: THandle) =>
-      updateTable(handle, context),
-    /** Starts a delete operation for a registered table handle. */
-    delete: <THandle extends TableHandle>(handle: THandle) => deleteFrom(handle, context),
-  }
-}
-
 /**
  * Creates a read builder after checking the handle's registration.
  *
@@ -212,6 +184,34 @@ function deleteFrom<THandle extends TableHandle>(
     allowAll: false,
     returning: { kind: 'all' },
   }) as DeleteBuilder<THandle, InferSelect<THandle>>
+}
+
+/** Creates the query entry points for a database client. */
+function createQueryMethods(
+  context: ClientQueryContext,
+): Pick<Db, 'cte' | 'with' | 'from' | 'insert' | 'update' | 'delete'> {
+  const with_ = (...sources: readonly CteHandle<unknown>[]) => {
+    context.ensureClientOpen()
+    const query = { ...context.query }
+    cteAttachments.set(query, sources)
+    return {
+      from: <T extends ReadSource>(source: T) => queryFrom(source, { ...context, query }),
+    }
+  }
+
+  return {
+    ...createCteMethods(context.executor, context.query, context.ensureClientOpen),
+    with: with_,
+    /** Starts a read query for a registered table handle. */
+    from: <THandle extends ReadSource>(handle: THandle) => queryFrom(handle, context),
+    /** Starts an insert operation for a registered table handle. */
+    insert: <THandle extends TableHandle>(handle: THandle) => insertInto(handle, context),
+    /** Starts an update operation for a registered table handle. */
+    update: <THandle extends TableHandle>(handle: THandle) =>
+      updateTable(handle, context),
+    /** Starts a delete operation for a registered table handle. */
+    delete: <THandle extends TableHandle>(handle: THandle) => deleteFrom(handle, context),
+  }
 }
 
 export { createQueryMethods }

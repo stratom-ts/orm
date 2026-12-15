@@ -15,6 +15,22 @@ import {
 
 const Items = defineTable('stream_items', { id: number() }, { primaryKey: 'id' })
 
+function fixture(
+  options?: Parameters<typeof createControllableProvider>[0],
+  dialect: 'postgresql' | 'sqlite' = 'postgresql',
+  map?: ValueMapConfig,
+) {
+  const controls = createControllableProvider(options)
+  const db = createDatabase({
+    connector: customConnector(dialect),
+    operationSessionProvider: controls.provider,
+    schemas: [Items],
+    map,
+  })
+
+  return { db, controls }
+}
+
 it('should preserve successful result mapping and keep streaming off write builders', async () => {
   const { db } = fixture({ queryRows: () => [{ id: 1 }] }, 'postgresql', {
     mapResultValue: (_type, value) => Number(value) + 10,
@@ -41,22 +57,6 @@ it('should release the reservation when provider acquisition fails', async () =>
   expect(controls.openCount).toBe(2)
   await db.close()
 })
-
-function fixture(
-  options?: Parameters<typeof createControllableProvider>[0],
-  dialect: 'postgresql' | 'sqlite' = 'postgresql',
-  map?: ValueMapConfig,
-) {
-  const controls = createControllableProvider(options)
-  const db = createDatabase({
-    connector: customConnector(dialect),
-    operationSessionProvider: controls.provider,
-    schemas: [Items],
-    map,
-  })
-
-  return { db, controls }
-}
 
 it('should lazily reserve one root session and reject conflicting operations until return', async () => {
   const { db, controls } = fixture({ queryRows: () => [{ id: 1 }, { id: 2 }] })

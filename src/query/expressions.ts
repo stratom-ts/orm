@@ -104,6 +104,16 @@ function toQualified(column: ColumnRef | string): QualifiedColumnAst {
     : { column: columnName(column) }
 }
 
+const queryExpressions = new WeakSet()
+
+function isExpression(value: unknown): value is SqlExprAst {
+  return typeof value === 'object' && value !== null && queryExpressions.has(value)
+}
+
+function operand(value: ColumnRef | string | SqlExprAst): SqlExprAst {
+  return isExpression(value) ? value : colRef(value)
+}
+
 /**
  * Builds a comparison predicate leaf.
  *
@@ -538,6 +548,49 @@ type ExpressionBuilder = {
   }
 }
 
+function rememberExpression<T extends SqlExprAst>(expression: T): T {
+  queryExpressions.add(expression)
+  return expression
+}
+
+function scalar<Q extends SelectQuery>(
+  query: Q & SingleProjection<Q>,
+): ScalarExpression<ScalarValue<Q>> {
+  return rememberExpression({ kind: 'scalar', query: nestedQuery(query) })
+}
+
+function exists(query: SelectQuery): PredicateAst {
+  return { kind: 'exists', query: nestedQuery(query) }
+}
+
+function inQuery<C extends ColumnRef, Q extends SelectQuery>(
+  column: C,
+  query: Q & SingleProjection<Q> & Compatible<OperandValue<C>, ScalarValue<Q>>,
+): PredicateAst {
+  return { kind: 'inQuery', left: colRef(column), query: nestedQuery(query) }
+}
+
+function outer<C extends ColumnRef>(column: C): OuterExpression<OperandValue<C>> {
+  return rememberExpression({ kind: 'outer', ref: colRef(column) })
+}
+
+function aliasExpression<E extends SqlExprAst | ColumnRef, const N extends string>(
+  expr: E,
+  alias: N,
+): {
+  expr: E extends ColumnRef<string, string, infer V>
+    ? ColumnExprAst & { readonly __value?: V; readonly __source?: E }
+    : E
+  alias: N
+}
+
+function aliasExpression(
+  expr: SqlExprAst | ColumnRef,
+  alias: string,
+): { expr: SqlExprAst; alias: string } {
+  return { expr: isColumnRef(expr) ? colRef(expr) : expr, alias }
+}
+
 const eb: ExpressionBuilder = {
   ref: colRef,
   scalar,
@@ -621,59 +674,6 @@ type InvalidScalarPair<L, R> = L extends unknown
 type CompatibleOperands<L, R> = [InvalidScalarPair<L, R>] extends [never]
   ? unknown
   : never
-
-const queryExpressions = new WeakSet()
-
-function isExpression(value: unknown): value is SqlExprAst {
-  return typeof value === 'object' && value !== null && queryExpressions.has(value)
-}
-
-function rememberExpression<T extends SqlExprAst>(expression: T): T {
-  queryExpressions.add(expression)
-  return expression
-}
-
-function operand(value: ColumnRef | string | SqlExprAst): SqlExprAst {
-  return isExpression(value) ? value : colRef(value)
-}
-
-function scalar<Q extends SelectQuery>(
-  query: Q & SingleProjection<Q>,
-): ScalarExpression<ScalarValue<Q>> {
-  return rememberExpression({ kind: 'scalar', query: nestedQuery(query) })
-}
-
-function exists(query: SelectQuery): PredicateAst {
-  return { kind: 'exists', query: nestedQuery(query) }
-}
-
-function inQuery<C extends ColumnRef, Q extends SelectQuery>(
-  column: C,
-  query: Q & SingleProjection<Q> & Compatible<OperandValue<C>, ScalarValue<Q>>,
-): PredicateAst {
-  return { kind: 'inQuery', left: colRef(column), query: nestedQuery(query) }
-}
-
-function outer<C extends ColumnRef>(column: C): OuterExpression<OperandValue<C>> {
-  return rememberExpression({ kind: 'outer', ref: colRef(column) })
-}
-
-function aliasExpression<E extends SqlExprAst | ColumnRef, const N extends string>(
-  expr: E,
-  alias: N,
-): {
-  expr: E extends ColumnRef<string, string, infer V>
-    ? ColumnExprAst & { readonly __value?: V; readonly __source?: E }
-    : E
-  alias: N
-}
-
-function aliasExpression(
-  expr: SqlExprAst | ColumnRef,
-  alias: string,
-): { expr: SqlExprAst; alias: string } {
-  return { expr: isColumnRef(expr) ? colRef(expr) : expr, alias }
-}
 
 export { columnName, columnRelation, colRef, isColumnRef, toQualified }
 

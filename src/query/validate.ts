@@ -43,33 +43,6 @@ function isInsertOptional(schema: AnySchema): boolean {
   return false
 }
 
-/** Rejects undefined values for columns whose schema requires an insert value. */
-function assertDefinedInsertValue(
-  tableName: string,
-  row: Record<string, unknown>,
-  columnName: string,
-  value: unknown,
-  schema: AnySchema | undefined,
-): void {
-  if (value !== undefined || schema === undefined) return
-  if (isInsertOptional(schema)) return
-
-  throw new ValidationError({
-    table: tableName,
-    operation: 'insert',
-    issues: [
-      validationIssue(
-        value,
-        'undefined',
-        'defined value',
-        'undefined',
-        `column "${columnName}" cannot be undefined`,
-        columnPath(row, columnName, 'value'),
-      ),
-    ],
-  })
-}
-
 /**
  * Checks whether the database always generates a column value.
  *
@@ -176,6 +149,33 @@ function columnPath(
   return [{ type: 'object', origin, input, key, value: input[key] }]
 }
 
+/** Rejects undefined values for columns whose schema requires an insert value. */
+function assertDefinedInsertValue(
+  tableName: string,
+  row: Record<string, unknown>,
+  columnName: string,
+  value: unknown,
+  schema: AnySchema | undefined,
+): void {
+  if (value !== undefined || schema === undefined) return
+  if (isInsertOptional(schema)) return
+
+  throw new ValidationError({
+    table: tableName,
+    operation: 'insert',
+    issues: [
+      validationIssue(
+        value,
+        'undefined',
+        'defined value',
+        'undefined',
+        `column "${columnName}" cannot be undefined`,
+        columnPath(row, columnName, 'value'),
+      ),
+    ],
+  })
+}
+
 function receivedType(input: unknown): string {
   return input === null ? 'null' : Array.isArray(input) ? 'Array' : typeof input
 }
@@ -201,46 +201,6 @@ function assertObjectInput(
       ),
     ],
   })
-}
-
-/**
- * Validates a single insert row; throws {@link ValidationError} on failure.
- *
- * @example
- *   const cleaned = validateInsertRow(User, { name: 'Alice', email: 'a@b.com' })
- *
- * @param handle - Table handle for schema derivation.
- * @param row - Raw row object to validate.
- *
- * @returns Cleaned row with only insertable columns
- *
- * @throws ValidationError - When the row fails validation
- */
-function validateInsertRow(handle: TableHandle, row: unknown): Record<string, unknown> {
-  assertObjectInput(handle.getTableMetadata().name, 'insert', row)
-  const entries = handle.getSchema().entries as Record<string, AnySchema>
-  const schema = buildInsertSchema(handle)
-  const allowed = new Set(Object.keys(schema.entries))
-  assertInsertableKeys(handle, row, entries, allowed)
-  const result = safeParse(schema, row)
-
-  if (!result.success)
-    throw new ValidationError({
-      table: handle.getTableMetadata().name,
-      operation: 'insert',
-      issues: result.issues,
-    })
-
-  // Keep only provided keys; omitted defaults remain SQL DEFAULT.
-  const cleaned: Record<string, unknown> = {}
-  for (const key of Object.keys(row)) {
-    if (key in (result.output as object)) {
-      cleaned[key] = (result.output as Record<string, unknown>)[key]
-    }
-  }
-
-  // Include parsed defaults from optional schemas that produced values.
-  return includeParsedDefaults(result, cleaned)
 }
 
 function assertInsertableKeys(
@@ -292,24 +252,69 @@ function includeParsedDefaults(
 }
 
 /**
- * Validates an update patch; throws {@link ValidationError} on failure.
- * Rejects empty patches and unknown keys via schema parse.
+ * Validates a single insert row; throws {@link ValidationError} on failure.
  *
  * @example
- *   const cleaned = validateUpdatePatch(User, { name: 'Bob' })
+ *   const cleaned = validateInsertRow(User, { name: 'Alice', email: 'a@b.com' })
  *
  * @param handle - Table handle for schema derivation.
- * @param patch - Raw patch object to validate.
+ * @param row - Raw row object to validate.
  *
- * @returns Cleaned patch with only updatable columns
+ * @returns Cleaned row with only insertable columns
  *
- * @throws ValidationError - When the patch fails validation
+ * @throws ValidationError - When the row fails validation
  */
-function validateUpdatePatch(
+function validateInsertRow(handle: TableHandle, row: unknown): Record<string, unknown> {
+  assertObjectInput(handle.getTableMetadata().name, 'insert', row)
+  const entries = handle.getSchema().entries as Record<string, AnySchema>
+  const schema = buildInsertSchema(handle)
+  const allowed = new Set(Object.keys(schema.entries))
+  assertInsertableKeys(handle, row, entries, allowed)
+  const result = safeParse(schema, row)
+
+  if (!result.success)
+    throw new ValidationError({
+      table: handle.getTableMetadata().name,
+      operation: 'insert',
+      issues: result.issues,
+    })
+
+  // Keep only provided keys; omitted defaults remain SQL DEFAULT.
+  const cleaned: Record<string, unknown> = {}
+  for (const key of Object.keys(row)) {
+    if (key in (result.output as object)) {
+      cleaned[key] = (result.output as Record<string, unknown>)[key]
+    }
+  }
+
+  // Include parsed defaults from optional schemas that produced values.
+  return includeParsedDefaults(result, cleaned)
+}
+
+function assertUpdatableKeys(
   handle: TableHandle,
-  patch: unknown,
-): Record<string, unknown> {
-  return validateUpdatePatchWithStructuredValues(handle, patch, () => false)
+  patch: Record<string, unknown>,
+  allowed: Set<string>,
+): void {
+  const table = handle.getTableMetadata().name
+  for (const key of Object.keys(patch)) {
+    if (!allowed.has(key)) {
+      throw new ValidationError({
+        table,
+        operation: 'update',
+        issues: [
+          validationIssue(
+            patch,
+            'object',
+            'known updatable column',
+            key,
+            `unknown or non-updatable column "${key}"`,
+            columnPath(patch, key, 'key'),
+          ),
+        ],
+      })
+    }
+  }
 }
 
 /** Validates an update patch while preserving caller-owned structured values. */
@@ -371,30 +376,25 @@ function validateUpdatePatchWithStructuredValues(
   return cleaned
 }
 
-function assertUpdatableKeys(
+/**
+ * Validates an update patch; throws {@link ValidationError} on failure.
+ * Rejects empty patches and unknown keys via schema parse.
+ *
+ * @example
+ *   const cleaned = validateUpdatePatch(User, { name: 'Bob' })
+ *
+ * @param handle - Table handle for schema derivation.
+ * @param patch - Raw patch object to validate.
+ *
+ * @returns Cleaned patch with only updatable columns
+ *
+ * @throws ValidationError - When the patch fails validation
+ */
+function validateUpdatePatch(
   handle: TableHandle,
-  patch: Record<string, unknown>,
-  allowed: Set<string>,
-): void {
-  const table = handle.getTableMetadata().name
-  for (const key of Object.keys(patch)) {
-    if (!allowed.has(key)) {
-      throw new ValidationError({
-        table,
-        operation: 'update',
-        issues: [
-          validationIssue(
-            patch,
-            'object',
-            'known updatable column',
-            key,
-            `unknown or non-updatable column "${key}"`,
-            columnPath(patch, key, 'key'),
-          ),
-        ],
-      })
-    }
-  }
+  patch: unknown,
+): Record<string, unknown> {
+  return validateUpdatePatchWithStructuredValues(handle, patch, () => false)
 }
 
 export {

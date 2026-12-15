@@ -31,6 +31,7 @@
     "max-lines-per-function": ["error", { "max": 50, "skipBlankLines": true }],
     "no-else-return": "error",
     "no-lonely-if": "error",
+    "no-use-before-define": "error",
     "no-var": "error",
     "prefer-const": "error",
     "jsdoc/require-param-description": "error",

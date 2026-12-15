@@ -151,41 +151,6 @@ async function assertFormatCatalog({
   })
 }
 
-it('should round-trip PostgreSQL native strings and references, introspect types, and converge', async () => {
-  expectTypeOf<InferInsert<typeof Parent>>().toEqualTypeOf<NativeRow>()
-  expectTypeOf<InferSelect<typeof Parent>>().toEqualTypeOf<NativeRow>()
-
-  expectTypeOf<InferUpdate<typeof Parent>>().toEqualTypeOf<
-    Partial<InferInsert<typeof Parent>>
-  >()
-
-  await withPostgresDatabase(schemas, async (context) => {
-    const { db } = context
-    await migrateFormatStrings(db)
-    await assertFormatCatalog(context)
-    expect(await db.insert(Parent).values(row).execute()).toEqual([canonical])
-    await assertFormatPredicates(db)
-    const child = {
-      id: 'child',
-      parentId: row.id,
-      nullableParent: null,
-      pinned: row.pinned,
-    }
-
-    await db.insert(Child).values(child).execute()
-    expect(await db.from(Parent).execute()).toEqual([canonical])
-
-    expect(await db.from(Child).execute()).toEqual([{ ...child, parentId: canonical.id }])
-
-    await assertFormatUpdate(db)
-
-    await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
-    await db.delete(Child).where({ id: child.id }).execute()
-    await db.delete(Parent).where({ id: row.id }).execute()
-    expect(await db.from(Parent).execute()).toEqual([])
-  })
-})
-
 /** Checks predicates through every distinct native string storage representation. */
 async function assertFormatPredicates(db: NativeDatabase): Promise<void> {
   for (const predicate of [
@@ -233,3 +198,38 @@ async function assertFormatUpdate(db: NativeDatabase): Promise<void> {
 
   expect(await db.from(Parent).execute()).toEqual([output])
 }
+
+it('should round-trip PostgreSQL native strings and references, introspect types, and converge', async () => {
+  expectTypeOf<InferInsert<typeof Parent>>().toEqualTypeOf<NativeRow>()
+  expectTypeOf<InferSelect<typeof Parent>>().toEqualTypeOf<NativeRow>()
+
+  expectTypeOf<InferUpdate<typeof Parent>>().toEqualTypeOf<
+    Partial<InferInsert<typeof Parent>>
+  >()
+
+  await withPostgresDatabase(schemas, async (context) => {
+    const { db } = context
+    await migrateFormatStrings(db)
+    await assertFormatCatalog(context)
+    expect(await db.insert(Parent).values(row).execute()).toEqual([canonical])
+    await assertFormatPredicates(db)
+    const child = {
+      id: 'child',
+      parentId: row.id,
+      nullableParent: null,
+      pinned: row.pinned,
+    }
+
+    await db.insert(Child).values(child).execute()
+    expect(await db.from(Parent).execute()).toEqual([canonical])
+
+    expect(await db.from(Child).execute()).toEqual([{ ...child, parentId: canonical.id }])
+
+    await assertFormatUpdate(db)
+
+    await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
+    await db.delete(Child).where({ id: child.id }).execute()
+    await db.delete(Parent).where({ id: row.id }).execute()
+    expect(await db.from(Parent).execute()).toEqual([])
+  })
+})

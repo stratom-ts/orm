@@ -515,19 +515,6 @@ function validateCanonicalRelationNames(
 }
 
 /**
- * Compares namespace roles and comparison keys while ignoring the relation segment.
- *
- * @param left - First canonical namespace.
- * @param right - Second canonical namespace.
- */
-function sameNamespace(
-  left: CanonicalRelationIdentity['namespace'],
-  right: CanonicalRelationIdentity['namespace'],
-): boolean {
-  return compareNamespaces(left, right) === 0
-}
-
-/**
  * Compares canonical namespaces by role then comparison key. Canonical plan order is a
  * structural property of the plan, so it is derived here rather than from the identity
  * module a caller may no longer hold.
@@ -555,6 +542,19 @@ function compareNamespaces(
   }
 
   return left.length - right.length
+}
+
+/**
+ * Compares namespace roles and comparison keys while ignoring the relation segment.
+ *
+ * @param left - First canonical namespace.
+ * @param right - Second canonical namespace.
+ */
+function sameNamespace(
+  left: CanonicalRelationIdentity['namespace'],
+  right: CanonicalRelationIdentity['namespace'],
+): boolean {
+  return compareNamespaces(left, right) === 0
 }
 
 /**
@@ -594,43 +594,6 @@ function targetTuple(
     target.kind === 'namespace' ? '' : target.relation.relation[field],
     targetMember(target)?.[field] ?? '',
   ]
-}
-
-/**
- * Orders structured targets by namespace, relation, then addressed member. Comparison
- * keys decide identity order; authored spellings then keep the order total for adapters
- * that fold identifier case.
- *
- * @param left - First structured target.
- * @param right - Second structured target.
- */
-function compareMigrationTargets(left: MigrationTarget, right: MigrationTarget): number {
-  const namespaces = [targetNamespace(left), targetNamespace(right)] as const
-  return (
-    compareNamespaces(...namespaces) ||
-    compareStringArrays(
-      targetTuple(left, 'comparisonKey'),
-      targetTuple(right, 'comparisonKey'),
-    ) ||
-    compareStringArrays(
-      namespaces[0].map((segment) => segment.identifier.spelling),
-      namespaces[1].map((segment) => segment.identifier.spelling),
-    ) ||
-    compareStringArrays(targetTuple(left, 'spelling'), targetTuple(right, 'spelling'))
-  )
-}
-
-/**
- * Orders plan steps by semantic phase, then by structured code-unit target order.
- *
- * @param left - First Migration Plan step.
- * @param right - Second Migration Plan step.
- */
-function compareMigrationSteps(left: MigrationStep, right: MigrationStep): number {
-  return (
-    MIGRATION_PHASE[left.kind] - MIGRATION_PHASE[right.kind] ||
-    compareMigrationTargets(left.target, right.target)
-  )
 }
 
 /**
@@ -830,6 +793,43 @@ function compareStringArrays(left: readonly string[], right: readonly string[]):
 }
 
 /**
+ * Orders structured targets by namespace, relation, then addressed member. Comparison
+ * keys decide identity order; authored spellings then keep the order total for adapters
+ * that fold identifier case.
+ *
+ * @param left - First structured target.
+ * @param right - Second structured target.
+ */
+function compareMigrationTargets(left: MigrationTarget, right: MigrationTarget): number {
+  const namespaces = [targetNamespace(left), targetNamespace(right)] as const
+  return (
+    compareNamespaces(...namespaces) ||
+    compareStringArrays(
+      targetTuple(left, 'comparisonKey'),
+      targetTuple(right, 'comparisonKey'),
+    ) ||
+    compareStringArrays(
+      namespaces[0].map((segment) => segment.identifier.spelling),
+      namespaces[1].map((segment) => segment.identifier.spelling),
+    ) ||
+    compareStringArrays(targetTuple(left, 'spelling'), targetTuple(right, 'spelling'))
+  )
+}
+
+/**
+ * Orders plan steps by semantic phase, then by structured code-unit target order.
+ *
+ * @param left - First Migration Plan step.
+ * @param right - Second Migration Plan step.
+ */
+function compareMigrationSteps(left: MigrationStep, right: MigrationStep): number {
+  return (
+    MIGRATION_PHASE[left.kind] - MIGRATION_PHASE[right.kind] ||
+    compareMigrationTargets(left.target, right.target)
+  )
+}
+
+/**
  * Compares every semantic field of two normalized foreign-key definitions.
  *
  * @param left - First normalized foreign key.
@@ -946,41 +946,6 @@ type ManagedConstraintIssueCollection = Readonly<{
   liveColumns: ReadonlyMap<string, CatalogColumn>
 }>
 
-/** Collects unsupported unique-constraint drift for one managed relation. */
-function collectUniqueConstraintIssues({
-  live,
-  desired,
-  shape,
-  issues,
-  identities,
-  liveColumns,
-}: ManagedConstraintIssueCollection): void {
-  const identity = live.identity
-  const expected = desired.columns.filter(
-    (column) => column.unique && liveColumns.has(column.identifier.comparisonKey),
-  )
-
-  const matched = new Set<CatalogKeyConstraint>()
-
-  matchDesiredUniqueConstraints({ expected, live, identities, issues, identity, matched })
-
-  if (
-    shape === 'complete' &&
-    live.uniqueConstraints.some(
-      (constraint) =>
-        !matched.has(constraint) &&
-        constraintColumnsRetained(constraint, desired, identities),
-    )
-  ) {
-    issues.push({
-      identity,
-      target: '',
-      property: 'unique_constraint',
-      message: `Unsupported removal of extra unique constraints for '${identities.format(identity)}'`,
-    })
-  }
-}
-
 /**
  * Matches desired unique keys and records unsupported changes to existing keys.
  *
@@ -1022,6 +987,106 @@ function matchDesiredUniqueConstraints(input: DesiredUniqueConstraintMatching) {
           identity,
           { role: 'column', spelling: column.identifier.spelling },
         )}`,
+      })
+    }
+  }
+}
+
+/** Tests whether a constraint survives the column drops of a complete desired shape. */
+function constraintColumnsRetained(
+  constraint: CatalogKeyConstraint,
+  desired: LoweredDesiredTable,
+  identities: CanonicalRelationIdentityModule,
+): boolean {
+  return constraint.columns.every((name) =>
+    desired.columns.some(
+      (column) =>
+        column.identifier.comparisonKey ===
+        identities.member('column', name).comparisonKey,
+    ),
+  )
+}
+
+/** Collects unsupported unique-constraint drift for one managed relation. */
+function collectUniqueConstraintIssues({
+  live,
+  desired,
+  shape,
+  issues,
+  identities,
+  liveColumns,
+}: ManagedConstraintIssueCollection): void {
+  const identity = live.identity
+  const expected = desired.columns.filter(
+    (column) => column.unique && liveColumns.has(column.identifier.comparisonKey),
+  )
+
+  const matched = new Set<CatalogKeyConstraint>()
+
+  matchDesiredUniqueConstraints({ expected, live, identities, issues, identity, matched })
+
+  if (
+    shape === 'complete' &&
+    live.uniqueConstraints.some(
+      (constraint) =>
+        !matched.has(constraint) &&
+        constraintColumnsRetained(constraint, desired, identities),
+    )
+  ) {
+    issues.push({
+      identity,
+      target: '',
+      property: 'unique_constraint',
+      message: `Unsupported removal of extra unique constraints for '${identities.format(identity)}'`,
+    })
+  }
+}
+
+/**
+ * Matches existing foreign keys and records ambiguous or unsupported reference changes.
+ *
+ * @param expected - Expected profile, evidence, or result used by the current check.
+ * @param live - Observed table or index definition to compare with desired metadata.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param issues - Mutable validation or capability issues collected before exposing a
+ *   plan.
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ * @param tableName - Authored table spelling used in validation diagnostics.
+ * @param matched - Observed constraints already matched to desired semantics.
+ */
+function matchDesiredForeignKeys(
+  expected: CanonicalForeignKey[],
+  live: CatalogTable,
+  identities: CanonicalRelationIdentityModule,
+  issues: PlanningIssue[],
+  identity: CanonicalRelationIdentity,
+  tableName: string,
+  matched: Set<CatalogForeignKey>,
+) {
+  for (const expectedForeignKey of expected) {
+    const matches = matchForeignKeys(live.foreignKeys, expectedForeignKey, identities)
+
+    if (matches.length > 1) {
+      issues.push({
+        identity,
+        target: expectedForeignKey.columns.join('\0'),
+        property: 'ambiguous_semantic_match',
+        message: `Ambiguous foreign key semantic match for '${tableName}'`,
+      })
+    }
+
+    for (const match of matches) matched.add(match)
+    const match = matches.at(0)
+
+    if (!match) continue
+
+    if (!hasSupportedCatalogSemantics(match)) {
+      issues.push({
+        identity,
+        target: expectedForeignKey.columns.join('\0'),
+        property: 'unsupported_catalog_semantics',
+        message: `Unsupported foreign key catalog semantics for '${tableName}'`,
       })
     }
   }
@@ -1075,154 +1140,6 @@ function collectForeignKeyIssues({
       message: `Unsupported removal of extra foreign keys for '${tableName}'`,
     })
   }
-}
-
-/** Tests whether a constraint survives the column drops of a complete desired shape. */
-function constraintColumnsRetained(
-  constraint: CatalogKeyConstraint,
-  desired: LoweredDesiredTable,
-  identities: CanonicalRelationIdentityModule,
-): boolean {
-  return constraint.columns.every((name) =>
-    desired.columns.some(
-      (column) =>
-        column.identifier.comparisonKey ===
-        identities.member('column', name).comparisonKey,
-    ),
-  )
-}
-
-/**
- * Matches existing foreign keys and records ambiguous or unsupported reference changes.
- *
- * @param expected - Expected profile, evidence, or result used by the current check.
- * @param live - Observed table or index definition to compare with desired metadata.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param issues - Mutable validation or capability issues collected before exposing a
- *   plan.
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- * @param tableName - Authored table spelling used in validation diagnostics.
- * @param matched - Observed constraints already matched to desired semantics.
- */
-function matchDesiredForeignKeys(
-  expected: CanonicalForeignKey[],
-  live: CatalogTable,
-  identities: CanonicalRelationIdentityModule,
-  issues: PlanningIssue[],
-  identity: CanonicalRelationIdentity,
-  tableName: string,
-  matched: Set<CatalogForeignKey>,
-) {
-  for (const expectedForeignKey of expected) {
-    const matches = matchForeignKeys(live.foreignKeys, expectedForeignKey, identities)
-
-    if (matches.length > 1) {
-      issues.push({
-        identity,
-        target: expectedForeignKey.columns.join('\0'),
-        property: 'ambiguous_semantic_match',
-        message: `Ambiguous foreign key semantic match for '${tableName}'`,
-      })
-    }
-
-    for (const match of matches) matched.add(match)
-    const match = matches.at(0)
-
-    if (!match) continue
-
-    if (!hasSupportedCatalogSemantics(match)) {
-      issues.push({
-        identity,
-        target: expectedForeignKey.columns.join('\0'),
-        property: 'unsupported_catalog_semantics',
-        message: `Unsupported foreign key catalog semantics for '${tableName}'`,
-      })
-    }
-  }
-}
-
-/**
- * Adds deterministic issues for managed properties that cannot yet be migrated safely.
- * Undefined catalog properties are treated as unavailable rather than as drift.
- *
- * @param live - Introspected table definition.
- * @param desired - Dialect-lowered desired table definition.
- * @param shape - Ownership shape controlling whether extra objects are drift.
- * @param issues - Mutable collection that receives unsupported-drift issues.
- * @param identities - Identity module used for comparison and diagnostics.
- */
-function collectManagedPropertyIssues(
-  live: CatalogTable,
-  desired: LoweredDesiredTable,
-  shape: 'complete' | 'additive',
-  issues: PlanningIssue[],
-  identities: CanonicalRelationIdentityModule,
-): void {
-  const identity = live.identity
-  const tableName = identities.format(identity)
-  const liveColumns = collectLiveColumnNames(live, identity, identities, issues)
-
-  collectColumnPropertyIssues(desired, liveColumns, identities, identity, issues)
-
-  collectPrimaryKeyIssues(live, identities, desired, issues, identity, tableName)
-
-  collectOwnedConstraintIssues(live, desired, shape, issues, identities, liveColumns)
-}
-
-/**
- * Indexes observed columns by canonical identity and reports duplicate names.
- *
- * @param live - Observed table or index definition to compare with desired metadata.
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param issues - Mutable validation or capability issues collected before exposing a
- *   plan.
- *
- * @returns Observed columns indexed by canonical identity, with duplicate-name issues
- *   retained.
- */
-function collectLiveColumnNames(
-  live: CatalogTable,
-  identity: CanonicalRelationIdentity,
-  identities: CanonicalRelationIdentityModule,
-  issues: PlanningIssue[],
-) {
-  const liveColumns = new Map<string, CatalogColumn>()
-
-  const orderedLiveColumns = live.columns
-    .map((column) => ({
-      column,
-      identifier: memberIdentifier(identity, 'column', column.name, identities),
-    }))
-    .sort(
-      (left, right) =>
-        compareCodeUnits(left.identifier.comparisonKey, right.identifier.comparisonKey) ||
-        compareCodeUnits(left.identifier.spelling, right.identifier.spelling),
-    )
-
-  for (const { column, identifier } of orderedLiveColumns) {
-    const key = identifier.comparisonKey
-
-    if (liveColumns.has(key)) {
-      issues.push({
-        identity,
-        target: key,
-        property: 'duplicate_catalog_column',
-        message: `Duplicate catalog column ${identities.format(identity, {
-          role: 'column',
-          spelling: column.name,
-        })}`,
-      })
-
-      continue
-    }
-
-    liveColumns.set(key, column)
-  }
-
-  return liveColumns
 }
 
 /**
@@ -1299,26 +1216,6 @@ function collectPrimaryKeyIssues(
 }
 
 /**
- * Checks managed column defaults, generation, and opaque properties for unsupported
- * drift.
- */
-function collectColumnPropertyIssues(
-  desired: LoweredDesiredTable,
-  liveColumns: Map<string, CatalogColumn>,
-  identities: CanonicalRelationIdentityModule,
-  identity: CanonicalRelationIdentity,
-  issues: PlanningIssue[],
-) {
-  for (const column of desired.columns) {
-    const current = liveColumns.get(column.identifier.comparisonKey)
-
-    if (!current) continue
-
-    collectExistingColumnIssues(identities, identity, column, current, issues)
-  }
-}
-
-/**
  * Adds deterministic issues for properties that the planner cannot change safely.
  *
  * @param identities - Canonical identity operations for the resolved namespace context.
@@ -1366,6 +1263,26 @@ function collectExistingColumnIssues(
 }
 
 /**
+ * Checks managed column defaults, generation, and opaque properties for unsupported
+ * drift.
+ */
+function collectColumnPropertyIssues(
+  desired: LoweredDesiredTable,
+  liveColumns: Map<string, CatalogColumn>,
+  identities: CanonicalRelationIdentityModule,
+  identity: CanonicalRelationIdentity,
+  issues: PlanningIssue[],
+) {
+  for (const column of desired.columns) {
+    const current = liveColumns.get(column.identifier.comparisonKey)
+
+    if (!current) continue
+
+    collectExistingColumnIssues(identities, identity, column, current, issues)
+  }
+}
+
+/**
  * Builds the structured target for a whole relation.
  *
  * @param relation - Canonical relation identity.
@@ -1404,6 +1321,89 @@ function memberIdentifier(
       cause,
     })
   }
+}
+
+/**
+ * Indexes observed columns by canonical identity and reports duplicate names.
+ *
+ * @param live - Observed table or index definition to compare with desired metadata.
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param issues - Mutable validation or capability issues collected before exposing a
+ *   plan.
+ *
+ * @returns Observed columns indexed by canonical identity, with duplicate-name issues
+ *   retained.
+ */
+function collectLiveColumnNames(
+  live: CatalogTable,
+  identity: CanonicalRelationIdentity,
+  identities: CanonicalRelationIdentityModule,
+  issues: PlanningIssue[],
+) {
+  const liveColumns = new Map<string, CatalogColumn>()
+
+  const orderedLiveColumns = live.columns
+    .map((column) => ({
+      column,
+      identifier: memberIdentifier(identity, 'column', column.name, identities),
+    }))
+    .sort(
+      (left, right) =>
+        compareCodeUnits(left.identifier.comparisonKey, right.identifier.comparisonKey) ||
+        compareCodeUnits(left.identifier.spelling, right.identifier.spelling),
+    )
+
+  for (const { column, identifier } of orderedLiveColumns) {
+    const key = identifier.comparisonKey
+
+    if (liveColumns.has(key)) {
+      issues.push({
+        identity,
+        target: key,
+        property: 'duplicate_catalog_column',
+        message: `Duplicate catalog column ${identities.format(identity, {
+          role: 'column',
+          spelling: column.name,
+        })}`,
+      })
+
+      continue
+    }
+
+    liveColumns.set(key, column)
+  }
+
+  return liveColumns
+}
+
+/**
+ * Adds deterministic issues for managed properties that cannot yet be migrated safely.
+ * Undefined catalog properties are treated as unavailable rather than as drift.
+ *
+ * @param live - Introspected table definition.
+ * @param desired - Dialect-lowered desired table definition.
+ * @param shape - Ownership shape controlling whether extra objects are drift.
+ * @param issues - Mutable collection that receives unsupported-drift issues.
+ * @param identities - Identity module used for comparison and diagnostics.
+ */
+function collectManagedPropertyIssues(
+  live: CatalogTable,
+  desired: LoweredDesiredTable,
+  shape: 'complete' | 'additive',
+  issues: PlanningIssue[],
+  identities: CanonicalRelationIdentityModule,
+): void {
+  const identity = live.identity
+  const tableName = identities.format(identity)
+  const liveColumns = collectLiveColumnNames(live, identity, identities, issues)
+
+  collectColumnPropertyIssues(desired, liveColumns, identities, identity, issues)
+
+  collectPrimaryKeyIssues(live, identities, desired, issues, identity, tableName)
+
+  collectOwnedConstraintIssues(live, desired, shape, issues, identities, liveColumns)
 }
 
 /**
@@ -1542,29 +1542,6 @@ function uniqueCatalogIndexes(
     })
 }
 
-/** Reserves canonically unique catalog indexes while recognizing every spelling. */
-function reserveCatalogIndexes(
-  indexes: readonly CatalogIndex[],
-  identity: CanonicalRelationIdentity,
-  identities: CanonicalRelationIdentityModule,
-  physicalNames: ReturnType<DialectNaming['createRegistry']>,
-  representedCatalogNames: Set<string>,
-): void {
-  for (const index of indexes) {
-    representedCatalogNames.add(namespaceNameKey(identity.namespace, index.name))
-  }
-
-  for (const index of uniqueCatalogIndexes(indexes, identity, identities)) {
-    physicalNames.reserve({
-      kind: 'index',
-      owner: identity,
-      name: index.name,
-      token: `catalog:${namespaceNameKey(identity.namespace, index.name)}`,
-      description: `catalog index ${JSON.stringify(index.name)}`,
-    })
-  }
-}
-
 type IndexRepair = Readonly<{
   target: MigrationIndexTarget
   from: MigrationIndexTarget
@@ -1601,6 +1578,29 @@ function namespaceNameKey(
   ])
 }
 
+/** Reserves canonically unique catalog indexes while recognizing every spelling. */
+function reserveCatalogIndexes(
+  indexes: readonly CatalogIndex[],
+  identity: CanonicalRelationIdentity,
+  identities: CanonicalRelationIdentityModule,
+  physicalNames: ReturnType<DialectNaming['createRegistry']>,
+  representedCatalogNames: Set<string>,
+): void {
+  for (const index of indexes) {
+    representedCatalogNames.add(namespaceNameKey(identity.namespace, index.name))
+  }
+
+  for (const index of uniqueCatalogIndexes(indexes, identity, identities)) {
+    physicalNames.reserve({
+      kind: 'index',
+      owner: identity,
+      name: index.name,
+      token: `catalog:${namespaceNameKey(identity.namespace, index.name)}`,
+      description: `catalog index ${JSON.stringify(index.name)}`,
+    })
+  }
+}
+
 type DesiredIndex = ReturnType<typeof desiredIndexes>[number]
 
 type IndexReconciliation = Readonly<{
@@ -1615,228 +1615,6 @@ type IndexReconciliation = Readonly<{
   identities: CanonicalRelationIdentityModule
   physicalNames: ReturnType<DialectNaming['createRegistry']>
 }>
-
-/** Indexes observed catalog indexes and reports duplicate or opaque semantics. */
-function collectLiveIndexes(
-  input: Pick<
-    IndexReconciliation,
-    'live' | 'identity' | 'shape' | 'issues' | 'identities'
-  >,
-): Readonly<{
-  indexes: ReadonlyMap<string, CatalogIndex>
-  unsupportedNames: Set<string>
-}> {
-  const { live, identity, shape, issues, identities } = input
-  const indexes = new Map<string, CatalogIndex>()
-  const unsupportedNames = new Set<string>()
-
-  const ordered = live.indexes
-    .map((liveIndex) => ({
-      liveIndex,
-      identifier: memberIdentifier(identity, 'index', liveIndex.name, identities),
-    }))
-    .sort(
-      (left, right) =>
-        compareCodeUnits(left.identifier.comparisonKey, right.identifier.comparisonKey) ||
-        compareCodeUnits(left.identifier.spelling, right.identifier.spelling),
-    )
-
-  registerCatalogIndexes({
-    ordered,
-    indexes,
-    issues,
-    identity,
-    identities,
-    shape,
-    unsupportedNames,
-  })
-
-  return { indexes, unsupportedNames }
-}
-
-/**
- * Reserves observed index names and reports duplicate or unsupported index definitions.
- *
- * @param input - Catalog index registration inputs and shared accumulators.
- */
-function registerCatalogIndexes(input: CatalogIndexRegistration) {
-  const { ordered, indexes, issues, identity, identities, shape, unsupportedNames } =
-    input
-
-  for (const { liveIndex, identifier } of ordered) {
-    const key = identifier.comparisonKey
-
-    if (indexes.has(key)) {
-      issues.push({
-        identity,
-        target: key,
-        property: 'duplicate_catalog_index',
-        message: `Duplicate catalog index ${identities.format(identity, {
-          role: 'index',
-          spelling: liveIndex.name,
-        })}`,
-      })
-
-      continue
-    }
-
-    indexes.set(key, liveIndex)
-
-    if (
-      shape === 'complete' &&
-      !hasSupportedCatalogSemantics(liveIndex) &&
-      !isRepairableIndex(liveIndex)
-    ) {
-      unsupportedNames.add(key)
-
-      issues.push({
-        identity,
-        target: key,
-        property: 'unsupported_catalog_semantics',
-        message: `Unsupported index catalog semantics for ${identities.format(identity, {
-          role: 'index',
-          spelling: liveIndex.name,
-        })}`,
-      })
-    }
-  }
-}
-
-/**
- * Reconciles desired and observed indexes for one existing relation.
- *
- * Index matching is its own planning phase because generated names match by semantics,
- * while explicit names match by identity. Keeping the complete phase together also
- * localizes the opaque-object guard for destructive index changes.
- */
-function reconcileIndexes({
-  indexRepairs,
-  live,
-  desired,
-  identity,
-  shape,
-  relationStepStart,
-  steps,
-  issues,
-  identities,
-  physicalNames,
-}: IndexReconciliation): void {
-  const claimedLiveIndexNames = new Set<string>()
-  const { indexes: liveIndexes, unsupportedNames: unsupportedLiveIndexNames } =
-    collectLiveIndexes({ live, identity, shape, issues, identities })
-
-  /** Compares one desired index and appends its required Migration Plan steps. */
-  const reconcileIndex = (index: (typeof desired)[number]) =>
-    reconcileDesiredIndex({
-      indexRepairs,
-      index,
-      liveIndexes,
-      identities,
-      issues,
-      identity,
-      physicalNames,
-      steps,
-      claimedLiveIndexNames,
-      unsupportedLiveIndexNames,
-    })
-
-  for (const index of desired) reconcileIndex(index)
-
-  reconcileUnclaimedIndexes(
-    shape,
-    live,
-    claimedLiveIndexNames,
-    identities,
-    steps,
-    identity,
-    relationStepStart,
-    issues,
-  )
-}
-
-/** Unmatched invalid objects remain guarded; names alone never prove ownership. */
-function rejectUnclaimedInvalidIndexes(
-  live: CatalogTable,
-  claimed: Set<string>,
-  identities: CanonicalRelationIdentityModule,
-  identity: CanonicalRelationIdentity,
-  issues: PlanningIssue[],
-): void {
-  for (const index of live.indexes) {
-    const key = identities.member('index', index.name).comparisonKey
-
-    if (isRepairableIndex(index) && !claimed.has(key))
-      issues.push({
-        identity,
-        target: key,
-        property: 'unsupported_catalog_semantics',
-        message: `Unmatched invalid index ${identities.format(identity, { role: 'index', spelling: index.name })} requires inspection`,
-      })
-  }
-}
-
-/**
- * Drops unclaimed indexes only when complete ownership permits their removal.
- *
- * @param shape - Complete or additive relation ownership that controls removal of extra
- *   catalog members.
- * @param live - Observed table or index definition to compare with desired metadata.
- * @param claimedLiveIndexNames - Observed index names already matched to desired indexes.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param steps - Mutable Migration Plan steps accumulated before canonical ordering.
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- * @param relationStepStart - First planned step index for the current relation.
- * @param issues - Mutable validation or capability issues collected before exposing a
- *   plan.
- */
-function reconcileUnclaimedIndexes(
-  shape: string,
-  live: CatalogTable,
-  claimedLiveIndexNames: Set<string>,
-  identities: CanonicalRelationIdentityModule,
-  steps: MigrationStep[],
-  identity: CanonicalRelationIdentity,
-  relationStepStart: number,
-  issues: PlanningIssue[],
-) {
-  rejectUnclaimedInvalidIndexes(live, claimedLiveIndexNames, identities, identity, issues)
-
-  if (shape === 'complete') {
-    const unclaimedIndexes = live.indexes.filter(
-      (liveIndex) =>
-        !claimedLiveIndexNames.has(
-          identities.member('index', liveIndex.name).comparisonKey,
-        ),
-    )
-
-    for (const liveIndex of unclaimedIndexes) {
-      steps.push({
-        kind: 'drop_index',
-        target: indexTarget(identity, liveIndex.name, identities),
-      })
-    }
-  }
-
-  if (
-    live.opaqueObjects.length > 0 &&
-    steps
-      .slice(relationStepStart)
-      .some(
-        (step) =>
-          step.kind === 'alter_column_type' ||
-          step.kind === 'drop_column' ||
-          step.kind === 'drop_index',
-      )
-  ) {
-    issues.push({
-      identity,
-      target: '',
-      property: 'opaque_catalog_object',
-      message: `Cannot destructively change '${identities.format(identity)}' while it contains opaque catalog objects: ${live.opaqueObjects.join(', ')}`,
-    })
-  }
-}
 
 /** Validates authored relation, column, and reference names before lowering. */
 function validateDesiredNames(
@@ -1899,31 +1677,6 @@ type ColumnConstraintReconciliation = Pick<
   | 'reserveUniqueConstraint'
 > &
   Readonly<{ liveColumns: ReadonlyMap<string, CatalogColumn> }>
-
-/** Adds desired unique and foreign-key constraints missing from an existing relation. */
-function appendMissingColumnConstraints(input: ColumnConstraintReconciliation): void {
-  const {
-    live,
-    desired,
-    identity,
-    steps,
-    identities,
-    reserveUniqueConstraint,
-    liveColumns,
-  } = input
-
-  appendMissingUniqueConstraints(
-    desired,
-    liveColumns,
-    live,
-    identities,
-    reserveUniqueConstraint,
-    identity,
-    steps,
-  )
-
-  appendMissingForeignKeys(input)
-}
 
 /**
  * Reserves and adds desired unique keys absent from existing columns.
@@ -2001,29 +1754,6 @@ function appendDroppedColumns(
   }
 }
 
-/** Reconciles columns and their column-owned constraints for one existing relation. */
-function reconcileExistingColumns(input: ExistingColumnReconciliation): void {
-  const { live, desired, identity, shape, steps, identities } = input
-
-  const liveColumns = new Map(
-    live.columns.map((column) => [
-      identities.member('column', column.name).comparisonKey,
-      column,
-    ]),
-  )
-
-  /** Appends a column addition and defers its foreign key until relations exist. */
-  function appendMissingColumn(desiredColumn: LoweredDesiredColumn): void {
-    appendDesiredColumn({ ...input, desiredColumn })
-  }
-
-  reconcileDesiredColumns({ ...input, liveColumns, appendMissingColumn })
-
-  appendDroppedColumns(live, desired, shape, identity, steps, identities)
-
-  appendMissingColumnConstraints({ ...input, liveColumns })
-}
-
 type DroppedTablePlanning = Readonly<{
   catalogTables: readonly CatalogTable[]
   registered: CanonicalRelationRegistry<TableHandle>
@@ -2032,42 +1762,6 @@ type DroppedTablePlanning = Readonly<{
   issues: PlanningIssue[]
   identities: CanonicalRelationIdentityModule
 }>
-
-/** Compares each desired column against the existing relation's canonical column map. */
-function reconcileDesiredColumns(input: DesiredColumnReconciliation) {
-  for (const column of input.desired.columns) reconcileDesiredColumn(input, column)
-}
-
-/**
- * Adds a missing column and reserves its column-owned constraint names.
- *
- * @param input - Missing column planning inputs and shared accumulators.
- */
-function appendDesiredColumn(input: MissingColumnPlanning) {
-  const { desiredColumn, identity, steps, reserveUniqueConstraint } = input
-
-  appendMissingForeignKey(input)
-
-  steps.push({
-    kind: 'add_column',
-    target: {
-      kind: 'column',
-      relation: identity,
-      column: desiredColumn.identifier,
-    },
-    dataType: desiredColumn.dataType,
-    notNull: desiredColumn.notNull,
-    ...(desiredColumn.unique ? { unique: true } : {}),
-    ...(desiredColumn.databaseDefault !== undefined
-      ? { databaseDefault: desiredColumn.databaseDefault }
-      : {}),
-    ...(desiredColumn.generated ? { generated: desiredColumn.generated } : {}),
-    ...(desiredColumn.autoIncrement ? { autoIncrement: true } : {}),
-  })
-
-  if (desiredColumn.unique)
-    reserveUniqueConstraint(identity, desiredColumn.identifier.spelling)
-}
 
 /** Adds drops for owned catalog relations absent from the desired schema. */
 function appendDroppedTables({
@@ -2120,57 +1814,6 @@ type CreatedTablePlanning = Readonly<{
   ) => void
   reserveUniqueConstraint: (owner: CanonicalRelationIdentity, column: string) => void
 }>
-
-/** Adds all steps and physical-name reservations for one absent desired relation. */
-function appendCreatedTable({
-  name,
-  desired,
-  indexes,
-  identity,
-  ensuredNamespaces,
-  steps,
-  deferredForeignKeys,
-  physicalNames,
-  naming,
-  identities,
-  reserveForeignKey,
-  reserveUniqueConstraint,
-}: CreatedTablePlanning): void {
-  if (
-    !ensuredNamespaces.some((existing) => sameNamespace(existing, identity.namespace))
-  ) {
-    steps.push({
-      kind: 'ensure_namespace',
-      target: { kind: 'namespace', namespace: identity.namespace },
-    })
-
-    ensuredNamespaces.push(identity.namespace)
-  }
-
-  steps.push({ kind: 'create_table', target: relationTarget(identity) })
-
-  physicalNames.reserve({
-    kind: 'relation',
-    owner: identity,
-    name,
-    token: `relation:${identities.format(identity)}`,
-    description: `desired relation ${identities.format(identity)}`,
-  })
-
-  reserveCreatedPrimaryKey(naming, identity, desired, identities, physicalNames)
-
-  appendCreatedConstraintsAndIndexes({
-    desired,
-    reserveUniqueConstraint,
-    identity,
-    indexes,
-    physicalNames,
-    identities,
-    steps,
-    reserveForeignKey,
-    deferredForeignKeys,
-  })
-}
 
 type DesiredTablePreparation = Readonly<{
   planning: MigrationPlanningContext
@@ -2292,54 +1935,55 @@ function reserveCreatedPrimaryKey(
   })
 }
 
-/** Resolves and validates one desired relation before plan steps are produced. */
-function prepareDesiredTable({
-  planning,
-  handle,
-  registered,
-  existing,
-  desiredTables,
-  ownership,
-  issues,
+/** Adds all steps and physical-name reservations for one absent desired relation. */
+function appendCreatedTable({
+  name,
+  desired,
+  indexes,
+  identity,
+  ensuredNamespaces,
+  steps,
+  deferredForeignKeys,
+  physicalNames,
   naming,
   identities,
-}: DesiredTablePreparation): PreparedDesiredTable | undefined {
-  const info = handle.getTableMetadata()
-  const identity = identities.resolve(info.relation)
+  reserveForeignKey,
+  reserveUniqueConstraint,
+}: CreatedTablePlanning): void {
+  if (
+    !ensuredNamespaces.some((existing) => sameNamespace(existing, identity.namespace))
+  ) {
+    steps.push({
+      kind: 'ensure_namespace',
+      target: { kind: 'namespace', namespace: identity.namespace },
+    })
 
-  const desired = requireRegisteredDesiredTable(
-    registered,
-    identity,
-    handle,
-    desiredTables,
-    identities,
-    issues,
-  )
-
-  if (!desired) return undefined
-
-  validateCanonicalRelationNames(identity, naming)
-
-  validateDesiredColumnNames(desired, naming)
-
-  const indexes = desiredIndexes(
-    handle,
-    identity,
-    naming,
-    identities,
-    planning.columnNames,
-  )
-
-  validateDesiredIndexes(indexes, identities, identity, naming)
-
-  return {
-    info,
-    identity,
-    live: existing.get(identity),
-    desired,
-    indexes,
-    shape: ownership.relationShape(identity) ?? 'complete',
+    ensuredNamespaces.push(identity.namespace)
   }
+
+  steps.push({ kind: 'create_table', target: relationTarget(identity) })
+
+  physicalNames.reserve({
+    kind: 'relation',
+    owner: identity,
+    name,
+    token: `relation:${identities.format(identity)}`,
+    description: `desired relation ${identities.format(identity)}`,
+  })
+
+  reserveCreatedPrimaryKey(naming, identity, desired, identities, physicalNames)
+
+  appendCreatedConstraintsAndIndexes({
+    desired,
+    reserveUniqueConstraint,
+    identity,
+    indexes,
+    physicalNames,
+    identities,
+    steps,
+    reserveForeignKey,
+    deferredForeignKeys,
+  })
 }
 
 /**
@@ -2430,42 +2074,6 @@ function appendOwnedNamespaces(
   }
 }
 
-/** Reserves observed relation and constraint names before desired names are generated. */
-function reservePlanningCatalogNames(
-  planningCatalog: PlanningCatalog,
-  sortedCatalogTables: readonly CatalogTable[],
-  identities: CanonicalRelationIdentityModule,
-  physicalNames: ReturnType<MigrationPlanningContext['naming']['createRegistry']>,
-  names: RankedNames,
-) {
-  const representedCatalogNames = new Set<string>()
-
-  reserveCatalogTableNames(
-    sortedCatalogTables,
-    physicalNames,
-    representedCatalogNames,
-    names,
-  )
-
-  reservePhysicalCatalogNames(
-    planningCatalog,
-    representedCatalogNames,
-    identities,
-    physicalNames,
-  )
-
-  for (const reservation of planningCatalog.constraintNameReservations) {
-    const owner = reservation.relation
-    physicalNames.reserve({
-      kind: 'check',
-      owner,
-      name: reservation.name,
-      token: `catalog-constraint:${identities.format(owner)}:${reservation.name}`,
-      description: `catalog constraint ${JSON.stringify(reservation.name)}`,
-    })
-  }
-}
-
 /**
  * Reserves catalog names that are not already represented by decoded relations or
  * indexes.
@@ -2513,138 +2121,6 @@ function reservePhysicalCatalogNames(
       name: reservation.name,
       token: `catalog:${namespaceNameKey(reservation.namespace, reservation.name)}`,
       description: `catalog object ${JSON.stringify(reservation.name)}`,
-    })
-  }
-}
-
-/**
- * Reserves observed relations and their index names before generating desired names.
- *
- * @param sortedCatalogTables - Catalog relations in the expected canonical fixture order.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param physicalNames - Registry that detects physical-name collisions in the selected
- *   dialect scopes.
- * @param representedCatalogNames - Observed names already represented by decoded catalog
- *   objects.
- */
-function reserveCatalogTableNames(
-  sortedCatalogTables: readonly CatalogTable[],
-  physicalNames: PhysicalNameRegistry,
-  representedCatalogNames: Set<string>,
-  names: RankedNames,
-) {
-  for (const table of sortedCatalogTables) {
-    const identity = table.identity
-    const namespace = identity.namespace
-    reserveCatalogConstraintNames(
-      names.identitiesFor(identity),
-      identity,
-      physicalNames,
-      representedCatalogNames,
-      namespace,
-      table,
-    )
-  }
-}
-
-/**
- * Reserves catalog constraint names within their required dialect uniqueness scope.
- *
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- * @param physicalNames - Registry that detects physical-name collisions in the selected
- *   dialect scopes.
- * @param representedCatalogNames - Observed names already represented by decoded catalog
- *   objects.
- * @param namespace - Ordered role-tagged namespace segments used for identity resolution.
- * @param table - Table metadata or evidence used to resolve its members.
- */
-function reserveCatalogConstraintNames(
-  identities: CanonicalRelationIdentityModule,
-  identity: CanonicalRelationIdentity,
-  physicalNames: PhysicalNameRegistry,
-  representedCatalogNames: Set<string>,
-  namespace: readonly CanonicalNamespaceSegment[],
-  table: CatalogTable,
-) {
-  const relationToken = `relation:${identities.format(identity)}`
-  physicalNames.reserve({
-    kind: 'relation',
-    owner: identity,
-    name: identity.relation.spelling,
-    token: relationToken,
-    description: `catalog relation ${identities.format(identity)}`,
-  })
-
-  representedCatalogNames.add(namespaceNameKey(namespace, identity.relation.spelling))
-
-  reserveCatalogIndexes(
-    table.indexes,
-    identity,
-    identities,
-    physicalNames,
-    representedCatalogNames,
-  )
-
-  reserveCatalogKeys(
-    table,
-    namespace,
-    identities,
-    identity,
-    physicalNames,
-    representedCatalogNames,
-  )
-}
-
-/**
- * Reserves observed primary, unique, and foreign-key names.
- *
- * @param table - Table metadata or evidence used to resolve its members.
- * @param namespace - Ordered role-tagged namespace segments used for identity resolution.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- * @param physicalNames - Registry that detects physical-name collisions in the selected
- *   dialect scopes.
- * @param representedCatalogNames - Observed names already represented by decoded catalog
- *   objects.
- */
-function reserveCatalogKeys(
-  table: CatalogTable,
-  namespace: readonly CanonicalNamespaceSegment[],
-  identities: CanonicalRelationIdentityModule,
-  identity: CanonicalRelationIdentity,
-  physicalNames: PhysicalNameRegistry,
-  representedCatalogNames: Set<string>,
-) {
-  reserveCatalogPrimaryKey(
-    table,
-    namespace,
-    identities,
-    identity,
-    physicalNames,
-    representedCatalogNames,
-  )
-
-  reserveCatalogUniqueKeys(
-    table,
-    namespace,
-    identities,
-    identity,
-    physicalNames,
-    representedCatalogNames,
-  )
-
-  for (const constraint of table.foreignKeys) {
-    if (constraint.name === undefined) continue
-
-    physicalNames.reserve({
-      kind: 'foreignKey',
-      owner: identity,
-      name: constraint.name,
-      token: `catalog-constraint:${identities.format(identity)}:${constraint.name}`,
-      description: `catalog foreign key ${JSON.stringify(constraint.name)}`,
     })
   }
 }
@@ -2742,6 +2218,174 @@ function reserveCatalogPrimaryKey(
 }
 
 /**
+ * Reserves observed primary, unique, and foreign-key names.
+ *
+ * @param table - Table metadata or evidence used to resolve its members.
+ * @param namespace - Ordered role-tagged namespace segments used for identity resolution.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ * @param physicalNames - Registry that detects physical-name collisions in the selected
+ *   dialect scopes.
+ * @param representedCatalogNames - Observed names already represented by decoded catalog
+ *   objects.
+ */
+function reserveCatalogKeys(
+  table: CatalogTable,
+  namespace: readonly CanonicalNamespaceSegment[],
+  identities: CanonicalRelationIdentityModule,
+  identity: CanonicalRelationIdentity,
+  physicalNames: PhysicalNameRegistry,
+  representedCatalogNames: Set<string>,
+) {
+  reserveCatalogPrimaryKey(
+    table,
+    namespace,
+    identities,
+    identity,
+    physicalNames,
+    representedCatalogNames,
+  )
+
+  reserveCatalogUniqueKeys(
+    table,
+    namespace,
+    identities,
+    identity,
+    physicalNames,
+    representedCatalogNames,
+  )
+
+  for (const constraint of table.foreignKeys) {
+    if (constraint.name === undefined) continue
+
+    physicalNames.reserve({
+      kind: 'foreignKey',
+      owner: identity,
+      name: constraint.name,
+      token: `catalog-constraint:${identities.format(identity)}:${constraint.name}`,
+      description: `catalog foreign key ${JSON.stringify(constraint.name)}`,
+    })
+  }
+}
+
+/**
+ * Reserves catalog constraint names within their required dialect uniqueness scope.
+ *
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ * @param physicalNames - Registry that detects physical-name collisions in the selected
+ *   dialect scopes.
+ * @param representedCatalogNames - Observed names already represented by decoded catalog
+ *   objects.
+ * @param namespace - Ordered role-tagged namespace segments used for identity resolution.
+ * @param table - Table metadata or evidence used to resolve its members.
+ */
+function reserveCatalogConstraintNames(
+  identities: CanonicalRelationIdentityModule,
+  identity: CanonicalRelationIdentity,
+  physicalNames: PhysicalNameRegistry,
+  representedCatalogNames: Set<string>,
+  namespace: readonly CanonicalNamespaceSegment[],
+  table: CatalogTable,
+) {
+  const relationToken = `relation:${identities.format(identity)}`
+  physicalNames.reserve({
+    kind: 'relation',
+    owner: identity,
+    name: identity.relation.spelling,
+    token: relationToken,
+    description: `catalog relation ${identities.format(identity)}`,
+  })
+
+  representedCatalogNames.add(namespaceNameKey(namespace, identity.relation.spelling))
+
+  reserveCatalogIndexes(
+    table.indexes,
+    identity,
+    identities,
+    physicalNames,
+    representedCatalogNames,
+  )
+
+  reserveCatalogKeys(
+    table,
+    namespace,
+    identities,
+    identity,
+    physicalNames,
+    representedCatalogNames,
+  )
+}
+
+/**
+ * Reserves observed relations and their index names before generating desired names.
+ *
+ * @param sortedCatalogTables - Catalog relations in the expected canonical fixture order.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param physicalNames - Registry that detects physical-name collisions in the selected
+ *   dialect scopes.
+ * @param representedCatalogNames - Observed names already represented by decoded catalog
+ *   objects.
+ */
+function reserveCatalogTableNames(
+  sortedCatalogTables: readonly CatalogTable[],
+  physicalNames: PhysicalNameRegistry,
+  representedCatalogNames: Set<string>,
+  names: RankedNames,
+) {
+  for (const table of sortedCatalogTables) {
+    const identity = table.identity
+    const namespace = identity.namespace
+    reserveCatalogConstraintNames(
+      names.identitiesFor(identity),
+      identity,
+      physicalNames,
+      representedCatalogNames,
+      namespace,
+      table,
+    )
+  }
+}
+
+/** Reserves observed relation and constraint names before desired names are generated. */
+function reservePlanningCatalogNames(
+  planningCatalog: PlanningCatalog,
+  sortedCatalogTables: readonly CatalogTable[],
+  identities: CanonicalRelationIdentityModule,
+  physicalNames: ReturnType<MigrationPlanningContext['naming']['createRegistry']>,
+  names: RankedNames,
+) {
+  const representedCatalogNames = new Set<string>()
+
+  reserveCatalogTableNames(
+    sortedCatalogTables,
+    physicalNames,
+    representedCatalogNames,
+    names,
+  )
+
+  reservePhysicalCatalogNames(
+    planningCatalog,
+    representedCatalogNames,
+    identities,
+    physicalNames,
+  )
+
+  for (const reservation of planningCatalog.constraintNameReservations) {
+    const owner = reservation.relation
+    physicalNames.reserve({
+      kind: 'check',
+      owner,
+      name: reservation.name,
+      token: `catalog-constraint:${identities.format(owner)}:${reservation.name}`,
+      description: `catalog constraint ${JSON.stringify(reservation.name)}`,
+    })
+  }
+}
+
+/**
  * Reserves the deterministic names used by a desired unique constraint.
  *
  * @param owner - Canonical identity of the constrained table.
@@ -2832,48 +2476,6 @@ function assertPlanningIssues(
     })
 }
 
-/**
- * Reconciles desired tables with an introspected catalog into one canonical plan.
- *
- * @param schemas - Registered desired table handles.
- * @param catalog - Introspected catalog snapshot and namespace context.
- * @param planning - Selected member's bound planning semantics.
- * @param registrationDefault - Optional namespace for registrations that omit one.
- * @param ownershipDeclarations - Explicit relation and namespace authority declarations.
- */
-function buildMigrationPlan(
-  schemas: readonly TableHandle[],
-  catalog: CatalogSnapshot,
-  planning: MigrationPlanningContext,
-  registrationDefault?: readonly NamespaceIdentifierInput[],
-  ownershipDeclarations: readonly MigrationOwnershipDeclaration[] = [],
-): PlannedMigration {
-  const state = createPlanningState(
-    schemas,
-    catalog,
-    planning,
-    registrationDefault,
-    ownershipDeclarations,
-  )
-
-  reconcileDesiredTables(state)
-  state.steps.push(...state.deferredForeignKeys)
-  appendDroppedTables({ ...state, catalogTables: state.sortedCatalogTables })
-  assertPlanningIssues(state.issues, state.identities)
-  const planned = completeMigrationPlan(
-    state.steps,
-    planning,
-    catalog,
-    registrationDefault,
-    state.names.originalIdentity,
-    state.desiredTables,
-    state.planningCatalog,
-    schemas,
-  )
-
-  return { ...planned, indexRepairs: state.indexRepairs }
-}
-
 /** Sorts the completed Migration Plan and attaches its resolved Semantic Profile. */
 function completeMigrationPlan(
   steps: MigrationStep[],
@@ -2946,61 +2548,6 @@ function registerLoweredTables(
   return { desiredTables, lowered }
 }
 
-/** Appends schema changes for each registered desired relation. */
-function reconcileDesiredTables(input: DesiredTableReconciliation) {
-  for (const handle of input.sortedSchemas) reconcileDesiredTable(handle, input)
-}
-
-/**
- * Constructs a Migration Plan from registered tables and a catalog snapshot.
- * This interface is synchronous and performs no database operations.
- *
- * @example
- *   const planning = selectedMigration.planning
- *   const { plan } = planMigration([Users], observedCatalog, planning)
- *
- * @param schemas - Registered desired table handles.
- * @param catalog - Introspected catalog snapshot and namespace context.
- * @param planning - Selected member's bound planning semantics.
- * @param options - Migration registration options.
- *
- * @returns The semantic plan and its reusable identity and lowered-table registries.
- *
- * @throws {MigrationError} When identity resolution, desired lowering, or reconciliation
- *   fails, including unsupported schema drift.
- */
-function planMigration(
-  schemas: readonly TableHandle[],
-  catalog: CatalogSnapshot,
-  planning: MigrationPlanningContext,
-  options: {
-    registrationDefault?: readonly NamespaceIdentifierInput[]
-    migrationOwnership?: readonly MigrationOwnershipDeclaration[]
-    renames?: readonly MigrationColumnRename[]
-  } = {},
-): PlannedMigration {
-  try {
-    const projected = projectColumnRenames(schemas, catalog, planning, options)
-    const planned = buildMigrationPlan(
-      schemas,
-      projected.catalog,
-      planning,
-      options.registrationDefault,
-      options.migrationOwnership ?? [],
-    )
-
-    return {
-      ...planned,
-      originalCatalogSnapshot: catalog,
-      plan: {
-        steps: [...projected.steps, ...planned.plan.steps].sort(compareMigrationSteps),
-      },
-    }
-  } catch (cause) {
-    throw migrationPlanningError(cause)
-  }
-}
-
 /** Preserves authored ownership errors and normalizes schema failures during planning. */
 function migrationPlanningError(cause: unknown): unknown {
   if (
@@ -3013,68 +2560,6 @@ function migrationPlanningError(cause: unknown): unknown {
     })
 
   return cause
-}
-
-/**
- * Matches an existing index and adds creation or replacement steps when supported.
- *
- * @param input - Desired index reconciliation inputs and shared accumulators.
- */
-function reconcileDesiredIndex(input: DesiredIndexReconciliation): void {
-  const { index, identities, identity, steps, claimedLiveIndexNames } = input
-
-  const matched = findDesiredIndex(input)
-
-  if (matched.ambiguous) return
-
-  const current = matched.current
-
-  if (!current) {
-    reserveIndexCreationName(input)
-
-    steps.push({
-      kind: 'create_index',
-      target: { kind: 'index', relation: identity, index: index.name },
-      columns: index.columns,
-      unique: index.unique,
-    })
-
-    return
-  }
-
-  const currentKey = identities.member('index', current.name).comparisonKey
-  claimedLiveIndexNames.add(currentKey)
-
-  collectIndexDefinitionIssues({ ...input, current, currentKey })
-
-  if (
-    isRepairableIndex(current) &&
-    current.unique === index.unique &&
-    arraysEqual(
-      memberKeys('column', current.columns, identities),
-      index.columns.map((column) => column.comparisonKey),
-    )
-  ) {
-    if (currentKey !== index.name.comparisonKey) reserveIndexCreationName(input)
-
-    const target: MigrationIndexTarget = {
-      kind: 'index',
-      relation: identity,
-      index: index.name,
-    }
-
-    input.indexRepairs.push({
-      target,
-      from: indexTarget(identity, current.name, identities),
-    })
-
-    steps.push({
-      kind: 'create_index',
-      target,
-      columns: index.columns,
-      unique: index.unique,
-    })
-  }
 }
 
 /** Reserves the replacement name before any cleanup can remove the observed index. */
@@ -3092,6 +2577,176 @@ function reserveIndexCreationName(input: DesiredIndexReconciliation): void {
 /** An invalid index needs supported, known semantics before planning can propose recovery. */
 function isRepairableIndex(index: CatalogIndex): boolean {
   return index.semanticCompleteness === 'supportedSimple' && index.isInvalid === true
+}
+
+/**
+ * Reserves observed index names and reports duplicate or unsupported index definitions.
+ *
+ * @param input - Catalog index registration inputs and shared accumulators.
+ */
+function registerCatalogIndexes(input: CatalogIndexRegistration) {
+  const { ordered, indexes, issues, identity, identities, shape, unsupportedNames } =
+    input
+
+  for (const { liveIndex, identifier } of ordered) {
+    const key = identifier.comparisonKey
+
+    if (indexes.has(key)) {
+      issues.push({
+        identity,
+        target: key,
+        property: 'duplicate_catalog_index',
+        message: `Duplicate catalog index ${identities.format(identity, {
+          role: 'index',
+          spelling: liveIndex.name,
+        })}`,
+      })
+
+      continue
+    }
+
+    indexes.set(key, liveIndex)
+
+    if (
+      shape === 'complete' &&
+      !hasSupportedCatalogSemantics(liveIndex) &&
+      !isRepairableIndex(liveIndex)
+    ) {
+      unsupportedNames.add(key)
+
+      issues.push({
+        identity,
+        target: key,
+        property: 'unsupported_catalog_semantics',
+        message: `Unsupported index catalog semantics for ${identities.format(identity, {
+          role: 'index',
+          spelling: liveIndex.name,
+        })}`,
+      })
+    }
+  }
+}
+
+/** Indexes observed catalog indexes and reports duplicate or opaque semantics. */
+function collectLiveIndexes(
+  input: Pick<
+    IndexReconciliation,
+    'live' | 'identity' | 'shape' | 'issues' | 'identities'
+  >,
+): Readonly<{
+  indexes: ReadonlyMap<string, CatalogIndex>
+  unsupportedNames: Set<string>
+}> {
+  const { live, identity, shape, issues, identities } = input
+  const indexes = new Map<string, CatalogIndex>()
+  const unsupportedNames = new Set<string>()
+
+  const ordered = live.indexes
+    .map((liveIndex) => ({
+      liveIndex,
+      identifier: memberIdentifier(identity, 'index', liveIndex.name, identities),
+    }))
+    .sort(
+      (left, right) =>
+        compareCodeUnits(left.identifier.comparisonKey, right.identifier.comparisonKey) ||
+        compareCodeUnits(left.identifier.spelling, right.identifier.spelling),
+    )
+
+  registerCatalogIndexes({
+    ordered,
+    indexes,
+    issues,
+    identity,
+    identities,
+    shape,
+    unsupportedNames,
+  })
+
+  return { indexes, unsupportedNames }
+}
+
+/** Unmatched invalid objects remain guarded; names alone never prove ownership. */
+function rejectUnclaimedInvalidIndexes(
+  live: CatalogTable,
+  claimed: Set<string>,
+  identities: CanonicalRelationIdentityModule,
+  identity: CanonicalRelationIdentity,
+  issues: PlanningIssue[],
+): void {
+  for (const index of live.indexes) {
+    const key = identities.member('index', index.name).comparisonKey
+
+    if (isRepairableIndex(index) && !claimed.has(key))
+      issues.push({
+        identity,
+        target: key,
+        property: 'unsupported_catalog_semantics',
+        message: `Unmatched invalid index ${identities.format(identity, { role: 'index', spelling: index.name })} requires inspection`,
+      })
+  }
+}
+
+/**
+ * Drops unclaimed indexes only when complete ownership permits their removal.
+ *
+ * @param shape - Complete or additive relation ownership that controls removal of extra
+ *   catalog members.
+ * @param live - Observed table or index definition to compare with desired metadata.
+ * @param claimedLiveIndexNames - Observed index names already matched to desired indexes.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param steps - Mutable Migration Plan steps accumulated before canonical ordering.
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ * @param relationStepStart - First planned step index for the current relation.
+ * @param issues - Mutable validation or capability issues collected before exposing a
+ *   plan.
+ */
+function reconcileUnclaimedIndexes(
+  shape: string,
+  live: CatalogTable,
+  claimedLiveIndexNames: Set<string>,
+  identities: CanonicalRelationIdentityModule,
+  steps: MigrationStep[],
+  identity: CanonicalRelationIdentity,
+  relationStepStart: number,
+  issues: PlanningIssue[],
+) {
+  rejectUnclaimedInvalidIndexes(live, claimedLiveIndexNames, identities, identity, issues)
+
+  if (shape === 'complete') {
+    const unclaimedIndexes = live.indexes.filter(
+      (liveIndex) =>
+        !claimedLiveIndexNames.has(
+          identities.member('index', liveIndex.name).comparisonKey,
+        ),
+    )
+
+    for (const liveIndex of unclaimedIndexes) {
+      steps.push({
+        kind: 'drop_index',
+        target: indexTarget(identity, liveIndex.name, identities),
+      })
+    }
+  }
+
+  if (
+    live.opaqueObjects.length > 0 &&
+    steps
+      .slice(relationStepStart)
+      .some(
+        (step) =>
+          step.kind === 'alter_column_type' ||
+          step.kind === 'drop_column' ||
+          step.kind === 'drop_index',
+      )
+  ) {
+    issues.push({
+      identity,
+      target: '',
+      property: 'opaque_catalog_object',
+      message: `Cannot destructively change '${identities.format(identity)}' while it contains opaque catalog objects: ${live.opaqueObjects.join(', ')}`,
+    })
+  }
 }
 
 /**
@@ -3266,61 +2921,6 @@ type MigrationPlanningState = DesiredTableReconciliation & {
   sortedCatalogTables: CatalogTable[]
 }
 
-/**
- * Resolves desired schema, catalog evidence, ownership, and shared planning accumulators.
- *
- * @param schemas - Registered table handles defining the desired schema.
- * @param catalog - Observed catalog evidence used for desired-schema comparison.
- * @param planning - Selected identity, naming, and schema semantics for Migration Plan
- *   construction.
- * @param registrationDefault - Explicit namespace default used before the session's
- *   writable default.
- * @param ownershipDeclarations - Authored declarations of relation and namespace
- *   migration authority.
- *
- * @returns Desired schema, catalog evidence, ownership, and shared planning accumulators.
- */
-function createPlanningState(
-  schemas: readonly TableHandle[],
-  catalog: CatalogSnapshot,
-  planning: MigrationPlanningContext,
-  registrationDefault?: readonly NamespaceIdentifierInput[],
-  ownershipDeclarations: readonly MigrationOwnershipDeclaration[] = [],
-): MigrationPlanningState {
-  const { lowered, ...desiredState } = initializeDesiredPlanning(
-    schemas,
-    catalog,
-    planning,
-    registrationDefault,
-  )
-
-  const { identities, desiredTables, issues, naming, steps } = desiredState
-  const catalogState = resolvePlanningCatalog(
-    schemas,
-    ownershipDeclarations,
-    identities,
-    catalog,
-    desiredTables,
-    lowered,
-    issues,
-    desiredState.names.identitiesFor,
-  )
-
-  const { planningCatalog, ownership, sortedCatalogTables } = catalogState
-  validateCatalogNames(sortedCatalogTables, desiredState.names)
-  const reservations = createPlanningReservations(
-    planningCatalog,
-    naming,
-    identities,
-    ownership,
-    sortedCatalogTables,
-    steps,
-    desiredState.names,
-  )
-
-  return { ...desiredState, ...catalogState, ...reservations, planning, indexRepairs: [] }
-}
-
 /** Validates catalog members even when reconciliation does not address them. */
 function validateCatalogNames(
   sortedCatalogTables: readonly CatalogTable[],
@@ -3389,56 +2989,6 @@ function resolvePlanningCatalog(
 
   const existing = catalogTableMap(sortedCatalogTables, issues, identities)
   return { planningCatalog, ownership, sortedCatalogTables, existing }
-}
-
-/**
- * Validates one desired relation and plans its creation or reconciliation.
- *
- * @param handle - Table handle whose schema and relation metadata are required.
- * @param input - Desired table reconciliation inputs and shared accumulators.
- */
-function reconcileDesiredTable(
-  handle: TableHandle,
-  input: DesiredTableReconciliation,
-): void {
-  const identityForNames = input.identities.resolve(handle.getTableMetadata().relation)
-  input = {
-    ...input,
-    identities: input.names.identitiesFor(identityForNames),
-    naming: input.names.namingFor(identityForNames),
-  }
-  const { issues, identities, ensuredSchemas, steps } = input
-  const prepared = prepareDesiredTable({ ...input, handle })
-
-  if (!prepared) return
-
-  const { info, identity, live, desired: createAst, indexes, shape } = prepared
-
-  if (!live) {
-    appendCreatedTable({
-      ...input,
-      name: info.name,
-      desired: createAst,
-      indexes,
-      identity,
-      ensuredNamespaces: ensuredSchemas,
-    })
-
-    return
-  }
-
-  const relationStepStart = steps.length
-  collectManagedPropertyIssues(live, createAst, shape, issues, identities)
-  reconcileExistingColumns({ ...input, live, desired: createAst, identity, shape })
-
-  reconcileIndexes({
-    ...input,
-    live,
-    desired: indexes,
-    identity,
-    shape,
-    relationStepStart,
-  })
 }
 
 type DesiredUniqueConstraintMatching = {
@@ -3580,6 +3130,11 @@ function reconcileDesiredColumn(
   appendColumnAlterations(input, desiredColumn, properties)
 }
 
+/** Compares each desired column against the existing relation's canonical column map. */
+function reconcileDesiredColumns(input: DesiredColumnReconciliation) {
+  for (const column of input.desired.columns) reconcileDesiredColumn(input, column)
+}
+
 /**
  * Finds an index by authored name or unambiguous generated-index semantics.
  *
@@ -3626,6 +3181,120 @@ function findDesiredIndex(input: DesiredIndexReconciliation) {
 }
 
 /**
+ * Matches an existing index and adds creation or replacement steps when supported.
+ *
+ * @param input - Desired index reconciliation inputs and shared accumulators.
+ */
+function reconcileDesiredIndex(input: DesiredIndexReconciliation): void {
+  const { index, identities, identity, steps, claimedLiveIndexNames } = input
+
+  const matched = findDesiredIndex(input)
+
+  if (matched.ambiguous) return
+
+  const current = matched.current
+
+  if (!current) {
+    reserveIndexCreationName(input)
+
+    steps.push({
+      kind: 'create_index',
+      target: { kind: 'index', relation: identity, index: index.name },
+      columns: index.columns,
+      unique: index.unique,
+    })
+
+    return
+  }
+
+  const currentKey = identities.member('index', current.name).comparisonKey
+  claimedLiveIndexNames.add(currentKey)
+
+  collectIndexDefinitionIssues({ ...input, current, currentKey })
+
+  if (
+    isRepairableIndex(current) &&
+    current.unique === index.unique &&
+    arraysEqual(
+      memberKeys('column', current.columns, identities),
+      index.columns.map((column) => column.comparisonKey),
+    )
+  ) {
+    if (currentKey !== index.name.comparisonKey) reserveIndexCreationName(input)
+
+    const target: MigrationIndexTarget = {
+      kind: 'index',
+      relation: identity,
+      index: index.name,
+    }
+
+    input.indexRepairs.push({
+      target,
+      from: indexTarget(identity, current.name, identities),
+    })
+
+    steps.push({
+      kind: 'create_index',
+      target,
+      columns: index.columns,
+      unique: index.unique,
+    })
+  }
+}
+
+/**
+ * Reconciles desired and observed indexes for one existing relation.
+ *
+ * Index matching is its own planning phase because generated names match by semantics,
+ * while explicit names match by identity. Keeping the complete phase together also
+ * localizes the opaque-object guard for destructive index changes.
+ */
+function reconcileIndexes({
+  indexRepairs,
+  live,
+  desired,
+  identity,
+  shape,
+  relationStepStart,
+  steps,
+  issues,
+  identities,
+  physicalNames,
+}: IndexReconciliation): void {
+  const claimedLiveIndexNames = new Set<string>()
+  const { indexes: liveIndexes, unsupportedNames: unsupportedLiveIndexNames } =
+    collectLiveIndexes({ live, identity, shape, issues, identities })
+
+  /** Compares one desired index and appends its required Migration Plan steps. */
+  const reconcileIndex = (index: (typeof desired)[number]) =>
+    reconcileDesiredIndex({
+      indexRepairs,
+      index,
+      liveIndexes,
+      identities,
+      issues,
+      identity,
+      physicalNames,
+      steps,
+      claimedLiveIndexNames,
+      unsupportedLiveIndexNames,
+    })
+
+  for (const index of desired) reconcileIndex(index)
+
+  reconcileUnclaimedIndexes(
+    shape,
+    live,
+    claimedLiveIndexNames,
+    identities,
+    steps,
+    identity,
+    relationStepStart,
+    issues,
+  )
+}
+
+/**
  * Reserves and defers a new column's foreign key until its target relation exists.
  *
  * @param input - Missing column planning inputs and shared accumulators.
@@ -3650,6 +3319,37 @@ function appendMissingForeignKey(input: MissingColumnPlanning) {
       references: structuredReference(desiredColumn.reference),
     })
   }
+}
+
+/**
+ * Adds a missing column and reserves its column-owned constraint names.
+ *
+ * @param input - Missing column planning inputs and shared accumulators.
+ */
+function appendDesiredColumn(input: MissingColumnPlanning) {
+  const { desiredColumn, identity, steps, reserveUniqueConstraint } = input
+
+  appendMissingForeignKey(input)
+
+  steps.push({
+    kind: 'add_column',
+    target: {
+      kind: 'column',
+      relation: identity,
+      column: desiredColumn.identifier,
+    },
+    dataType: desiredColumn.dataType,
+    notNull: desiredColumn.notNull,
+    ...(desiredColumn.unique ? { unique: true } : {}),
+    ...(desiredColumn.databaseDefault !== undefined
+      ? { databaseDefault: desiredColumn.databaseDefault }
+      : {}),
+    ...(desiredColumn.generated ? { generated: desiredColumn.generated } : {}),
+    ...(desiredColumn.autoIncrement ? { autoIncrement: true } : {}),
+  })
+
+  if (desiredColumn.unique)
+    reserveUniqueConstraint(identity, desiredColumn.identifier.spelling)
 }
 
 type CatalogIndexRegistration = {
@@ -3710,6 +3410,54 @@ function appendMissingForeignKeys(input: ColumnConstraintReconciliation) {
       references: structuredReference(desiredColumn.reference),
     })
   }
+}
+
+/** Adds desired unique and foreign-key constraints missing from an existing relation. */
+function appendMissingColumnConstraints(input: ColumnConstraintReconciliation): void {
+  const {
+    live,
+    desired,
+    identity,
+    steps,
+    identities,
+    reserveUniqueConstraint,
+    liveColumns,
+  } = input
+
+  appendMissingUniqueConstraints(
+    desired,
+    liveColumns,
+    live,
+    identities,
+    reserveUniqueConstraint,
+    identity,
+    steps,
+  )
+
+  appendMissingForeignKeys(input)
+}
+
+/** Reconciles columns and their column-owned constraints for one existing relation. */
+function reconcileExistingColumns(input: ExistingColumnReconciliation): void {
+  const { live, desired, identity, shape, steps, identities } = input
+
+  const liveColumns = new Map(
+    live.columns.map((column) => [
+      identities.member('column', column.name).comparisonKey,
+      column,
+    ]),
+  )
+
+  /** Appends a column addition and defers its foreign key until relations exist. */
+  function appendMissingColumn(desiredColumn: LoweredDesiredColumn): void {
+    appendDesiredColumn({ ...input, desiredColumn })
+  }
+
+  reconcileDesiredColumns({ ...input, liveColumns, appendMissingColumn })
+
+  appendDroppedColumns(live, desired, shape, identity, steps, identities)
+
+  appendMissingColumnConstraints({ ...input, liveColumns })
 }
 
 /**
@@ -3844,6 +3592,61 @@ function initializeDesiredPlanning(
 }
 
 /**
+ * Resolves desired schema, catalog evidence, ownership, and shared planning accumulators.
+ *
+ * @param schemas - Registered table handles defining the desired schema.
+ * @param catalog - Observed catalog evidence used for desired-schema comparison.
+ * @param planning - Selected identity, naming, and schema semantics for Migration Plan
+ *   construction.
+ * @param registrationDefault - Explicit namespace default used before the session's
+ *   writable default.
+ * @param ownershipDeclarations - Authored declarations of relation and namespace
+ *   migration authority.
+ *
+ * @returns Desired schema, catalog evidence, ownership, and shared planning accumulators.
+ */
+function createPlanningState(
+  schemas: readonly TableHandle[],
+  catalog: CatalogSnapshot,
+  planning: MigrationPlanningContext,
+  registrationDefault?: readonly NamespaceIdentifierInput[],
+  ownershipDeclarations: readonly MigrationOwnershipDeclaration[] = [],
+): MigrationPlanningState {
+  const { lowered, ...desiredState } = initializeDesiredPlanning(
+    schemas,
+    catalog,
+    planning,
+    registrationDefault,
+  )
+
+  const { identities, desiredTables, issues, naming, steps } = desiredState
+  const catalogState = resolvePlanningCatalog(
+    schemas,
+    ownershipDeclarations,
+    identities,
+    catalog,
+    desiredTables,
+    lowered,
+    issues,
+    desiredState.names.identitiesFor,
+  )
+
+  const { planningCatalog, ownership, sortedCatalogTables } = catalogState
+  validateCatalogNames(sortedCatalogTables, desiredState.names)
+  const reservations = createPlanningReservations(
+    planningCatalog,
+    naming,
+    identities,
+    ownership,
+    sortedCatalogTables,
+    steps,
+    desiredState.names,
+  )
+
+  return { ...desiredState, ...catalogState, ...reservations, planning, indexRepairs: [] }
+}
+
+/**
  * Registers a relation and records duplicate handles or missing lowered schema evidence.
  *
  * @param registered - Registered table handles indexed by canonical relation identity.
@@ -3890,6 +3693,203 @@ function requireRegisteredDesiredTable(
   }
 
   return desired
+}
+
+/** Resolves and validates one desired relation before plan steps are produced. */
+function prepareDesiredTable({
+  planning,
+  handle,
+  registered,
+  existing,
+  desiredTables,
+  ownership,
+  issues,
+  naming,
+  identities,
+}: DesiredTablePreparation): PreparedDesiredTable | undefined {
+  const info = handle.getTableMetadata()
+  const identity = identities.resolve(info.relation)
+
+  const desired = requireRegisteredDesiredTable(
+    registered,
+    identity,
+    handle,
+    desiredTables,
+    identities,
+    issues,
+  )
+
+  if (!desired) return undefined
+
+  validateCanonicalRelationNames(identity, naming)
+
+  validateDesiredColumnNames(desired, naming)
+
+  const indexes = desiredIndexes(
+    handle,
+    identity,
+    naming,
+    identities,
+    planning.columnNames,
+  )
+
+  validateDesiredIndexes(indexes, identities, identity, naming)
+
+  return {
+    info,
+    identity,
+    live: existing.get(identity),
+    desired,
+    indexes,
+    shape: ownership.relationShape(identity) ?? 'complete',
+  }
+}
+
+/**
+ * Validates one desired relation and plans its creation or reconciliation.
+ *
+ * @param handle - Table handle whose schema and relation metadata are required.
+ * @param input - Desired table reconciliation inputs and shared accumulators.
+ */
+function reconcileDesiredTable(
+  handle: TableHandle,
+  input: DesiredTableReconciliation,
+): void {
+  const identityForNames = input.identities.resolve(handle.getTableMetadata().relation)
+  input = {
+    ...input,
+    identities: input.names.identitiesFor(identityForNames),
+    naming: input.names.namingFor(identityForNames),
+  }
+  const { issues, identities, ensuredSchemas, steps } = input
+  const prepared = prepareDesiredTable({ ...input, handle })
+
+  if (!prepared) return
+
+  const { info, identity, live, desired: createAst, indexes, shape } = prepared
+
+  if (!live) {
+    appendCreatedTable({
+      ...input,
+      name: info.name,
+      desired: createAst,
+      indexes,
+      identity,
+      ensuredNamespaces: ensuredSchemas,
+    })
+
+    return
+  }
+
+  const relationStepStart = steps.length
+  collectManagedPropertyIssues(live, createAst, shape, issues, identities)
+  reconcileExistingColumns({ ...input, live, desired: createAst, identity, shape })
+
+  reconcileIndexes({
+    ...input,
+    live,
+    desired: indexes,
+    identity,
+    shape,
+    relationStepStart,
+  })
+}
+
+/** Appends schema changes for each registered desired relation. */
+function reconcileDesiredTables(input: DesiredTableReconciliation) {
+  for (const handle of input.sortedSchemas) reconcileDesiredTable(handle, input)
+}
+
+/**
+ * Reconciles desired tables with an introspected catalog into one canonical plan.
+ *
+ * @param schemas - Registered desired table handles.
+ * @param catalog - Introspected catalog snapshot and namespace context.
+ * @param planning - Selected member's bound planning semantics.
+ * @param registrationDefault - Optional namespace for registrations that omit one.
+ * @param ownershipDeclarations - Explicit relation and namespace authority declarations.
+ */
+function buildMigrationPlan(
+  schemas: readonly TableHandle[],
+  catalog: CatalogSnapshot,
+  planning: MigrationPlanningContext,
+  registrationDefault?: readonly NamespaceIdentifierInput[],
+  ownershipDeclarations: readonly MigrationOwnershipDeclaration[] = [],
+): PlannedMigration {
+  const state = createPlanningState(
+    schemas,
+    catalog,
+    planning,
+    registrationDefault,
+    ownershipDeclarations,
+  )
+
+  reconcileDesiredTables(state)
+  state.steps.push(...state.deferredForeignKeys)
+  appendDroppedTables({ ...state, catalogTables: state.sortedCatalogTables })
+  assertPlanningIssues(state.issues, state.identities)
+  const planned = completeMigrationPlan(
+    state.steps,
+    planning,
+    catalog,
+    registrationDefault,
+    state.names.originalIdentity,
+    state.desiredTables,
+    state.planningCatalog,
+    schemas,
+  )
+
+  return { ...planned, indexRepairs: state.indexRepairs }
+}
+
+/**
+ * Constructs a Migration Plan from registered tables and a catalog snapshot.
+ * This interface is synchronous and performs no database operations.
+ *
+ * @example
+ *   const planning = selectedMigration.planning
+ *   const { plan } = planMigration([Users], observedCatalog, planning)
+ *
+ * @param schemas - Registered desired table handles.
+ * @param catalog - Introspected catalog snapshot and namespace context.
+ * @param planning - Selected member's bound planning semantics.
+ * @param options - Migration registration options.
+ *
+ * @returns The semantic plan and its reusable identity and lowered-table registries.
+ *
+ * @throws {MigrationError} When identity resolution, desired lowering, or reconciliation
+ *   fails, including unsupported schema drift.
+ */
+function planMigration(
+  schemas: readonly TableHandle[],
+  catalog: CatalogSnapshot,
+  planning: MigrationPlanningContext,
+  options: {
+    registrationDefault?: readonly NamespaceIdentifierInput[]
+    migrationOwnership?: readonly MigrationOwnershipDeclaration[]
+    renames?: readonly MigrationColumnRename[]
+  } = {},
+): PlannedMigration {
+  try {
+    const projected = projectColumnRenames(schemas, catalog, planning, options)
+    const planned = buildMigrationPlan(
+      schemas,
+      projected.catalog,
+      planning,
+      options.registrationDefault,
+      options.migrationOwnership ?? [],
+    )
+
+    return {
+      ...planned,
+      originalCatalogSnapshot: catalog,
+      plan: {
+        steps: [...projected.steps, ...planned.plan.steps].sort(compareMigrationSteps),
+      },
+    }
+  } catch (cause) {
+    throw migrationPlanningError(cause)
+  }
 }
 
 export type {

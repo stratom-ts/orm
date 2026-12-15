@@ -70,6 +70,33 @@ describe('public dialect member contract', () => {
   })
 })
 
+/**
+ * Checks rejection when different owners claim the same physical index name.
+ *
+ * @param identity - Canonical relation or physical-session identity used by this
+ *   operation.
+ */
+function assertPhysicalRegistryCollision(identity: CanonicalRelationIdentity) {
+  const registry = postgresDialect.naming.createRegistry()
+  registry.reserve({
+    kind: 'index',
+    owner: identity,
+    name: 'users_email_idx',
+    token: 'users-email',
+    description: 'users email index',
+  })
+
+  expect(() =>
+    registry.reserve({
+      kind: 'index',
+      owner: identity,
+      name: 'users_email_idx',
+      token: 'different-token',
+      description: 'another users email index',
+    }),
+  ).toThrow(/physical name collision/i)
+}
+
 describe('public dialect member contract: binds PostgreSQL identity and naming semantics behind the facets', () => {
   it('should bind PostgreSQL identity and naming semantics behind the facets', () => {
     const context: NamespaceContext = {
@@ -113,30 +140,3 @@ describe('public dialect member contract: resolves every production dialect memb
     expect(resolveDialect('sqlite')).toBe(sqliteDialect)
   })
 })
-
-/**
- * Checks rejection when different owners claim the same physical index name.
- *
- * @param identity - Canonical relation or physical-session identity used by this
- *   operation.
- */
-function assertPhysicalRegistryCollision(identity: CanonicalRelationIdentity) {
-  const registry = postgresDialect.naming.createRegistry()
-  registry.reserve({
-    kind: 'index',
-    owner: identity,
-    name: 'users_email_idx',
-    token: 'users-email',
-    description: 'users email index',
-  })
-
-  expect(() =>
-    registry.reserve({
-      kind: 'index',
-      owner: identity,
-      name: 'users_email_idx',
-      token: 'different-token',
-      description: 'another users email index',
-    }),
-  ).toThrow(/physical name collision/i)
-}

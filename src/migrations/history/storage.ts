@@ -127,6 +127,13 @@ function decodeRun(row: unknown): StoredRun {
   return { ordinal, runId, request, progress, completion }
 }
 
+async function assertWritable(
+  dialect: StorageDialect,
+  executor: Executor,
+): Promise<void> {
+  assertHistoryStorageReady(await dialect.inspect(executor))
+}
+
 /** Bind the immutable run identity even if a late writer has lost its original place. */
 async function updatePending(
   dialect: StorageDialect,
@@ -148,13 +155,6 @@ async function updatePending(
     throw new MigrationError({
       message: 'Migration history reservation is no longer pending',
     })
-}
-
-async function assertWritable(
-  dialect: StorageDialect,
-  executor: Executor,
-): Promise<void> {
-  assertHistoryStorageReady(await dialect.inspect(executor))
 }
 
 /** A newer completed reservation must also supersede the older pending one. */

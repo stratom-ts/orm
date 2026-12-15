@@ -265,6 +265,44 @@ function identityParts(
 }
 
 /**
+ * Finds a terminal registry node, optionally creating its path.
+ *
+ * @param identity - Canonical relation identity.
+ * @param create - Whether missing nodes should be created.
+ */
+function findRegistryNode<T>(
+  identity: CanonicalRelationIdentity,
+  create: boolean,
+  root: ReturnType<typeof createRegistryNode<T>>,
+) {
+  let node = root
+
+  for (const part of identityParts(identity)) {
+    let byIdentifier = node.children.get(part.role)
+
+    if (!byIdentifier && !create) return undefined
+
+    if (!byIdentifier) {
+      byIdentifier = new Map()
+      node.children.set(part.role, byIdentifier)
+    }
+
+    let child = byIdentifier.get(part.comparisonKey)
+
+    if (!child && !create) return undefined
+
+    if (!child) {
+      child = createRegistryNode<T>()
+      byIdentifier.set(part.comparisonKey, child)
+    }
+
+    node = child
+  }
+
+  return node
+}
+
+/**
  * Creates a registry keyed by canonical relation identity.
  *
  * @example
@@ -314,60 +352,6 @@ function createRegistry<T>(): CanonicalRelationRegistry<T> {
       node.value = value
       node.hasValue = true
     },
-  }
-}
-
-/**
- * Creates the canonical relation identity module for one dialect and resolved
- * writable namespace context.
- *
- * @example
- *   const identities = createCanonicalRelationIdentityModule({
- *     policy,
- *     context: {
- *       writableDefault: [
- *         { role: 'database', spelling: 'app' },
- *         { role: 'schema', spelling: 'public' },
- *       ],
- *     },
- *   })
- *
- * @param options - Identity policy, writable context, and optional registration default.
- */
-function createCanonicalRelationIdentityModule(options: {
-  policy: CanonicalRelationIdentityPolicy
-  context: NamespaceContext
-  registrationDefault?: readonly NamespaceIdentifierInput[]
-}): CanonicalRelationIdentityModule {
-  const { context, registrationDefault, policy } = options
-  /** Resolves authored namespace segments using the configured writable defaults. */
-  const resolveNamespace = (input?: readonly NamespaceIdentifierInput[]) =>
-    resolveCanonicalNamespace(input, registrationDefault, context, policy)
-
-  /**
-   * Resolves an authored relation identity into canonical form.
-   *
-   * @example
-   *   identities.resolve({ relation: 'users' })
-   *
-   * @param input - Authored relation identity.
-   */
-  const resolve = (input: RelationIdentityInput): CanonicalRelationIdentity => {
-    return {
-      namespace: resolveNamespace(input.namespace),
-      relation: canonicalIdentifier(policy, input.relation, 'relation identifier'),
-    }
-  }
-
-  const compare = compareIdentities
-
-  return {
-    resolveNamespace,
-    resolve,
-    ...createIdentityMembers(policy, compare),
-    compare,
-    format: formatIdentity,
-    createRegistry,
   }
 }
 
@@ -431,44 +415,6 @@ function formatIdentity(
   if (member) segments.push(`${member.role}:${JSON.stringify(member.spelling)}`)
 
   return `[${segments.join(', ')}]`
-}
-
-/**
- * Finds a terminal registry node, optionally creating its path.
- *
- * @param identity - Canonical relation identity.
- * @param create - Whether missing nodes should be created.
- */
-function findRegistryNode<T>(
-  identity: CanonicalRelationIdentity,
-  create: boolean,
-  root: ReturnType<typeof createRegistryNode<T>>,
-) {
-  let node = root
-
-  for (const part of identityParts(identity)) {
-    let byIdentifier = node.children.get(part.role)
-
-    if (!byIdentifier && !create) return undefined
-
-    if (!byIdentifier) {
-      byIdentifier = new Map()
-      node.children.set(part.role, byIdentifier)
-    }
-
-    let child = byIdentifier.get(part.comparisonKey)
-
-    if (!child && !create) return undefined
-
-    if (!child) {
-      child = createRegistryNode<T>()
-      byIdentifier.set(part.comparisonKey, child)
-    }
-
-    node = child
-  }
-
-  return node
 }
 
 /**
@@ -553,6 +499,60 @@ function resolveCanonicalNamespace(
   const namespace = policy.resolveNamespace(selected, context.writableDefault)
 
   return namespace.map((segment) => canonicalSegment(policy, segment))
+}
+
+/**
+ * Creates the canonical relation identity module for one dialect and resolved
+ * writable namespace context.
+ *
+ * @example
+ *   const identities = createCanonicalRelationIdentityModule({
+ *     policy,
+ *     context: {
+ *       writableDefault: [
+ *         { role: 'database', spelling: 'app' },
+ *         { role: 'schema', spelling: 'public' },
+ *       ],
+ *     },
+ *   })
+ *
+ * @param options - Identity policy, writable context, and optional registration default.
+ */
+function createCanonicalRelationIdentityModule(options: {
+  policy: CanonicalRelationIdentityPolicy
+  context: NamespaceContext
+  registrationDefault?: readonly NamespaceIdentifierInput[]
+}): CanonicalRelationIdentityModule {
+  const { context, registrationDefault, policy } = options
+  /** Resolves authored namespace segments using the configured writable defaults. */
+  const resolveNamespace = (input?: readonly NamespaceIdentifierInput[]) =>
+    resolveCanonicalNamespace(input, registrationDefault, context, policy)
+
+  /**
+   * Resolves an authored relation identity into canonical form.
+   *
+   * @example
+   *   identities.resolve({ relation: 'users' })
+   *
+   * @param input - Authored relation identity.
+   */
+  const resolve = (input: RelationIdentityInput): CanonicalRelationIdentity => {
+    return {
+      namespace: resolveNamespace(input.namespace),
+      relation: canonicalIdentifier(policy, input.relation, 'relation identifier'),
+    }
+  }
+
+  const compare = compareIdentities
+
+  return {
+    resolveNamespace,
+    resolve,
+    ...createIdentityMembers(policy, compare),
+    compare,
+    format: formatIdentity,
+    createRegistry,
+  }
 }
 
 export type {

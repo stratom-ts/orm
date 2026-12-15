@@ -38,54 +38,6 @@ function physicalColumnName(
   return metadata.name
 }
 
-/** Validates physical mappings with the selected member before any session is acquired. */
-function validateColumnNames(handles: readonly TableHandle[], dialect: Dialect): void {
-  resolveColumnNames(handles, dialect)
-}
-
-/** Takes a client-owned snapshot before a session provider is created. */
-function resolveColumnNames(
-  handles: readonly TableHandle[],
-  dialect: Dialect,
-  naming?: ColumnNamingFunction,
-): ResolvedColumnNames {
-  const tables = new Map<string, Map<string, string>>()
-  for (const handle of handles) {
-    const table = handle.getTableMetadata().name
-    const columns = new Map<string, string>()
-    const registry = dialect.naming.createRegistry()
-    for (const property of Object.keys(handle.getSchema().entries)) {
-      const returned = nameColumn(handle, property, naming)
-      const description = `application column ${JSON.stringify(property)} (physical ${formatName(returned)}) on ${table}`
-
-      const name = validateName(returned, description)
-
-      registry.reserve({
-        kind: 'check',
-        owner: { namespace: [], relation: { spelling: table, comparisonKey: table } },
-        name,
-        token: property,
-        description,
-      })
-
-      columns.set(property, name)
-    }
-
-    tables.set(relationKey(handle), columns)
-  }
-
-  return (handle, property) => {
-    const name = tables.get(relationKey(handle))?.get(property)
-
-    if (name === undefined)
-      throw new SchemaError({
-        message: `Unknown application column ${JSON.stringify(property)} on ${handle.getTableMetadata().name}`,
-      })
-
-    return name
-  }
-}
-
 /** Rejects invalid callback output before dialect identifier validation. */
 function validateName(value: unknown, description: string): string {
   if (typeof value !== 'string' || !value.length || value.includes('\0'))
@@ -146,6 +98,54 @@ function formatName(value: unknown): string {
   }
 
   return typeof value
+}
+
+/** Takes a client-owned snapshot before a session provider is created. */
+function resolveColumnNames(
+  handles: readonly TableHandle[],
+  dialect: Dialect,
+  naming?: ColumnNamingFunction,
+): ResolvedColumnNames {
+  const tables = new Map<string, Map<string, string>>()
+  for (const handle of handles) {
+    const table = handle.getTableMetadata().name
+    const columns = new Map<string, string>()
+    const registry = dialect.naming.createRegistry()
+    for (const property of Object.keys(handle.getSchema().entries)) {
+      const returned = nameColumn(handle, property, naming)
+      const description = `application column ${JSON.stringify(property)} (physical ${formatName(returned)}) on ${table}`
+
+      const name = validateName(returned, description)
+
+      registry.reserve({
+        kind: 'check',
+        owner: { namespace: [], relation: { spelling: table, comparisonKey: table } },
+        name,
+        token: property,
+        description,
+      })
+
+      columns.set(property, name)
+    }
+
+    tables.set(relationKey(handle), columns)
+  }
+
+  return (handle, property) => {
+    const name = tables.get(relationKey(handle))?.get(property)
+
+    if (name === undefined)
+      throw new SchemaError({
+        message: `Unknown application column ${JSON.stringify(property)} on ${handle.getTableMetadata().name}`,
+      })
+
+    return name
+  }
+}
+
+/** Validates physical mappings with the selected member before any session is acquired. */
+function validateColumnNames(handles: readonly TableHandle[], dialect: Dialect): void {
+  resolveColumnNames(handles, dialect)
 }
 
 /** Fingerprints effective storage names in canonical relation and property order. */

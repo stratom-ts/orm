@@ -50,13 +50,6 @@ type PostgresQueryRelationResolver = (
   relation: RelationIdentityInput,
 ) => PostgresQueryRelation
 
-/** Binds PostgreSQL query addressing to one client registration default. */
-function createPostgresQueryRelationResolver(
-  registrationDefault?: readonly NamespaceIdentifierInput[],
-): PostgresQueryRelationResolver {
-  return (relation) => resolvePostgresQueryRelation(relation, registrationDefault)
-}
-
 /** Validates the value shape shared by every authored query namespace segment. */
 function assertPostgresQueryNamespaceSegments(
   namespace: readonly unknown[],
@@ -162,6 +155,13 @@ function resolvePostgresQueryRelation(
     schema: namespace[1].spelling,
     table: candidate.relation,
   }
+}
+
+/** Binds PostgreSQL query addressing to one client registration default. */
+function createPostgresQueryRelationResolver(
+  registrationDefault?: readonly NamespaceIdentifierInput[],
+): PostgresQueryRelationResolver {
+  return (relation) => resolvePostgresQueryRelation(relation, registrationDefault)
 }
 
 /** Qualifies a structured query relation after PostgreSQL namespace resolution. */
@@ -387,170 +387,6 @@ function compileQualifiedColumn(
 }
 
 /**
- * Compiles a predicate AST node to a SQL WHERE / ON condition.
- *
- * @param pred - Predicate AST node.
- * @param params - Accumulator for parameterized values.
- * @param relations - Relations participating in the query.
- *
- * @returns SQL condition string
- */
-function compilePredicate(
-  pred: PredicateAst,
-  params: unknown[],
-  relations: readonly PostgresRelation[],
-  resolveRelation: PostgresQueryRelationResolver,
-): string {
-  switch (pred.kind) {
-    case 'exists':
-      return `exists (${compileSelect(pred.query, resolveRelation, params).sql})`
-    case 'inQuery':
-      return `${compileExpression(pred.left, params, relations, resolveRelation)} in (${compileSingleSubquery(pred.query, resolveRelation, params)})`
-    case 'exprCmp':
-      return compileExpressionComparison(pred, params, relations, resolveRelation)
-    case 'cmp':
-      return compileComparison(pred, params, relations, resolveRelation)
-    case 'and': {
-      if (!Array.isArray(pred.preds))
-        throw new InvariantError('and predicate requires a predicate array')
-
-      const predicates = pred.preds as readonly PredicateAst[]
-
-      if (predicates.length === 0) return 'true'
-
-      if (predicates.length === 1)
-        return compilePredicate(predicates[0], params, relations, resolveRelation)
-
-      return `(${predicates.map((p) => compilePredicate(p, params, relations, resolveRelation)).join(' and ')})`
-    }
-    case 'or': {
-      if (!Array.isArray(pred.preds))
-        throw new InvariantError('or predicate requires a predicate array')
-
-      const predicates = pred.preds as readonly PredicateAst[]
-
-      if (predicates.length === 0) return 'false'
-
-      if (predicates.length === 1)
-        return compilePredicate(predicates[0], params, relations, resolveRelation)
-
-      return `(${predicates.map((p) => compilePredicate(p, params, relations, resolveRelation)).join(' or ')})`
-    }
-    case 'not':
-      return `(not ${compilePredicate(pred.pred, params, relations, resolveRelation)})`
-    default: {
-      const _exhaustive: never = pred
-      return _exhaustive
-    }
-  }
-}
-
-/**
- * Compiles an optional WHERE clause.
- *
- * @param where - Where predicate AST node.
- * @param params - Accumulator for parameterized values.
- * @param relations - Relations participating in the query.
- *
- * @returns SQL where clause, or empty string
- */
-function compileWhereClause(
-  where: PredicateAst | undefined,
-  params: unknown[],
-  relations: readonly PostgresRelation[],
-  resolveRelation: PostgresQueryRelationResolver,
-): string {
-  if (!where) return ''
-
-  return ` where ${compilePredicate(where, params, relations, resolveRelation)}`
-}
-
-/**
- * Compiles a scalar SQL expression (select list, having, etc.).
- *
- * @param expr - Expression AST node.
- * @param params - Accumulator for parameterized values.
- * @param relations - Relations participating in the query.
- *
- * @returns SQL expression string
- */
-function compileExpression(
-  expr: SqlExprAst,
-  params: unknown[],
-  relations: readonly PostgresRelation[],
-  resolveRelation: PostgresQueryRelationResolver,
-): string {
-  switch (expr.kind) {
-    case 'scalar':
-      return `(${compileSingleSubquery(expr.query, resolveRelation, params)})`
-    case 'outer':
-      throw new QueryError({ message: 'Unresolved outer reference' })
-    case 'column':
-      return qualifyColumn(expr.column, relations, expr.relation, resolveRelation)
-    case 'count_all':
-      return 'count(*)'
-    case 'count':
-      return `count(${compileExpression(expr.arg, params, relations, resolveRelation)})`
-    case 'min':
-      return `min(${compileExpression(expr.arg, params, relations, resolveRelation)})`
-    case 'max':
-      return `max(${compileExpression(expr.arg, params, relations, resolveRelation)})`
-    case 'sum':
-      return `sum(${compileExpression(expr.arg, params, relations, resolveRelation)})`
-    case 'lower':
-      return `lower(${compileExpression(expr.arg, params, relations, resolveRelation)})`
-    case 'upper':
-      return `upper(${compileExpression(expr.arg, params, relations, resolveRelation)})`
-    case 'length':
-      return `length(${compileExpression(expr.arg, params, relations, resolveRelation)})`
-    case 'now':
-      return 'now()'
-    case 'date_trunc': {
-      params.push(expr.unit)
-      const unitParam = `$${params.length}`
-      return `date_trunc(${unitParam}, ${compileExpression(expr.arg, params, relations, resolveRelation)})`
-    }
-    default: {
-      const _exhaustive: never = expr
-      return _exhaustive
-    }
-  }
-}
-
-/**
- * Compiles a single select list item to SQL.
- *
- * @param item - Select item AST node.
- * @param params - Accumulator for parameterized values.
- * @param relations - Relations participating in the query.
- *
- * @returns SQL select item expression
- */
-function compileSelectItem(
-  item: SelectItemAst,
-  params: unknown[],
-  relations: readonly PostgresRelation[],
-  resolveRelation: PostgresQueryRelationResolver,
-): string {
-  switch (item.kind) {
-    case 'all':
-      return item.relation
-        ? `${quoteIdentifier(resolveRelationAlias(relations, item.relation, resolveRelation))}.*`
-        : '*'
-    case 'column': {
-      const col = qualifyColumn(item.column, relations, item.relation, resolveRelation)
-      return item.alias ? `${col} as ${quoteIdentifier(item.alias)}` : col
-    }
-    case 'expr':
-      return `${compileExpression(item.expr, params, relations, resolveRelation)} as ${quoteIdentifier(item.alias)}`
-    default: {
-      const _exhaustive: never = item
-      return _exhaustive
-    }
-  }
-}
-
-/**
  * Compiles an ORDER BY clause.
  *
  * @param orderBy - Order-by AST nodes.
@@ -579,144 +415,464 @@ function compileOrderBy(
 }
 
 /**
- * Compiles a JOIN clause.
+ * Compiles column or value comparisons, including SQL's special null predicates.
  *
- * @param join - Join AST node.
- * @param relation - Resolved relation for the joined table.
- * @param params - Accumulator for parameterized values.
- * @param relations - Relations participating in the query.
+ * @param pred - Predicate whose values and relation references are being resolved.
+ * @param params - Mutable bound-value list extended in emitted SQL order.
+ * @param relations - Resolved query relations or requested catalog relations.
+ * @param resolveRelation - Resolves authored relation intent under the selected query
+ *   namespace rules.
  *
- * @returns SQL join clause
+ * @returns The SQL fragment with bindings appended in emitted order.
  */
-function compileJoin(
-  join: JoinAst,
-  relation: PostgresRelation,
+function compileComparison(
+  pred: Extract<PredicateAst, { kind: 'cmp' }>,
   params: unknown[],
   relations: readonly PostgresRelation[],
   resolveRelation: PostgresQueryRelationResolver,
 ): string {
-  const tableSql = qualifyPostgresQueryRelation(join.relation, resolveRelation)
-  const tableAlias = quoteIdentifier(relation.alias)
+  const left = qualifyColumn(pred.column, relations, pred.relation, resolveRelation)
+  const op = comparisonSql(pred.op)
 
-  let type: string
-
-  switch (join.type) {
-    case 'inner':
-      type = 'inner join'
-      break
-    case 'left':
-      type = 'left join'
-      break
-    case 'right':
-      type = 'right join'
-      break
+  if (pred.right) {
+    return `${left} ${op} ${compileQualifiedColumn(pred.right, relations, resolveRelation)}`
   }
 
-  return ` ${type} ${tableSql} as ${tableAlias} on ${compilePredicate(join.on, params, relations, resolveRelation)}`
+  if (pred.value !== null) {
+    params.push(pred.value)
+    return `${left} ${op} $${params.length}`
+  }
+
+  const nullComparison =
+    pred.op === 'eq'
+      ? `${left} is null`
+      : pred.op === 'neq'
+        ? `${left} is not null`
+        : undefined
+
+  if (nullComparison) return nullComparison
+
+  throw new QueryError({ message: `comparison '${pred.op}' does not accept null` })
 }
 
-/**
- * Compiles a SELECT AST node to a parameterized query.
- *
- * @param node - Select AST node.
- *
- * @returns Compiled query with SQL string and parameters
- */
-function compileSelect(
-  node: SelectAst,
-  resolveRelation: PostgresQueryRelationResolver,
-  params: unknown[] = [],
-): CompiledQuery {
-  if (node.with?.length)
-    return {
-      sql: compileWithSelect(
-        node,
-        (query) => compileSelect(query, resolveRelation, params).sql,
-        quoteIdentifier,
-      ),
-      params,
-    }
+const selectCompiler = {
+  /**
+   * Compiles a SELECT AST node to a parameterized query.
+   *
+   * @param node - Select AST node.
+   *
+   * @returns Compiled query with SQL string and parameters
+   */
+  select(
+    node: SelectAst,
+    resolveRelation: PostgresQueryRelationResolver,
+    params: unknown[] = [],
+  ): CompiledQuery {
+    if (node.with?.length)
+      return {
+        sql: compileWithSelect(
+          node,
+          (query) => this.select(query, resolveRelation, params).sql,
+          quoteIdentifier,
+        ),
+        params,
+      }
 
-  if (node.compound)
-    return compileCompoundSelect(
-      node,
-      (operand) => compileSelect(operand, resolveRelation, params).sql,
-      params,
-      'postgresql',
+    if (node.compound)
+      return compileCompoundSelect(
+        node,
+        (operand) => this.select(operand, resolveRelation, params).sql,
+        params,
+        'postgresql',
+      )
+
+    const tableSql = qualifyPostgresQueryRelation(node.relation, resolveRelation)
+    const relations = createRelationContext(
+      [node.relation, ...(node.joins ?? []).map((join) => join.relation)],
+      resolveRelation,
     )
 
-  const tableSql = qualifyPostgresQueryRelation(node.relation, resolveRelation)
-  const relations = createRelationContext(
-    [node.relation, ...(node.joins ?? []).map((join) => join.relation)],
-    resolveRelation,
-  )
+    const tableAlias = quoteIdentifier(relations[0].alias)
+    const selection = (node as Partial<SelectAst>).selection
 
-  const tableAlias = quoteIdentifier(relations[0].alias)
-  const selection = (node as Partial<SelectAst>).selection
-
-  if (!Array.isArray(selection) || selection.length === 0) {
-    throw new InvariantError('select items must not be empty')
-  }
-
-  const selectionSql = (selection as readonly SelectItemAst[])
-    .map((item) => compileSelectItem(item, params, relations, resolveRelation))
-    .join(', ')
-
-  let sql = `select ${selectionSql} from ${tableSql} as ${tableAlias}`
-
-  if (node.joins) {
-    for (const [index, join] of node.joins.entries()) {
-      sql += compileJoin(join, relations[index + 1], params, relations, resolveRelation)
+    if (!Array.isArray(selection) || selection.length === 0) {
+      throw new InvariantError('select items must not be empty')
     }
-  }
 
-  sql += compileWhereClause(node.where, params, relations, resolveRelation)
+    const selectionSql = (selection as readonly SelectItemAst[])
+      .map((item) => this.selectItem(item, params, relations, resolveRelation))
+      .join(', ')
 
-  sql = compileSelectTail(node, sql, relations, resolveRelation, params)
+    let sql = `select ${selectionSql} from ${tableSql} as ${tableAlias}`
 
-  return { sql, params }
+    if (node.joins) {
+      for (const [index, join] of node.joins.entries()) {
+        sql += this.join(join, relations[index + 1], params, relations, resolveRelation)
+      }
+    }
+
+    sql += this.whereClause(node.where, params, relations, resolveRelation)
+
+    sql = this.selectTail(node, sql, relations, resolveRelation, params)
+
+    return { sql, params }
+  },
+
+  /**
+   * Compiles a single select list item to SQL.
+   *
+   * @param item - Select item AST node.
+   * @param params - Accumulator for parameterized values.
+   * @param relations - Relations participating in the query.
+   *
+   * @returns SQL select item expression
+   */
+  selectItem(
+    item: SelectItemAst,
+    params: unknown[],
+    relations: readonly PostgresRelation[],
+    resolveRelation: PostgresQueryRelationResolver,
+  ): string {
+    switch (item.kind) {
+      case 'all':
+        return item.relation
+          ? `${quoteIdentifier(resolveRelationAlias(relations, item.relation, resolveRelation))}.*`
+          : '*'
+      case 'column': {
+        const col = qualifyColumn(item.column, relations, item.relation, resolveRelation)
+        return item.alias ? `${col} as ${quoteIdentifier(item.alias)}` : col
+      }
+      case 'expr':
+        return `${this.expression(item.expr, params, relations, resolveRelation)} as ${quoteIdentifier(item.alias)}`
+      default: {
+        const _exhaustive: never = item
+        return _exhaustive
+      }
+    }
+  },
+
+  /**
+   * Compiles a JOIN clause.
+   *
+   * @param join - Join AST node.
+   * @param relation - Resolved relation for the joined table.
+   * @param params - Accumulator for parameterized values.
+   * @param relations - Relations participating in the query.
+   *
+   * @returns SQL join clause
+   */
+  join(
+    join: JoinAst,
+    relation: PostgresRelation,
+    params: unknown[],
+    relations: readonly PostgresRelation[],
+    resolveRelation: PostgresQueryRelationResolver,
+  ): string {
+    const tableSql = qualifyPostgresQueryRelation(join.relation, resolveRelation)
+    const tableAlias = quoteIdentifier(relation.alias)
+
+    let type: string
+
+    switch (join.type) {
+      case 'inner':
+        type = 'inner join'
+        break
+      case 'left':
+        type = 'left join'
+        break
+      case 'right':
+        type = 'right join'
+        break
+    }
+
+    return ` ${type} ${tableSql} as ${tableAlias} on ${this.predicate(join.on, params, relations, resolveRelation)}`
+  },
+
+  /**
+   * Compiles an optional WHERE clause.
+   *
+   * @param where - Where predicate AST node.
+   * @param params - Accumulator for parameterized values.
+   * @param relations - Relations participating in the query.
+   *
+   * @returns SQL where clause, or empty string
+   */
+  whereClause(
+    where: PredicateAst | undefined,
+    params: unknown[],
+    relations: readonly PostgresRelation[],
+    resolveRelation: PostgresQueryRelationResolver,
+  ): string {
+    if (!where) return ''
+
+    return ` where ${this.predicate(where, params, relations, resolveRelation)}`
+  },
+
+  /**
+   * Adds grouping, HAVING, ordering, and pagination to a compiled select prefix.
+   *
+   * @param node - AST node or dependency-graph node being processed.
+   * @param sql - Native SQL text being scanned, compiled, or observed.
+   * @param relations - Resolved query relations or requested catalog relations.
+   * @param resolveRelation - Resolves authored relation intent under the selected query
+   *   namespace rules.
+   * @param params - Mutable bound-value list extended in emitted SQL order.
+   *
+   * @returns The SQL fragment with bindings appended in emitted order.
+   */
+  selectTail(
+    node: SelectAst,
+    sql: string,
+    relations: PostgresRelation[],
+    resolveRelation: PostgresQueryRelationResolver,
+    params: unknown[],
+  ) {
+    if (node.groupBy && node.groupBy.length > 0) {
+      sql += ` group by ${node.groupBy.map((c) => compileQualifiedColumn(c, relations, resolveRelation)).join(', ')}`
+    }
+
+    if (node.having) {
+      sql += ` having ${this.predicate(node.having, params, relations, resolveRelation)}`
+    }
+
+    sql += compileOrderBy(node.orderBy, relations, resolveRelation)
+
+    if (node.limit !== undefined) {
+      params.push(node.limit)
+      sql += ` limit $${params.length}`
+    }
+
+    if (node.offset !== undefined) {
+      params.push(node.offset)
+      sql += ` offset $${params.length}`
+    }
+
+    return sql
+  },
+
+  singleSubquery(
+    node: SelectAst,
+    resolveRelation: PostgresQueryRelationResolver,
+    params: unknown[],
+  ): string {
+    if (node.selection.length !== 1)
+      throw new QueryError({
+        message: 'Scalar and IN subqueries require exactly one projected value',
+      })
+
+    return this.select(node, resolveRelation, params).sql
+  },
+
+  /**
+   * Compiles a scalar SQL expression (select list, having, etc.).
+   *
+   * @param expr - Expression AST node.
+   * @param params - Accumulator for parameterized values.
+   * @param relations - Relations participating in the query.
+   *
+   * @returns SQL expression string
+   */
+  expression(
+    expr: SqlExprAst,
+    params: unknown[],
+    relations: readonly PostgresRelation[],
+    resolveRelation: PostgresQueryRelationResolver,
+  ): string {
+    switch (expr.kind) {
+      case 'scalar':
+        return `(${this.singleSubquery(expr.query, resolveRelation, params)})`
+      case 'outer':
+        throw new QueryError({ message: 'Unresolved outer reference' })
+      case 'column':
+        return qualifyColumn(expr.column, relations, expr.relation, resolveRelation)
+      case 'count_all':
+        return 'count(*)'
+      case 'count':
+        return `count(${this.expression(expr.arg, params, relations, resolveRelation)})`
+      case 'min':
+        return `min(${this.expression(expr.arg, params, relations, resolveRelation)})`
+      case 'max':
+        return `max(${this.expression(expr.arg, params, relations, resolveRelation)})`
+      case 'sum':
+        return `sum(${this.expression(expr.arg, params, relations, resolveRelation)})`
+      case 'lower':
+        return `lower(${this.expression(expr.arg, params, relations, resolveRelation)})`
+      case 'upper':
+        return `upper(${this.expression(expr.arg, params, relations, resolveRelation)})`
+      case 'length':
+        return `length(${this.expression(expr.arg, params, relations, resolveRelation)})`
+      case 'now':
+        return 'now()'
+      case 'date_trunc': {
+        params.push(expr.unit)
+        const unitParam = `$${params.length}`
+        return `date_trunc(${unitParam}, ${this.expression(expr.arg, params, relations, resolveRelation)})`
+      }
+      default: {
+        const _exhaustive: never = expr
+        return _exhaustive
+      }
+    }
+  },
+
+  expressionComparison(
+    pred: Extract<PredicateAst, { kind: 'exprCmp' }>,
+    params: unknown[],
+    relations: readonly PostgresRelation[],
+    resolveRelation: PostgresQueryRelationResolver,
+  ): string {
+    const left = this.expression(pred.left, params, relations, resolveRelation)
+
+    if (pred.right.kind === 'value') {
+      if (pred.right.value === null && (pred.op === 'eq' || pred.op === 'neq'))
+        return `${left} is ${pred.op === 'neq' ? 'not ' : ''}null`
+
+      params.push(pred.right.value)
+      return `${left} ${comparisonSql(pred.op)} $${params.length}`
+    }
+
+    return `${left} ${comparisonSql(pred.op)} ${this.expression(pred.right, params, relations, resolveRelation)}`
+  },
+
+  /**
+   * Compiles a predicate AST node to a SQL WHERE / ON condition.
+   *
+   * @param pred - Predicate AST node.
+   * @param params - Accumulator for parameterized values.
+   * @param relations - Relations participating in the query.
+   *
+   * @returns SQL condition string
+   */
+  predicate(
+    pred: PredicateAst,
+    params: unknown[],
+    relations: readonly PostgresRelation[],
+    resolveRelation: PostgresQueryRelationResolver,
+  ): string {
+    switch (pred.kind) {
+      case 'exists':
+        return `exists (${this.select(pred.query, resolveRelation, params).sql})`
+      case 'inQuery':
+        return `${this.expression(pred.left, params, relations, resolveRelation)} in (${this.singleSubquery(pred.query, resolveRelation, params)})`
+      case 'exprCmp':
+        return this.expressionComparison(pred, params, relations, resolveRelation)
+      case 'cmp':
+        return compileComparison(pred, params, relations, resolveRelation)
+      case 'and': {
+        if (!Array.isArray(pred.preds))
+          throw new InvariantError('and predicate requires a predicate array')
+
+        const predicates = pred.preds as readonly PredicateAst[]
+
+        if (predicates.length === 0) return 'true'
+
+        if (predicates.length === 1)
+          return this.predicate(predicates[0], params, relations, resolveRelation)
+
+        return `(${predicates.map((p) => this.predicate(p, params, relations, resolveRelation)).join(' and ')})`
+      }
+      case 'or': {
+        if (!Array.isArray(pred.preds))
+          throw new InvariantError('or predicate requires a predicate array')
+
+        const predicates = pred.preds as readonly PredicateAst[]
+
+        if (predicates.length === 0) return 'false'
+
+        if (predicates.length === 1)
+          return this.predicate(predicates[0], params, relations, resolveRelation)
+
+        return `(${predicates.map((p) => this.predicate(p, params, relations, resolveRelation)).join(' or ')})`
+      }
+      case 'not':
+        return `(not ${this.predicate(pred.pred, params, relations, resolveRelation)})`
+      default: {
+        const _exhaustive: never = pred
+        return _exhaustive
+      }
+    }
+  },
 }
 
-/**
- * Adds grouping, HAVING, ordering, and pagination to a compiled select prefix.
- *
- * @param node - AST node or dependency-graph node being processed.
- * @param sql - Native SQL text being scanned, compiled, or observed.
- * @param relations - Resolved query relations or requested catalog relations.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- * @param params - Mutable bound-value list extended in emitted SQL order.
- *
- * @returns The SQL fragment with bindings appended in emitted order.
- */
-function compileSelectTail(
-  node: SelectAst,
-  sql: string,
-  relations: PostgresRelation[],
-  resolveRelation: PostgresQueryRelationResolver,
+/** Compiles one validated PostgreSQL conflict update assignment. */
+function compileInsertConflictAssignment(input: unknown, params: unknown[]): string {
+  if (typeof input !== 'object' || input === null) {
+    throw new InvariantError('insert conflict update assignment is invalid')
+  }
+
+  const assignment = input as { readonly column?: unknown; readonly value?: unknown }
+  assertIdentifier(assignment.column, 'insert conflict update column')
+
+  const value = assignment.value
+
+  if (typeof value !== 'object' || value === null) {
+    throw new InvariantError('insert conflict update value is invalid')
+  }
+
+  const structuredValue = value as {
+    readonly kind?: unknown
+    readonly column?: unknown
+    readonly value?: unknown
+  }
+
+  if (structuredValue.kind === 'excluded') {
+    assertIdentifier(structuredValue.column, 'excluded column')
+    return `${quoteIdentifier(assignment.column)} = excluded.${quoteIdentifier(structuredValue.column)}`
+  }
+
+  if (structuredValue.kind !== 'value') {
+    throw new InvariantError('unsupported insert conflict update value')
+  }
+
+  params.push(structuredValue.value)
+  return `${quoteIdentifier(assignment.column)} = $${params.length}`
+}
+
+/** Compiles a structured PostgreSQL insert conflict clause. */
+function compileInsertConflict(
+  conflict: InsertConflictAst | undefined,
   params: unknown[],
-) {
-  if (node.groupBy && node.groupBy.length > 0) {
-    sql += ` group by ${node.groupBy.map((c) => compileQualifiedColumn(c, relations, resolveRelation)).join(', ')}`
+): string {
+  if (!conflict) return ''
+
+  if (!Array.isArray(conflict.target) || conflict.target.length === 0) {
+    throw new InvariantError('insert conflict target must not be empty')
   }
 
-  if (node.having) {
-    sql += ` having ${compilePredicate(node.having, params, relations, resolveRelation)}`
+  const target = conflict.target
+    .map((column) => {
+      assertIdentifier(column, 'insert conflict target column')
+      return quoteIdentifier(column)
+    })
+    .join(', ')
+
+  if (new Set(conflict.target).size !== conflict.target.length) {
+    throw new InvariantError('insert conflict target contains duplicate columns')
   }
 
-  sql += compileOrderBy(node.orderBy, relations, resolveRelation)
+  const action = (conflict as { readonly action?: unknown }).action
 
-  if (node.limit !== undefined) {
-    params.push(node.limit)
-    sql += ` limit $${params.length}`
+  if (typeof action !== 'object' || action === null || !('kind' in action)) {
+    throw new InvariantError('insert conflict requires an action')
   }
 
-  if (node.offset !== undefined) {
-    params.push(node.offset)
-    sql += ` offset $${params.length}`
+  if (action.kind === 'doNothing') {
+    return ` on conflict (${target}) do nothing`
   }
 
-  return sql
+  if (action.kind !== 'doUpdate' || !('set' in action) || !Array.isArray(action.set)) {
+    throw new InvariantError('unsupported insert conflict action')
+  }
+
+  if (action.set.length === 0) {
+    throw new InvariantError('insert conflict update requires at least one SET column')
+  }
+
+  const set = action.set
+    .map((assignment) => compileInsertConflictAssignment(assignment, params))
+    .join(', ')
+
+  return ` on conflict (${target}) do update set ${set}`
 }
 
 /**
@@ -781,87 +937,6 @@ function compileInsert(
   return { sql, params }
 }
 
-/** Compiles a structured PostgreSQL insert conflict clause. */
-function compileInsertConflict(
-  conflict: InsertConflictAst | undefined,
-  params: unknown[],
-): string {
-  if (!conflict) return ''
-
-  if (!Array.isArray(conflict.target) || conflict.target.length === 0) {
-    throw new InvariantError('insert conflict target must not be empty')
-  }
-
-  const target = conflict.target
-    .map((column) => {
-      assertIdentifier(column, 'insert conflict target column')
-      return quoteIdentifier(column)
-    })
-    .join(', ')
-
-  if (new Set(conflict.target).size !== conflict.target.length) {
-    throw new InvariantError('insert conflict target contains duplicate columns')
-  }
-
-  const action = (conflict as { readonly action?: unknown }).action
-
-  if (typeof action !== 'object' || action === null || !('kind' in action)) {
-    throw new InvariantError('insert conflict requires an action')
-  }
-
-  if (action.kind === 'doNothing') {
-    return ` on conflict (${target}) do nothing`
-  }
-
-  if (action.kind !== 'doUpdate' || !('set' in action) || !Array.isArray(action.set)) {
-    throw new InvariantError('unsupported insert conflict action')
-  }
-
-  if (action.set.length === 0) {
-    throw new InvariantError('insert conflict update requires at least one SET column')
-  }
-
-  const set = action.set
-    .map((assignment) => compileInsertConflictAssignment(assignment, params))
-    .join(', ')
-
-  return ` on conflict (${target}) do update set ${set}`
-}
-
-/** Compiles one validated PostgreSQL conflict update assignment. */
-function compileInsertConflictAssignment(input: unknown, params: unknown[]): string {
-  if (typeof input !== 'object' || input === null) {
-    throw new InvariantError('insert conflict update assignment is invalid')
-  }
-
-  const assignment = input as { readonly column?: unknown; readonly value?: unknown }
-  assertIdentifier(assignment.column, 'insert conflict update column')
-
-  const value = assignment.value
-
-  if (typeof value !== 'object' || value === null) {
-    throw new InvariantError('insert conflict update value is invalid')
-  }
-
-  const structuredValue = value as {
-    readonly kind?: unknown
-    readonly column?: unknown
-    readonly value?: unknown
-  }
-
-  if (structuredValue.kind === 'excluded') {
-    assertIdentifier(structuredValue.column, 'excluded column')
-    return `${quoteIdentifier(assignment.column)} = excluded.${quoteIdentifier(structuredValue.column)}`
-  }
-
-  if (structuredValue.kind !== 'value') {
-    throw new InvariantError('unsupported insert conflict update value')
-  }
-
-  params.push(structuredValue.value)
-  return `${quoteIdentifier(assignment.column)} = $${params.length}`
-}
-
 /**
  * Compiles an UPDATE AST node to a parameterized query.
  *
@@ -896,7 +971,13 @@ function compileUpdate(
     })
     .join(', ')
 
-  const whereSql = compileWhereClause(node.where, params, relations, resolveRelation)
+  const whereSql = selectCompiler.whereClause(
+    node.where,
+    params,
+    relations,
+    resolveRelation,
+  )
+
   const sql = `update ${tableSql} as ${tableAlias} set ${setSql}${whereSql}${compileReturning(node.returning)}`
   return { sql, params }
 }
@@ -916,7 +997,13 @@ function compileDelete(
   const relations = createRelationContext([node.relation], resolveRelation)
   const tableAlias = quoteIdentifier(relations[0].alias)
   const params: unknown[] = []
-  const whereSql = compileWhereClause(node.where, params, relations, resolveRelation)
+  const whereSql = selectCompiler.whereClause(
+    node.where,
+    params,
+    relations,
+    resolveRelation,
+  )
+
   const sql = `delete from ${tableSql} as ${tableAlias}${whereSql}${compileReturning(node.returning)}`
   return { sql, params }
 }
@@ -1062,6 +1149,53 @@ function isLocalReference(
 }
 
 /**
+ * Collects and checks identity requirements introduced by resolved query relations.
+ *
+ * @param resolvedPhysical - Validated physical-name and namespace evidence.
+ * @param references - Foreign-key references used by the fixture schema.
+ * @param resolveRelation - Resolves authored relation intent under the selected query
+ *   namespace rules.
+ *
+ * @returns And checks identity requirements introduced by resolved query relations.
+ */
+function collectSessionRequirements(
+  resolvedPhysical: PostgresQueryRelation[],
+  references: readonly Readonly<{
+    namespace?: readonly NamespaceIdentifierInput[]
+    relation: string
+  }>[],
+  resolveRelation: PostgresQueryRelationResolver,
+) {
+  const requirements = new Map<string, Readonly<{ database?: string; schema?: string }>>()
+
+  for (const relation of resolvedPhysical) {
+    if (relation.database !== undefined) {
+      const requirement = { database: relation.database }
+      requirements.set(JSON.stringify(requirement), requirement)
+    }
+  }
+
+  for (const input of references) {
+    const reference = resolveRelation(input)
+    const matches = resolvedPhysical.flatMap((physical) => {
+      const requirement = relationSessionRequirement(physical, reference)
+      return requirement === undefined ? [] : [requirement]
+    })
+
+    const requirement = matches.length === 1 ? matches[0] : undefined
+
+    if (
+      requirement &&
+      (requirement.database !== undefined || requirement.schema !== undefined)
+    ) {
+      requirements.set(JSON.stringify(requirement), requirement)
+    }
+  }
+
+  return requirements
+}
+
+/**
  * Adds physical-session preconditions to a compiled PostgreSQL query.
  *
  * @param compiled - Compiled SQL, bound parameters, and optional session preconditions.
@@ -1126,53 +1260,6 @@ function guardQuerySession(
   }
 }
 
-/**
- * Collects and checks identity requirements introduced by resolved query relations.
- *
- * @param resolvedPhysical - Validated physical-name and namespace evidence.
- * @param references - Foreign-key references used by the fixture schema.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns And checks identity requirements introduced by resolved query relations.
- */
-function collectSessionRequirements(
-  resolvedPhysical: PostgresQueryRelation[],
-  references: readonly Readonly<{
-    namespace?: readonly NamespaceIdentifierInput[]
-    relation: string
-  }>[],
-  resolveRelation: PostgresQueryRelationResolver,
-) {
-  const requirements = new Map<string, Readonly<{ database?: string; schema?: string }>>()
-
-  for (const relation of resolvedPhysical) {
-    if (relation.database !== undefined) {
-      const requirement = { database: relation.database }
-      requirements.set(JSON.stringify(requirement), requirement)
-    }
-  }
-
-  for (const input of references) {
-    const reference = resolveRelation(input)
-    const matches = resolvedPhysical.flatMap((physical) => {
-      const requirement = relationSessionRequirement(physical, reference)
-      return requirement === undefined ? [] : [requirement]
-    })
-
-    const requirement = matches.length === 1 ? matches[0] : undefined
-
-    if (
-      requirement &&
-      (requirement.database !== undefined || requirement.schema !== undefined)
-    ) {
-      requirements.set(JSON.stringify(requirement), requirement)
-    }
-  }
-
-  return requirements
-}
-
 /** Preserves general and inferred-reference identity requirements for one select scope. */
 function guardSelectSession(
   compiled: CompiledQuery,
@@ -1230,7 +1317,7 @@ function compilePostgresQueryNode(
   switch (node.kind) {
     case 'select':
       return guardSelectSession(
-        compileSelect(node, resolveRelation),
+        selectCompiler.select(node, resolveRelation),
         node,
         resolveRelation,
       )
@@ -1256,87 +1343,6 @@ function compilePostgresQueryNode(
         resolveRelation,
       )
   }
-}
-
-/**
- * Compiles column or value comparisons, including SQL's special null predicates.
- *
- * @param pred - Predicate whose values and relation references are being resolved.
- * @param params - Mutable bound-value list extended in emitted SQL order.
- * @param relations - Resolved query relations or requested catalog relations.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns The SQL fragment with bindings appended in emitted order.
- */
-function compileComparison(
-  pred: Extract<PredicateAst, { kind: 'cmp' }>,
-  params: unknown[],
-  relations: readonly PostgresRelation[],
-  resolveRelation: PostgresQueryRelationResolver,
-): string {
-  const left = qualifyColumn(pred.column, relations, pred.relation, resolveRelation)
-  const op = comparisonSql(pred.op)
-
-  if (pred.right) {
-    return `${left} ${op} ${compileQualifiedColumn(pred.right, relations, resolveRelation)}`
-  }
-
-  if (pred.value !== null) {
-    params.push(pred.value)
-    return `${left} ${op} $${params.length}`
-  }
-
-  const nullComparison =
-    pred.op === 'eq'
-      ? `${left} is null`
-      : pred.op === 'neq'
-        ? `${left} is not null`
-        : undefined
-
-  if (nullComparison) return nullComparison
-
-  throw new QueryError({ message: `comparison '${pred.op}' does not accept null` })
-}
-
-/** Compiles the complete statement and snapshots every nested session requirement. */
-function compilePostgresQuery(
-  node: SqlAst,
-  resolveRelation: PostgresQueryRelationResolver = createPostgresQueryRelationResolver(),
-): CompiledQuery {
-  const compiled = compilePostgresQueryNode(node, resolveRelation)
-  const guards: NonNullable<CompiledQuery['assertSession']>[] = compiled.assertSession
-    ? [compiled.assertSession]
-    : []
-
-  collectNestedGuards(node, guards, resolveRelation)
-  return guards.length
-    ? {
-        ...compiled,
-        assertSession(identity) {
-          for (const guard of guards) guard(identity)
-        },
-      }
-    : compiled
-}
-
-function compileExpressionComparison(
-  pred: Extract<PredicateAst, { kind: 'exprCmp' }>,
-  params: unknown[],
-  relations: readonly PostgresRelation[],
-  resolveRelation: PostgresQueryRelationResolver,
-): string {
-  const left = compileExpression(pred.left, params, relations, resolveRelation)
-
-  if (pred.right.kind === 'value') {
-    if (pred.right.value === null && (pred.op === 'eq' || pred.op === 'neq'))
-      return `${left} is ${pred.op === 'neq' ? 'not ' : ''}null`
-
-    params.push(pred.right.value)
-    return `${left} ${comparisonSql(pred.op)} $${params.length}`
-  }
-
-  return `${left} ${comparisonSql(pred.op)} ${compileExpression(pred.right, params, relations, resolveRelation)}`
 }
 
 function collectNestedGuards(
@@ -1371,17 +1377,25 @@ function collectNestedGuards(
   }
 }
 
-function compileSingleSubquery(
-  node: SelectAst,
-  resolveRelation: PostgresQueryRelationResolver,
-  params: unknown[],
-): string {
-  if (node.selection.length !== 1)
-    throw new QueryError({
-      message: 'Scalar and IN subqueries require exactly one projected value',
-    })
+/** Compiles the complete statement and snapshots every nested session requirement. */
+function compilePostgresQuery(
+  node: SqlAst,
+  resolveRelation: PostgresQueryRelationResolver = createPostgresQueryRelationResolver(),
+): CompiledQuery {
+  const compiled = compilePostgresQueryNode(node, resolveRelation)
+  const guards: NonNullable<CompiledQuery['assertSession']>[] = compiled.assertSession
+    ? [compiled.assertSession]
+    : []
 
-  return compileSelect(node, resolveRelation, params).sql
+  collectNestedGuards(node, guards, resolveRelation)
+  return guards.length
+    ? {
+        ...compiled,
+        assertSession(identity) {
+          for (const guard of guards) guard(identity)
+        },
+      }
+    : compiled
 }
 
 export type { PostgresQueryRelation, PostgresQueryRelationResolver }

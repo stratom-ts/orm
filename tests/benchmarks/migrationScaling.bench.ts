@@ -36,6 +36,14 @@ const expected = Array.from({ length: 1000 }, (_, i) => ({
 
 const profiles: unknown[] = []
 
+/** Makes every timed execution perform real DDL rather than converge once. */
+async function reset(fixture: Awaited<ReturnType<typeof sqliteFixture>>) {
+  await fixture.executor.execute({
+    sql: 'alter table bench_scaled_change drop column added',
+    params: [],
+  })
+}
+
 /** Opens a matching graph plus populated storage that lacks one desired nullable column. */
 async function prepare(open: typeof sqliteFixture, count: number) {
   const schemas = [Changed, ...schemaGraph(count - 1)]
@@ -74,14 +82,6 @@ async function prepare(open: typeof sqliteFixture, count: number) {
     await fixture.close()
     throw cause
   }
-}
-
-/** Makes every timed execution perform real DDL rather than converge once. */
-async function reset(fixture: Awaited<ReturnType<typeof sqliteFixture>>) {
-  await fixture.executor.execute({
-    sql: 'alter table bench_scaled_change drop column added',
-    params: [],
-  })
 }
 
 /** Verifies all stored values and convergence outside the measured operation. */

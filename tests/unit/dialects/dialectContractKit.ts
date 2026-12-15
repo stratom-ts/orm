@@ -446,44 +446,6 @@ type DialectContractMemberRegistrations<
   [TShard in MemberShard<TCapabilities>]: DialectContractShard<TCapabilities, TShard>
 }>
 
-/** Registers each declared member shard exactly once at one test entry point. */
-function registerDialectContractMember<
-  const TCapabilities extends DialectContractMemberCapabilities,
->(
-  name: string,
-  capabilities: TCapabilities,
-  registrations: DialectContractMemberRegistrations<TCapabilities>,
-): void {
-  validateDialectContractMember(capabilities)
-  const declared = new Set(dialectMemberFacets.map((facet) => capabilities[facet].shard))
-  for (const shard of declared) {
-    if (!Object.hasOwn(registrations, shard))
-      throw new Error(`Dialect contract member omits declared shard ${shard}`)
-  }
-
-  for (const shard of Object.keys(registrations)) {
-    if (!declared.has(shard))
-      throw new Error(`Dialect contract member registers unknown shard ${shard}`)
-  }
-
-  for (const shard of declared) {
-    validateDialectContractShard(
-      capabilities,
-      shard,
-      registrations[shard as MemberShard<TCapabilities>],
-    )
-  }
-
-  for (const shard of declared) {
-    registerDialectContractShard(
-      name,
-      capabilities,
-      shard,
-      registrations[shard as MemberShard<TCapabilities>],
-    )
-  }
-}
-
 /** Validates an exhaustive test-only declaration before any scenarios register. */
 function validateDialectContractMember<
   TCapabilities extends DialectContractMemberCapabilities,
@@ -520,59 +482,11 @@ function validateDialectContractMember<
   }
 }
 
-/** Validates that one isolated registration supplies all and only its owned facets. */
-function validateDialectContractShard(
-  capabilities: DialectContractMemberCapabilities,
-  shard: string,
-  inputs: object,
-): void {
-  for (const facet of dialectMemberFacets) {
-    const owned = capabilities[facet].shard === shard
-    const input = (inputs as Partial<Record<DialectMemberFacet, unknown>>)[facet]
-
-    if (owned && input === undefined) {
-      throw new Error(`Dialect contract shard ${shard} omits its ${facet} input`)
-    }
-
-    if (!owned && input !== undefined) {
-      throw new Error(`Dialect contract shard ${shard} does not own ${facet}`)
-    }
-
-    if (
-      owned &&
-      typeof input === 'object' &&
-      input !== null &&
-      'state' in input &&
-      input.state !== capabilities[facet].state
-    ) {
-      throw new Error(`Dialect contract shard ${shard} disagrees about ${facet}`)
-    }
-  }
-
-  validateOperationSessionMigrationInput(asRecord(inputs)?.operationSession)
-  validateQueryContractInput(asRecord(inputs)?.query)
-  validateMigrationContractInput(asRecord(inputs)?.migration)
-}
-
 /** Returns object values as records for test-input preflight. */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null
     ? (value as Record<string, unknown>)
     : undefined
-}
-
-/** Validates nested query participation before any shared scenario registers. */
-function validateQueryContractInput(value: unknown): void {
-  const query = asRecord(value)
-
-  if (query?.state !== 'supported') return
-
-  validateQueryFacet(query.core, 'core')
-  validateQueryFacet(query.valueMapping, 'valueMapping')
-  const scenarios = asRecord(query.scenarios)
-  queryCompilerScenarioIds.forEach((scenarioId) =>
-    validateQueryScenario(scenarios?.[scenarioId], scenarioId),
-  )
 }
 
 /** Validates supported or explicitly unsupported nested query participation. */
@@ -588,6 +502,25 @@ function validateQueryFacet(value: unknown, facet: 'core' | 'valueMapping'): voi
 
   if (support?.state !== 'supported' || !asRecord(support.input))
     throw new Error(`Supported query contract needs a ${facet} input`)
+}
+
+/** Validates that an unsupported compiler scenario has a reason and rejection case. */
+function validateUnsupportedQueryScenario(
+  support: Record<string, unknown>,
+  scenarioId: QueryCompilerScenarioId,
+): void {
+  if (typeof support.reason !== 'string' || support.reason.trim().length === 0)
+    throw new Error(`Query scenario ${scenarioId} needs a non-empty unsupported reason`)
+
+  const input = asRecord(support.input)
+
+  if (
+    typeof support.expectedMessage !== 'string' ||
+    support.expectedMessage.trim().length === 0 ||
+    !input?.node
+  ) {
+    throw new Error(`Unsupported query scenario ${scenarioId} needs a rejection input`)
+  }
 }
 
 /** Validates one required compiler scenario before any suite registers. */
@@ -608,23 +541,18 @@ function validateQueryScenario(
     throw new Error(`Query contract omits required scenario ${scenarioId}`)
 }
 
-/** Validates that an unsupported compiler scenario has a reason and rejection case. */
-function validateUnsupportedQueryScenario(
-  support: Record<string, unknown>,
-  scenarioId: QueryCompilerScenarioId,
-): void {
-  if (typeof support.reason !== 'string' || support.reason.trim().length === 0)
-    throw new Error(`Query scenario ${scenarioId} needs a non-empty unsupported reason`)
+/** Validates nested query participation before any shared scenario registers. */
+function validateQueryContractInput(value: unknown): void {
+  const query = asRecord(value)
 
-  const input = asRecord(support.input)
+  if (query?.state !== 'supported') return
 
-  if (
-    typeof support.expectedMessage !== 'string' ||
-    support.expectedMessage.trim().length === 0 ||
-    !input?.node
-  ) {
-    throw new Error(`Unsupported query scenario ${scenarioId} needs a rejection input`)
-  }
+  validateQueryFacet(query.core, 'core')
+  validateQueryFacet(query.valueMapping, 'valueMapping')
+  const scenarios = asRecord(query.scenarios)
+  queryCompilerScenarioIds.forEach((scenarioId) =>
+    validateQueryScenario(scenarios?.[scenarioId], scenarioId),
+  )
 }
 
 /** Validates nested provider migration participation before any suite registers. */
@@ -671,6 +599,40 @@ function validateMigrationContractInput(value: unknown): void {
     throw new Error(
       'Migration unsupportedLowering declaration has an invalid state or createCase factory',
     )
+}
+
+/** Validates that one isolated registration supplies all and only its owned facets. */
+function validateDialectContractShard(
+  capabilities: DialectContractMemberCapabilities,
+  shard: string,
+  inputs: object,
+): void {
+  for (const facet of dialectMemberFacets) {
+    const owned = capabilities[facet].shard === shard
+    const input = (inputs as Partial<Record<DialectMemberFacet, unknown>>)[facet]
+
+    if (owned && input === undefined) {
+      throw new Error(`Dialect contract shard ${shard} omits its ${facet} input`)
+    }
+
+    if (!owned && input !== undefined) {
+      throw new Error(`Dialect contract shard ${shard} does not own ${facet}`)
+    }
+
+    if (
+      owned &&
+      typeof input === 'object' &&
+      input !== null &&
+      'state' in input &&
+      input.state !== capabilities[facet].state
+    ) {
+      throw new Error(`Dialect contract shard ${shard} disagrees about ${facet}`)
+    }
+  }
+
+  validateOperationSessionMigrationInput(asRecord(inputs)?.operationSession)
+  validateQueryContractInput(asRecord(inputs)?.query)
+  validateMigrationContractInput(asRecord(inputs)?.migration)
 }
 
 /**
@@ -810,44 +772,6 @@ function registerDesiredSchema(
 }
 
 /**
- * Registers query checks against the selected dialect contract.
- *
- * @param name - Physical identifier or dialect label used by this operation.
- * @param contract - Capability declarations, test inputs, and expected adapter behavior.
- */
-function registerQuery(name: string, contract: QueryContract | UnsupportedContract) {
-  if (contract.state === 'unsupported') {
-    registerUnsupported(name, 'query', contract)
-    return
-  }
-
-  if (contract.core.state === 'unsupported') {
-    registerUnsupported(name, 'query', contract.core)
-  } else {
-    const input = contract.core.input
-    it(`should agree across lookup and compilation for ${name} Dialect contract [query]`, () => {
-      const resolved = input.dialect.query.resolve(input.handles, {
-        ...(input.registrationDefault === undefined
-          ? {}
-          : { registrationDefault: input.registrationDefault }),
-      })
-
-      expect({
-        relationMatches: resolved
-          .findRelationMatches(input.relation)
-          .map((handle) => handle.getTableMetadata().relation.relation),
-        columnMatches: resolved.findColumnMatches(input.target, input.column),
-        compiled: input.inspectCompiled(resolved.compile(input.node)),
-      }).toEqual(input.expected)
-    })
-  }
-
-  registerCompilerScenarios(contract, name)
-
-  registerValueMappingScenario(contract, name)
-}
-
-/**
  * Registers value mapping scenario checks against the selected dialect contract.
  *
  * @param contract - Capability declarations, test inputs, and expected adapter behavior.
@@ -940,6 +864,44 @@ function registerCompilerScenarios(
       })
     })
   }
+}
+
+/**
+ * Registers query checks against the selected dialect contract.
+ *
+ * @param name - Physical identifier or dialect label used by this operation.
+ * @param contract - Capability declarations, test inputs, and expected adapter behavior.
+ */
+function registerQuery(name: string, contract: QueryContract | UnsupportedContract) {
+  if (contract.state === 'unsupported') {
+    registerUnsupported(name, 'query', contract)
+    return
+  }
+
+  if (contract.core.state === 'unsupported') {
+    registerUnsupported(name, 'query', contract.core)
+  } else {
+    const input = contract.core.input
+    it(`should agree across lookup and compilation for ${name} Dialect contract [query]`, () => {
+      const resolved = input.dialect.query.resolve(input.handles, {
+        ...(input.registrationDefault === undefined
+          ? {}
+          : { registrationDefault: input.registrationDefault }),
+      })
+
+      expect({
+        relationMatches: resolved
+          .findRelationMatches(input.relation)
+          .map((handle) => handle.getTableMetadata().relation.relation),
+        columnMatches: resolved.findColumnMatches(input.target, input.column),
+        compiled: input.inspectCompiled(resolved.compile(input.node)),
+      }).toEqual(input.expected)
+    })
+  }
+
+  registerCompilerScenarios(contract, name)
+
+  registerValueMappingScenario(contract, name)
 }
 
 /**
@@ -1163,6 +1125,44 @@ function registerDialectContractShard(
 
   if (capabilities.migration.shard === shard) registerMigration(name, inputs.migration)
   if (capabilities.lifecycle.shard === shard) registerLifecycle(name, inputs.lifecycle)
+}
+
+/** Registers each declared member shard exactly once at one test entry point. */
+function registerDialectContractMember<
+  const TCapabilities extends DialectContractMemberCapabilities,
+>(
+  name: string,
+  capabilities: TCapabilities,
+  registrations: DialectContractMemberRegistrations<TCapabilities>,
+): void {
+  validateDialectContractMember(capabilities)
+  const declared = new Set(dialectMemberFacets.map((facet) => capabilities[facet].shard))
+  for (const shard of declared) {
+    if (!Object.hasOwn(registrations, shard))
+      throw new Error(`Dialect contract member omits declared shard ${shard}`)
+  }
+
+  for (const shard of Object.keys(registrations)) {
+    if (!declared.has(shard))
+      throw new Error(`Dialect contract member registers unknown shard ${shard}`)
+  }
+
+  for (const shard of declared) {
+    validateDialectContractShard(
+      capabilities,
+      shard,
+      registrations[shard as MemberShard<TCapabilities>],
+    )
+  }
+
+  for (const shard of declared) {
+    registerDialectContractShard(
+      name,
+      capabilities,
+      shard,
+      registrations[shard as MemberShard<TCapabilities>],
+    )
+  }
 }
 
 export type {

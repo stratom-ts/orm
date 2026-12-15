@@ -213,65 +213,6 @@ function desiredColumn(
 }
 
 /**
- * Checks managed relation evidence before adding its planning representation.
- *
- * @param relation - Authored or canonical relation addressed by this operation.
- * @param tables - Observed table definitions used to build fixture catalog evidence.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param desiredTables - Desired tables indexed by canonical relation identity.
- */
-function appendPlanningRelation(
-  relation: CatalogRelation,
-  tables: PlanningCatalogTable[],
-  identities: CanonicalRelationIdentityModule,
-  desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>,
-): void {
-  const target = identities.format(relation.identity)
-
-  if (relation.management === 'unmanaged') {
-    if (desiredTables.has(relation.identity)) {
-      throw new MigrationError({
-        message: `Desired table ${target} collides with an unmanaged catalog relation`,
-      })
-    }
-
-    return
-  }
-
-  if (relation.kind !== 'table' && relation.kind !== 'partitionedTable') {
-    throw new MigrationError({
-      message: `Managed catalog target ${target} is a ${relation.kind}, not a table`,
-    })
-  }
-
-  const { columns, table, indexes, uniqueConstraints, foreignKeys, opaqueObjects } =
-    requirePlanningTableEvidence(relation, target)
-
-  const desired = desiredTables.get(relation.identity)
-
-  const projectedColumns: PlanningCatalogColumn[] = columns.map((column) =>
-    projectPlanningColumn(column, desired, identities, relation),
-  )
-
-  const primaryKey =
-    table.primaryKey.state === 'absent'
-      ? null
-      : keyConstraint(requireFact(table.primaryKey, `${target} primary key`), target)
-
-  appendProjectedTable({
-    tables,
-    relation,
-    projectedColumns,
-    indexes,
-    target,
-    primaryKey,
-    uniqueConstraints,
-    foreignKeys,
-    opaqueObjects,
-  })
-}
-
-/**
  * Requires complete column, index, and constraint evidence for a managed table.
  *
  * @param relation - Authored or canonical relation addressed by this operation.
@@ -340,123 +281,6 @@ function appendProjectedTable(input: PlanningTableProjection) {
 }
 
 /**
- * Validates evidence once and projects adapter-neutral catalog facts into the current
- * Migration Plan implementation. Adapter-specific snapshot shapes do not cross this seam.
- *
- * @example
- *   const planningCatalog = catalogForPlanning(
- *     snapshot,
- *     identities,
- *     desiredTables,
- *     desiredRelations,
- *     ownership,
- *   )
- *
- * @param snapshot - Adapter-neutral catalog snapshot to validate and project.
- * @param identities - Identity module used for matching and diagnostics.
- * @param desiredTables - Canonical registry of lowered desired tables.
- * @param desiredRelations - Canonical desired relations the snapshot must cover.
- * @param ownership - Resolved migration ownership used to validate coverage.
- */
-function catalogForPlanning(
-  snapshot: CatalogSnapshot,
-  identities: CanonicalRelationIdentityModule,
-  desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>,
-  desiredRelations: readonly CanonicalRelationIdentity[],
-  ownership: ResolvedMigrationOwnership,
-  forRelation: (
-    identity: CanonicalRelationIdentity,
-  ) => CanonicalRelationIdentityModule = () => identities,
-): PlanningCatalog {
-  /**
-   * Checks whether the catalog request covers a migration target.
-   *
-   * @param identity - Canonical relation identity to check.
-   */
-  assertRequestCoverage(snapshot, identities, desiredRelations, ownership)
-
-  const namespaces = requireComplete(snapshot.namespaces, 'requested namespaces')
-  const tables: PlanningCatalogTable[] = projectPlanningRelations(
-    namespaces,
-    snapshot,
-    desiredTables,
-    forRelation,
-  )
-
-  const reservations = requireComplete(snapshot.nameReservations, 'physical names')
-  const constraintReservations = requireComplete(
-    snapshot.constraintNameReservations,
-    'constraint names',
-  )
-
-  return {
-    tables,
-    namespaces: namespaces.map((namespace) => namespace.identity),
-    nameReservations: reservations.map((reservation) => ({
-      namespace: reservation.namespace,
-      name: reservation.name,
-    })),
-    constraintNameReservations: constraintReservations.map((reservation) => ({
-      relation: reservation.relation,
-      name: reservation.name,
-    })),
-  }
-}
-
-/**
- * Projects requested, managed relations into the planning catalog.
- *
- * @param namespaces - Observed namespace evidence, including relation coverage.
- * @param snapshot - Observed catalog snapshot whose evidence is checked or projected.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param desiredTables - Desired tables indexed by canonical relation identity.
- *
- * @returns Requested, managed relations into the planning catalog.
- */
-function projectPlanningRelations(
-  namespaces: readonly Readonly<{
-    identity: readonly CanonicalNamespaceSegment[]
-    owner: CatalogFact<string>
-    relations: CatalogSet<CatalogRelation>
-  }>[],
-  snapshot: CatalogSnapshot,
-  desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>,
-  forRelation: (identity: CanonicalRelationIdentity) => CanonicalRelationIdentityModule,
-) {
-  const tables: PlanningCatalogTable[] = []
-
-  for (const namespace of namespaces) {
-    const namespaceTarget = `relations in namespace ${JSON.stringify(
-      namespace.identity.map(({ role, identifier }) => ({
-        role,
-        spelling: identifier.spelling,
-      })),
-    )}`
-
-    const explicitlyComplete = snapshot.request.completeNamespaces.some((requested) =>
-      sameNamespace(requested, namespace.identity),
-    )
-
-    const relations =
-      !explicitlyComplete &&
-      namespace.relations.coverage.state === 'partial' &&
-      namespace.relations.coverage.remainder.state === 'unmanaged'
-        ? namespace.relations.items
-        : requireComplete(namespace.relations, namespaceTarget)
-
-    for (const relation of relations)
-      appendPlanningRelation(
-        relation,
-        tables,
-        forRelation(relation.identity),
-        desiredTables,
-      )
-  }
-
-  return tables
-}
-
-/**
  * Rejects a snapshot that does not cover the requested migration ownership scope.
  *
  * @param snapshot - Observed catalog snapshot whose evidence is checked or projected.
@@ -510,6 +334,24 @@ function assertRequestCoverage(
       })
     }
   }
+}
+
+/**
+ * Projects explicit generation while leaving implicit rowid allocation outside identity
+ * drift.
+ */
+function generationMode(
+  generation: CatalogValueGeneration | null,
+): 'always' | 'byDefault' | null {
+  if (generation?.kind === 'identity') return generation.mode
+
+  if (
+    generation?.kind === 'autoIncrement' ||
+    (generation?.kind === 'rowidAlias' && generation.autoIncrement)
+  )
+    return 'byDefault'
+
+  return null
 }
 
 /**
@@ -576,21 +418,179 @@ function projectPlanningColumn(
 }
 
 /**
- * Projects explicit generation while leaving implicit rowid allocation outside identity
- * drift.
+ * Checks managed relation evidence before adding its planning representation.
+ *
+ * @param relation - Authored or canonical relation addressed by this operation.
+ * @param tables - Observed table definitions used to build fixture catalog evidence.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param desiredTables - Desired tables indexed by canonical relation identity.
  */
-function generationMode(
-  generation: CatalogValueGeneration | null,
-): 'always' | 'byDefault' | null {
-  if (generation?.kind === 'identity') return generation.mode
+function appendPlanningRelation(
+  relation: CatalogRelation,
+  tables: PlanningCatalogTable[],
+  identities: CanonicalRelationIdentityModule,
+  desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>,
+): void {
+  const target = identities.format(relation.identity)
 
-  if (
-    generation?.kind === 'autoIncrement' ||
-    (generation?.kind === 'rowidAlias' && generation.autoIncrement)
+  if (relation.management === 'unmanaged') {
+    if (desiredTables.has(relation.identity)) {
+      throw new MigrationError({
+        message: `Desired table ${target} collides with an unmanaged catalog relation`,
+      })
+    }
+
+    return
+  }
+
+  if (relation.kind !== 'table' && relation.kind !== 'partitionedTable') {
+    throw new MigrationError({
+      message: `Managed catalog target ${target} is a ${relation.kind}, not a table`,
+    })
+  }
+
+  const { columns, table, indexes, uniqueConstraints, foreignKeys, opaqueObjects } =
+    requirePlanningTableEvidence(relation, target)
+
+  const desired = desiredTables.get(relation.identity)
+
+  const projectedColumns: PlanningCatalogColumn[] = columns.map((column) =>
+    projectPlanningColumn(column, desired, identities, relation),
   )
-    return 'byDefault'
 
-  return null
+  const primaryKey =
+    table.primaryKey.state === 'absent'
+      ? null
+      : keyConstraint(requireFact(table.primaryKey, `${target} primary key`), target)
+
+  appendProjectedTable({
+    tables,
+    relation,
+    projectedColumns,
+    indexes,
+    target,
+    primaryKey,
+    uniqueConstraints,
+    foreignKeys,
+    opaqueObjects,
+  })
+}
+
+/**
+ * Projects requested, managed relations into the planning catalog.
+ *
+ * @param namespaces - Observed namespace evidence, including relation coverage.
+ * @param snapshot - Observed catalog snapshot whose evidence is checked or projected.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param desiredTables - Desired tables indexed by canonical relation identity.
+ *
+ * @returns Requested, managed relations into the planning catalog.
+ */
+function projectPlanningRelations(
+  namespaces: readonly Readonly<{
+    identity: readonly CanonicalNamespaceSegment[]
+    owner: CatalogFact<string>
+    relations: CatalogSet<CatalogRelation>
+  }>[],
+  snapshot: CatalogSnapshot,
+  desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>,
+  forRelation: (identity: CanonicalRelationIdentity) => CanonicalRelationIdentityModule,
+) {
+  const tables: PlanningCatalogTable[] = []
+
+  for (const namespace of namespaces) {
+    const namespaceTarget = `relations in namespace ${JSON.stringify(
+      namespace.identity.map(({ role, identifier }) => ({
+        role,
+        spelling: identifier.spelling,
+      })),
+    )}`
+
+    const explicitlyComplete = snapshot.request.completeNamespaces.some((requested) =>
+      sameNamespace(requested, namespace.identity),
+    )
+
+    const relations =
+      !explicitlyComplete &&
+      namespace.relations.coverage.state === 'partial' &&
+      namespace.relations.coverage.remainder.state === 'unmanaged'
+        ? namespace.relations.items
+        : requireComplete(namespace.relations, namespaceTarget)
+
+    for (const relation of relations)
+      appendPlanningRelation(
+        relation,
+        tables,
+        forRelation(relation.identity),
+        desiredTables,
+      )
+  }
+
+  return tables
+}
+
+/**
+ * Validates evidence once and projects adapter-neutral catalog facts into the current
+ * Migration Plan implementation. Adapter-specific snapshot shapes do not cross this seam.
+ *
+ * @example
+ *   const planningCatalog = catalogForPlanning(
+ *     snapshot,
+ *     identities,
+ *     desiredTables,
+ *     desiredRelations,
+ *     ownership,
+ *   )
+ *
+ * @param snapshot - Adapter-neutral catalog snapshot to validate and project.
+ * @param identities - Identity module used for matching and diagnostics.
+ * @param desiredTables - Canonical registry of lowered desired tables.
+ * @param desiredRelations - Canonical desired relations the snapshot must cover.
+ * @param ownership - Resolved migration ownership used to validate coverage.
+ */
+function catalogForPlanning(
+  snapshot: CatalogSnapshot,
+  identities: CanonicalRelationIdentityModule,
+  desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>,
+  desiredRelations: readonly CanonicalRelationIdentity[],
+  ownership: ResolvedMigrationOwnership,
+  forRelation: (
+    identity: CanonicalRelationIdentity,
+  ) => CanonicalRelationIdentityModule = () => identities,
+): PlanningCatalog {
+  /**
+   * Checks whether the catalog request covers a migration target.
+   *
+   * @param identity - Canonical relation identity to check.
+   */
+  assertRequestCoverage(snapshot, identities, desiredRelations, ownership)
+
+  const namespaces = requireComplete(snapshot.namespaces, 'requested namespaces')
+  const tables: PlanningCatalogTable[] = projectPlanningRelations(
+    namespaces,
+    snapshot,
+    desiredTables,
+    forRelation,
+  )
+
+  const reservations = requireComplete(snapshot.nameReservations, 'physical names')
+  const constraintReservations = requireComplete(
+    snapshot.constraintNameReservations,
+    'constraint names',
+  )
+
+  return {
+    tables,
+    namespaces: namespaces.map((namespace) => namespace.identity),
+    nameReservations: reservations.map((reservation) => ({
+      namespace: reservation.namespace,
+      name: reservation.name,
+    })),
+    constraintNameReservations: constraintReservations.map((reservation) => ({
+      relation: reservation.relation,
+      name: reservation.name,
+    })),
+  }
 }
 
 type PlanningTableProjection = {

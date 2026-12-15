@@ -43,11 +43,12 @@ const Users = defineTable('users', { id: string() }, { primaryKey: 'id' })
 const More = defineTable('users', { id: string(), email: string() }, { primaryKey: 'id' })
 
 function registration(reverse: boolean) {
+  const childTarget = vi.fn<() => ReferenceTarget>()
   const Parent = defineTable(
     'Ä."Parent',
     {
       id: pipe(string(), column({ name: 'Key."Part' })),
-      child: nullable(reference(string(), (): ReferenceTarget => Child, 'code')),
+      child: nullable(reference(string(), childTarget, 'code')),
     },
     { primaryKey: 'id' },
   )
@@ -60,6 +61,8 @@ function registration(reverse: boolean) {
     primaryKey: ['parent', 'code'],
     indexes: reverse ? [generated, named] : [named, generated],
   })
+
+  childTarget.mockReturnValue(Child)
 
   const migrationOwnership: MigrationOwnershipDeclaration[] = [
     { kind: 'relation', relation: Child, shape: 'additive' },

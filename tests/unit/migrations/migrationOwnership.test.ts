@@ -206,6 +206,28 @@ describe('migration ownership: ensures an explicitly complete namespace even wit
   })
 })
 
+/**
+ * Checks structured dotted identifiers and deterministic ownership-conflict diagnostics.
+ *
+ * @param dottedCatalog - Catalog fixture with dots inside structured identifier
+ *   spellings.
+ */
+function assertDottedOwnershipDiagnostics(dottedCatalog: CatalogSnapshot) {
+  expect(
+    planMigration([], dottedCatalog, postgresDialect, {
+      migrationOwnership: [
+        {
+          kind: 'absentRelation',
+          relation: {
+            namespace: [{ role: 'schema', spelling: 'a.b' }],
+            relation: 'c',
+          },
+        },
+      ],
+    }),
+  ).toEqual({ steps: [{ kind: 'drop_table', target: relationTarget('a.b', 'c') }] })
+}
+
 describe('migration ownership identities and validation', () => {
   it('should use canonical identities for dotted tombstones and deterministic conflicts', () => {
     const dottedCatalog: CatalogSnapshot = {
@@ -338,6 +360,49 @@ describe('migration ownership identities and validation: validates identifiers r
   })
 })
 
+/**
+ * Creates the duplicate sqlite ownership fixture used by the contract scenario.
+ *
+ * @returns The duplicate sqlite ownership fixture used by the contract scenario.
+ */
+function createDuplicateSqliteOwnership() {
+  return [
+    {
+      kind: 'relation' as const,
+      relation: { relation: 'Users' },
+      shape: 'complete' as const,
+    },
+    {
+      kind: 'relation' as const,
+      relation: { relation: 'users' },
+      shape: 'additive' as const,
+    },
+  ]
+}
+
+/**
+ * Captures an ownership failure and rejects unexpected resolution success.
+ *
+ * @param declarations - Ownership declarations under test.
+ * @param SqliteUsers - Registered SQLite users handle.
+ * @param sqliteIdentities - Canonical SQLite identity policy and namespace defaults.
+ *
+ * @returns The ownership validation failure message.
+ */
+function ownershipFailureMessage(
+  declarations: Parameters<typeof resolveMigrationOwnership>[1],
+  SqliteUsers: Parameters<typeof resolveMigrationOwnership>[0][number],
+  sqliteIdentities: Parameters<typeof resolveMigrationOwnership>[2],
+): string {
+  const resolution = attemptSync(() =>
+    resolveMigrationOwnership([SqliteUsers], declarations, sqliteIdentities),
+  )
+
+  if (!resolution.ok) return (resolution.error as Error).message
+
+  throw new InvariantError('Expected ownership resolution to fail')
+}
+
 describe('migration ownership identities and validation: stabilizes SQLite-equivalent relation and namespace diagnostics', () => {
   it('should stabilize SQLite-equivalent relation and namespace diagnostics', () => {
     const SqliteUsers = defineTable(
@@ -381,68 +446,3 @@ describe('migration ownership identities and validation: stabilizes SQLite-equiv
     expect(message(duplicateNamespaces)).toBe(message([...duplicateNamespaces].reverse()))
   })
 })
-
-/**
- * Creates the duplicate sqlite ownership fixture used by the contract scenario.
- *
- * @returns The duplicate sqlite ownership fixture used by the contract scenario.
- */
-function createDuplicateSqliteOwnership() {
-  return [
-    {
-      kind: 'relation' as const,
-      relation: { relation: 'Users' },
-      shape: 'complete' as const,
-    },
-    {
-      kind: 'relation' as const,
-      relation: { relation: 'users' },
-      shape: 'additive' as const,
-    },
-  ]
-}
-
-/**
- * Checks structured dotted identifiers and deterministic ownership-conflict diagnostics.
- *
- * @param dottedCatalog - Catalog fixture with dots inside structured identifier
- *   spellings.
- */
-function assertDottedOwnershipDiagnostics(dottedCatalog: CatalogSnapshot) {
-  expect(
-    planMigration([], dottedCatalog, postgresDialect, {
-      migrationOwnership: [
-        {
-          kind: 'absentRelation',
-          relation: {
-            namespace: [{ role: 'schema', spelling: 'a.b' }],
-            relation: 'c',
-          },
-        },
-      ],
-    }),
-  ).toEqual({ steps: [{ kind: 'drop_table', target: relationTarget('a.b', 'c') }] })
-}
-
-/**
- * Captures an ownership failure and rejects unexpected resolution success.
- *
- * @param declarations - Ownership declarations under test.
- * @param SqliteUsers - Registered SQLite users handle.
- * @param sqliteIdentities - Canonical SQLite identity policy and namespace defaults.
- *
- * @returns The ownership validation failure message.
- */
-function ownershipFailureMessage(
-  declarations: Parameters<typeof resolveMigrationOwnership>[1],
-  SqliteUsers: Parameters<typeof resolveMigrationOwnership>[0][number],
-  sqliteIdentities: Parameters<typeof resolveMigrationOwnership>[2],
-): string {
-  const resolution = attemptSync(() =>
-    resolveMigrationOwnership([SqliteUsers], declarations, sqliteIdentities),
-  )
-
-  if (!resolution.ok) return (resolution.error as Error).message
-
-  throw new InvariantError('Expected ownership resolution to fail')
-}

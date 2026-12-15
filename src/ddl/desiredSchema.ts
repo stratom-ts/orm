@@ -116,92 +116,6 @@ function assertUniqueColumnNames(
   }
 }
 
-/**
- * Resolves every authored relation/reference against canonical identity before an
- * adapter sees the graph. Cycles are retained; dangling and non-key targets fail here.
- *
- * @example
- *   const desired = registerDesiredSchema([Users], identities)
- *
- * @param handles - Desired table handles to register.
- * @param identities - Identity module used to resolve and validate relations.
- */
-function registerDesiredSchema(
-  handles: readonly TableHandle[],
-  identities: CanonicalRelationIdentityModule,
-  forRelation: (
-    identity: CanonicalRelationIdentity,
-  ) => CanonicalRelationIdentityModule = () => identities,
-  columnNames?: ResolvedColumnNames,
-): AuthoredDesiredSchema {
-  const registry = identities.createRegistry<AuthoredDesiredTable>()
-  const resolveReference = createReferenceResolver((source, selected, reference) =>
-    validateLazyReference(handles, identities, source, selected, reference),
-  )
-
-  const tables = registerDesiredTables(
-    handles,
-    resolveReference,
-    identities,
-    forRelation,
-    columnNames,
-  )
-
-  validateRegisteredTables(tables, identities, registry)
-
-  const referencedColumns = tables.flatMap((table) =>
-    [...table.columns]
-      .sort((left, right) =>
-        left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
-      )
-      .map((column) => ({ table, column })),
-  )
-
-  for (const { table, column } of referencedColumns) {
-    if (column.reference)
-      assertDesiredReference(
-        table,
-        column,
-        registry.get(column.reference.targetRelation),
-        identities,
-      )
-  }
-
-  return Object.freeze({
-    tables: Object.freeze(
-      tables.map((table) =>
-        Object.freeze({ ...table, columns: Object.freeze([...table.columns]) }),
-      ),
-    ),
-  })
-}
-
-/** Registers ordered handles with their per-relation identifier rules. */
-function registerDesiredTables(
-  handles: readonly TableHandle[],
-  resolveReference: ReturnType<typeof createReferenceResolver>,
-  identities: CanonicalRelationIdentityModule,
-  forRelation: (identity: CanonicalRelationIdentity) => CanonicalRelationIdentityModule,
-  columnNames?: ResolvedColumnNames,
-): AuthoredDesiredTable[] {
-  const orderedHandles = [...handles].sort((left, right) =>
-    identities.compare(
-      identities.resolve(left.getTableMetadata().relation),
-      identities.resolve(right.getTableMetadata().relation),
-    ),
-  )
-
-  return orderedHandles.map((handle) =>
-    registerDesiredTable(
-      handle,
-      handles,
-      resolveReference,
-      forRelation(identities.resolve(handle.getTableMetadata().relation)),
-      columnNames,
-    ),
-  )
-}
-
 /** Rejects deferred targets that disagree with registered columns or local storage. */
 function validateLazyReference(
   handles: readonly TableHandle[],
@@ -275,49 +189,6 @@ function validateRegisteredTables(
   }
 }
 
-/**
- * Lowers the validated desired schema through the selected dialect.
- *
- * @example
- *   const lowered = lowerDesiredSchema([Users], identities, dialect)
- *
- * @param handles - Desired table handles to lower.
- * @param identities - Identity module used to resolve and validate relations.
- * @param lowerer - Selected dialect's desired-schema lowering operations.
- *
- * @returns Desired tables with dialect-specific physical storage and resolved references.
- */
-function lowerDesiredSchema(
-  handles: readonly TableHandle[],
-  identities: CanonicalRelationIdentityModule,
-  lowerer: AuthoredDesiredSchemaLowerer,
-  forRelation?: (identity: CanonicalRelationIdentity) => CanonicalRelationIdentityModule,
-  columnNames?: ResolvedColumnNames,
-): LoweredDesiredSchema {
-  try {
-    const graph = registerDesiredSchema(handles, identities, forRelation, columnNames)
-    const lowered = lowerer.lowerDesiredSchema(graph)
-    const registry = identities.createRegistry<TableHandle>()
-    for (const handle of handles)
-      registry.set(identities.resolve(handle.getTableMetadata().relation), handle)
-    return Object.freeze({
-      tables: Object.freeze(
-        lowered.tables.map((table) =>
-          Object.freeze({ ...table, handle: registry.get(table.identity)! }),
-        ),
-      ),
-    })
-  } catch (cause) {
-    if (isErrorTag(cause, 'MigrationError')) throw cause
-    if (!isErrorTag(cause, 'SchemaError')) throw cause
-
-    throw new MigrationError({
-      message: `Desired schema lowering failed: ${cause.message}`,
-      cause,
-    })
-  }
-}
-
 /** Dialect-bound whole-graph lowering used by generic desired-schema registration. */
 type AuthoredDesiredSchemaLowerer = Readonly<{
   /**
@@ -331,6 +202,122 @@ type AuthoredDesiredSchemaLowerer = Readonly<{
    */
   lowerDesiredSchema(graph: AuthoredDesiredSchema): StorageDesiredSchema
 }>
+
+/**
+ * Rejects missing target columns and references to unsupported candidate keys.
+ *
+ * @param target - Identity or evidence required by the current reference or diagnostic.
+ * @param reference - Foreign-key target and referential actions.
+ * @param sourceName - Source field or module name used in the diagnostic.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ * @param referenceIdentity - Resolved canonical identity of the foreign-key target.
+ */
+function assertReferencedColumn(
+  target: AuthoredDesiredTable,
+  reference: Readonly<{
+    metadata: ReferenceMetadata
+    targetRelation: CanonicalRelationIdentity
+    targetColumn: CanonicalIdentifier
+  }>,
+  sourceName: string,
+  identities: CanonicalRelationIdentityModule,
+  referenceIdentity: CanonicalRelationIdentity,
+) {
+  if (
+    !target.columns.some(
+      (candidate) =>
+        candidate.identifier.comparisonKey === reference.targetColumn.comparisonKey,
+    )
+  ) {
+    throw new MigrationError({
+      message: `Reference ${sourceName} targets missing column ${identities.format(
+        referenceIdentity,
+        {
+          role: 'column',
+          spelling: reference.targetColumn.spelling,
+        },
+      )}`,
+    })
+  }
+
+  const targetSpelling = target.columns.find(
+    (candidate) =>
+      candidate.identifier.comparisonKey === reference.targetColumn.comparisonKey,
+  )!.name
+
+  if (!isCandidateKey(target, targetSpelling)) {
+    throw new MigrationError({
+      message: `Reference ${sourceName} must target a single-column primary or unique key; ${identities.format(
+        referenceIdentity,
+        {
+          role: 'column',
+          spelling: reference.targetColumn.spelling,
+        },
+      )} is not a candidate key`,
+    })
+  }
+}
+
+/**
+ * Validates a foreign key's target column and supported referential actions.
+ *
+ * @param table - Table metadata or evidence used to resolve its members.
+ * @param column - Authored or observed column metadata used for storage comparison.
+ * @param target - Identity or evidence required by the current reference or diagnostic.
+ * @param identities - Canonical identity operations for the resolved namespace context.
+ */
+function assertDesiredReference(
+  table: AuthoredDesiredTable,
+  column: AuthoredDesiredColumn,
+  target: AuthoredDesiredTable | undefined,
+  identities: CanonicalRelationIdentityModule,
+): void {
+  const reference = column.reference
+
+  if (!reference) return
+
+  const referenceIdentity = reference.targetRelation
+  const sourceName = identities.format(table.identity, {
+    role: 'column',
+    spelling: column.name,
+  })
+
+  if (!target) {
+    throw new MigrationError({
+      message: `Reference ${sourceName} targets unregistered relation ${identities.format(referenceIdentity)}`,
+    })
+  }
+
+  assertReferencedColumn(target, reference, sourceName, identities, referenceIdentity)
+}
+
+/** Resolves reference properties exactly, then takes the target storage identifier. */
+function resolveReferenceIdentifier(
+  reference: ReferenceMetadata,
+  handles: readonly TableHandle[],
+  identities: CanonicalRelationIdentityModule,
+  columnNames?: ResolvedColumnNames,
+): CanonicalIdentifier {
+  const relation = identities.resolve(reference.target.relation)
+  const target = handles.find((handle) =>
+    identities.equals(identities.resolve(handle.getTableMetadata().relation), relation),
+  )
+
+  if (!target)
+    throw new MigrationError({
+      message: `Reference targets unregistered relation ${identities.format(relation)}`,
+    })
+
+  if (!Object.hasOwn(target.getSchema().entries, reference.target.column))
+    throw new MigrationError({
+      message: `Reference targets missing application column ${JSON.stringify(reference.target.column)}`,
+    })
+
+  return identities.member(
+    'column',
+    physicalColumnName(target, reference.target.column, columnNames),
+  )
+}
 
 /**
  * Resolves a handle's columns and references into canonical authored metadata.
@@ -391,120 +378,133 @@ function registerDesiredTable(
   return { identity, metadata, columns }
 }
 
-/**
- * Validates a foreign key's target column and supported referential actions.
- *
- * @param table - Table metadata or evidence used to resolve its members.
- * @param column - Authored or observed column metadata used for storage comparison.
- * @param target - Identity or evidence required by the current reference or diagnostic.
- * @param identities - Canonical identity operations for the resolved namespace context.
- */
-function assertDesiredReference(
-  table: AuthoredDesiredTable,
-  column: AuthoredDesiredColumn,
-  target: AuthoredDesiredTable | undefined,
+/** Registers ordered handles with their per-relation identifier rules. */
+function registerDesiredTables(
+  handles: readonly TableHandle[],
+  resolveReference: ReturnType<typeof createReferenceResolver>,
   identities: CanonicalRelationIdentityModule,
-): void {
-  const reference = column.reference
+  forRelation: (identity: CanonicalRelationIdentity) => CanonicalRelationIdentityModule,
+  columnNames?: ResolvedColumnNames,
+): AuthoredDesiredTable[] {
+  const orderedHandles = [...handles].sort((left, right) =>
+    identities.compare(
+      identities.resolve(left.getTableMetadata().relation),
+      identities.resolve(right.getTableMetadata().relation),
+    ),
+  )
 
-  if (!reference) return
-
-  const referenceIdentity = reference.targetRelation
-  const sourceName = identities.format(table.identity, {
-    role: 'column',
-    spelling: column.name,
-  })
-
-  if (!target) {
-    throw new MigrationError({
-      message: `Reference ${sourceName} targets unregistered relation ${identities.format(referenceIdentity)}`,
-    })
-  }
-
-  assertReferencedColumn(target, reference, sourceName, identities, referenceIdentity)
+  return orderedHandles.map((handle) =>
+    registerDesiredTable(
+      handle,
+      handles,
+      resolveReference,
+      forRelation(identities.resolve(handle.getTableMetadata().relation)),
+      columnNames,
+    ),
+  )
 }
 
 /**
- * Rejects missing target columns and references to unsupported candidate keys.
+ * Resolves every authored relation/reference against canonical identity before an
+ * adapter sees the graph. Cycles are retained; dangling and non-key targets fail here.
  *
- * @param target - Identity or evidence required by the current reference or diagnostic.
- * @param reference - Foreign-key target and referential actions.
- * @param sourceName - Source field or module name used in the diagnostic.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param referenceIdentity - Resolved canonical identity of the foreign-key target.
+ * @example
+ *   const desired = registerDesiredSchema([Users], identities)
+ *
+ * @param handles - Desired table handles to register.
+ * @param identities - Identity module used to resolve and validate relations.
  */
-function assertReferencedColumn(
-  target: AuthoredDesiredTable,
-  reference: Readonly<{
-    metadata: ReferenceMetadata
-    targetRelation: CanonicalRelationIdentity
-    targetColumn: CanonicalIdentifier
-  }>,
-  sourceName: string,
-  identities: CanonicalRelationIdentityModule,
-  referenceIdentity: CanonicalRelationIdentity,
-) {
-  if (
-    !target.columns.some(
-      (candidate) =>
-        candidate.identifier.comparisonKey === reference.targetColumn.comparisonKey,
-    )
-  ) {
-    throw new MigrationError({
-      message: `Reference ${sourceName} targets missing column ${identities.format(
-        referenceIdentity,
-        {
-          role: 'column',
-          spelling: reference.targetColumn.spelling,
-        },
-      )}`,
-    })
-  }
-
-  const targetSpelling = target.columns.find(
-    (candidate) =>
-      candidate.identifier.comparisonKey === reference.targetColumn.comparisonKey,
-  )!.name
-
-  if (!isCandidateKey(target, targetSpelling)) {
-    throw new MigrationError({
-      message: `Reference ${sourceName} must target a single-column primary or unique key; ${identities.format(
-        referenceIdentity,
-        {
-          role: 'column',
-          spelling: reference.targetColumn.spelling,
-        },
-      )} is not a candidate key`,
-    })
-  }
-}
-
-/** Resolves reference properties exactly, then takes the target storage identifier. */
-function resolveReferenceIdentifier(
-  reference: ReferenceMetadata,
+function registerDesiredSchema(
   handles: readonly TableHandle[],
   identities: CanonicalRelationIdentityModule,
+  forRelation: (
+    identity: CanonicalRelationIdentity,
+  ) => CanonicalRelationIdentityModule = () => identities,
   columnNames?: ResolvedColumnNames,
-): CanonicalIdentifier {
-  const relation = identities.resolve(reference.target.relation)
-  const target = handles.find((handle) =>
-    identities.equals(identities.resolve(handle.getTableMetadata().relation), relation),
+): AuthoredDesiredSchema {
+  const registry = identities.createRegistry<AuthoredDesiredTable>()
+  const resolveReference = createReferenceResolver((source, selected, reference) =>
+    validateLazyReference(handles, identities, source, selected, reference),
   )
 
-  if (!target)
-    throw new MigrationError({
-      message: `Reference targets unregistered relation ${identities.format(relation)}`,
-    })
-
-  if (!Object.hasOwn(target.getSchema().entries, reference.target.column))
-    throw new MigrationError({
-      message: `Reference targets missing application column ${JSON.stringify(reference.target.column)}`,
-    })
-
-  return identities.member(
-    'column',
-    physicalColumnName(target, reference.target.column, columnNames),
+  const tables = registerDesiredTables(
+    handles,
+    resolveReference,
+    identities,
+    forRelation,
+    columnNames,
   )
+
+  validateRegisteredTables(tables, identities, registry)
+
+  const referencedColumns = tables.flatMap((table) =>
+    [...table.columns]
+      .sort((left, right) =>
+        left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+      )
+      .map((column) => ({ table, column })),
+  )
+
+  for (const { table, column } of referencedColumns) {
+    if (column.reference)
+      assertDesiredReference(
+        table,
+        column,
+        registry.get(column.reference.targetRelation),
+        identities,
+      )
+  }
+
+  return Object.freeze({
+    tables: Object.freeze(
+      tables.map((table) =>
+        Object.freeze({ ...table, columns: Object.freeze([...table.columns]) }),
+      ),
+    ),
+  })
+}
+
+/**
+ * Lowers the validated desired schema through the selected dialect.
+ *
+ * @example
+ *   const lowered = lowerDesiredSchema([Users], identities, dialect)
+ *
+ * @param handles - Desired table handles to lower.
+ * @param identities - Identity module used to resolve and validate relations.
+ * @param lowerer - Selected dialect's desired-schema lowering operations.
+ *
+ * @returns Desired tables with dialect-specific physical storage and resolved references.
+ */
+function lowerDesiredSchema(
+  handles: readonly TableHandle[],
+  identities: CanonicalRelationIdentityModule,
+  lowerer: AuthoredDesiredSchemaLowerer,
+  forRelation?: (identity: CanonicalRelationIdentity) => CanonicalRelationIdentityModule,
+  columnNames?: ResolvedColumnNames,
+): LoweredDesiredSchema {
+  try {
+    const graph = registerDesiredSchema(handles, identities, forRelation, columnNames)
+    const lowered = lowerer.lowerDesiredSchema(graph)
+    const registry = identities.createRegistry<TableHandle>()
+    for (const handle of handles)
+      registry.set(identities.resolve(handle.getTableMetadata().relation), handle)
+    return Object.freeze({
+      tables: Object.freeze(
+        lowered.tables.map((table) =>
+          Object.freeze({ ...table, handle: registry.get(table.identity)! }),
+        ),
+      ),
+    })
+  } catch (cause) {
+    if (isErrorTag(cause, 'MigrationError')) throw cause
+    if (!isErrorTag(cause, 'SchemaError')) throw cause
+
+    throw new MigrationError({
+      message: `Desired schema lowering failed: ${cause.message}`,
+      cause,
+    })
+  }
 }
 
 export { bindDesiredSchema, registerDesiredSchema, lowerDesiredSchema }

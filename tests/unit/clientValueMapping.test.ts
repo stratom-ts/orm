@@ -629,6 +629,66 @@ describe('inferred UUID client mapping overrides', () => {
   })
 })
 
+/**
+ * Checks column override precedence and client result mappings across physical SQL types.
+ *
+ * @param row - Current native catalog row, insert row, or result object.
+ * @param recordedAt - Authored timestamp used to compare mapped query results.
+ */
+function assertMappedResults(
+  row: { id: string; recordedAt: Date; payload: unknown; note: string; source: string },
+  recordedAt: Date,
+) {
+  expect(row.note).toBe('column-read:settled')
+
+  expect(row.recordedAt).toEqual({
+    mappedBy: 'client-result',
+    dataType: 'timestamptz',
+    value: recordedAt.toISOString(),
+  })
+
+  expect(row.payload).toEqual({
+    mappedBy: 'client-result',
+    dataType: 'jsonb',
+    value: '{"invoice":42}',
+  })
+
+  expect(row.source).toEqual({
+    mappedBy: 'client-result',
+    dataType: 'text',
+    value: 'api',
+  })
+}
+
+/**
+ * Checks column override precedence and client parameter mappings before query
+ * compilation.
+ *
+ * @param compiled - Compiled SQL, bound parameters, and optional session preconditions.
+ * @param recordedAt - Authored timestamp used to compare mapped query results.
+ */
+function assertMappedParameters(compiled: CompiledQuery, recordedAt: Date) {
+  expect(compiled.params).toContain('column-write:settled')
+
+  expect(compiled.params).toContainEqual({
+    mappedBy: 'client-param',
+    dataType: 'timestamptz',
+    value: recordedAt,
+  })
+
+  expect(compiled.params).toContainEqual({
+    mappedBy: 'client-param',
+    dataType: 'jsonb',
+    value: { invoice: 42 },
+  })
+
+  expect(compiled.params).toContainEqual({
+    mappedBy: 'client-param',
+    dataType: 'text',
+    value: 'api',
+  })
+}
+
 describe('client value mapping', () => {
   it('should use column overrides before client overrides for parameters and results', async () => {
     const recordedAt = new Date('2026-09-10T01:02:03.000Z')
@@ -927,66 +987,6 @@ describe('client value mapping: returns invalid timestamp and JSON text unchange
     await db.close()
   })
 })
-
-/**
- * Checks column override precedence and client result mappings across physical SQL types.
- *
- * @param row - Current native catalog row, insert row, or result object.
- * @param recordedAt - Authored timestamp used to compare mapped query results.
- */
-function assertMappedResults(
-  row: { id: string; recordedAt: Date; payload: unknown; note: string; source: string },
-  recordedAt: Date,
-) {
-  expect(row.note).toBe('column-read:settled')
-
-  expect(row.recordedAt).toEqual({
-    mappedBy: 'client-result',
-    dataType: 'timestamptz',
-    value: recordedAt.toISOString(),
-  })
-
-  expect(row.payload).toEqual({
-    mappedBy: 'client-result',
-    dataType: 'jsonb',
-    value: '{"invoice":42}',
-  })
-
-  expect(row.source).toEqual({
-    mappedBy: 'client-result',
-    dataType: 'text',
-    value: 'api',
-  })
-}
-
-/**
- * Checks column override precedence and client parameter mappings before query
- * compilation.
- *
- * @param compiled - Compiled SQL, bound parameters, and optional session preconditions.
- * @param recordedAt - Authored timestamp used to compare mapped query results.
- */
-function assertMappedParameters(compiled: CompiledQuery, recordedAt: Date) {
-  expect(compiled.params).toContain('column-write:settled')
-
-  expect(compiled.params).toContainEqual({
-    mappedBy: 'client-param',
-    dataType: 'timestamptz',
-    value: recordedAt,
-  })
-
-  expect(compiled.params).toContainEqual({
-    mappedBy: 'client-param',
-    dataType: 'jsonb',
-    value: { invoice: 42 },
-  })
-
-  expect(compiled.params).toContainEqual({
-    mappedBy: 'client-param',
-    dataType: 'text',
-    value: 'api',
-  })
-}
 
 it.each([
   [isoTime(), isoTimeSecond(), '03:04', '03:04:00'],

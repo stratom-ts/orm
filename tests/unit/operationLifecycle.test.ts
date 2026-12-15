@@ -11,6 +11,44 @@ import {
   customConnector,
 } from './helpers/operationSessionFixtures'
 
+/**
+ * Checks that query, transaction, planning, and migration calls receive separate
+ * serialized root sessions.
+ *
+ * @param controls - Mutable test observations and synchronization controls.
+ */
+function assertRootOperationOrder(controls: {
+  provider: OperationSessionProvider
+  events: string[]
+  calls: { session: number; sql: string }[]
+  readonly openCount: number
+  readonly maxActiveCalls: number
+  readonly closeCount: number
+}) {
+  expect(controls.events.filter((event) => event.startsWith('lease-opened:'))).toEqual([
+    'lease-opened:1',
+    'lease-opened:2',
+    'lease-opened:3',
+    'lease-opened:4',
+  ])
+
+  expect(
+    controls.calls.some((entry) => entry.session === 2 && entry.sql === 'begin'),
+  ).toBe(true)
+
+  expect(
+    controls.calls.some(
+      (entry) => entry.session === 3 && /current_database\(\)/i.test(entry.sql),
+    ),
+  ).toBe(true)
+
+  expect(
+    controls.calls.some(
+      (entry) => entry.session === 4 && /pg_try_advisory_lock/i.test(entry.sql),
+    ),
+  ).toBe(true)
+}
+
 describe('operation coordinator lifecycle', () => {
   it('should give query, transaction, planning, and migration distinct FIFO root slots', async () => {
     const firstCall = deferred()
@@ -145,41 +183,3 @@ describe('operation coordinator lifecycle: returns one shutdown promise and pres
     await releaseDb.close()
   })
 })
-
-/**
- * Checks that query, transaction, planning, and migration calls receive separate
- * serialized root sessions.
- *
- * @param controls - Mutable test observations and synchronization controls.
- */
-function assertRootOperationOrder(controls: {
-  provider: OperationSessionProvider
-  events: string[]
-  calls: { session: number; sql: string }[]
-  readonly openCount: number
-  readonly maxActiveCalls: number
-  readonly closeCount: number
-}) {
-  expect(controls.events.filter((event) => event.startsWith('lease-opened:'))).toEqual([
-    'lease-opened:1',
-    'lease-opened:2',
-    'lease-opened:3',
-    'lease-opened:4',
-  ])
-
-  expect(
-    controls.calls.some((entry) => entry.session === 2 && entry.sql === 'begin'),
-  ).toBe(true)
-
-  expect(
-    controls.calls.some(
-      (entry) => entry.session === 3 && /current_database\(\)/i.test(entry.sql),
-    ),
-  ).toBe(true)
-
-  expect(
-    controls.calls.some(
-      (entry) => entry.session === 4 && /pg_try_advisory_lock/i.test(entry.sql),
-    ),
-  ).toBe(true)
-}
