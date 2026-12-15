@@ -8,17 +8,17 @@ import type {
   CatalogSet,
   CatalogSnapshot,
   CatalogValueGeneration,
+  LoweredDesiredTable,
   OpaqueCatalogObject,
-} from '@/dialects/catalog'
-import type { LoweredDesiredTable } from '@/dialects/types'
+} from '@/dialects'
 import type {
   CanonicalNamespaceSegment,
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
   CanonicalRelationRegistry,
-} from '@/migrations/canonicalRelationIdentity'
-import type { ResolvedMigrationOwnership } from '@/migrations/migrationOwnership'
-import { MigrationError, isErrorTag } from '@/utils/error'
+  ResolvedMigrationOwnership,
+} from '@/migrations'
+import { MigrationError, isErrorTag } from '@/utils'
 
 type PlanningCatalogColumn = {
   name: string

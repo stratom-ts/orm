@@ -1,5 +1,5 @@
-import type { StorageFacts, StorageOutputKind } from '@/storage/facts'
-import type { NumberConstraints, StringConstraints } from '@/types/constraints'
+import type { StorageFacts, StorageOutputKind } from '@/storage'
+import type { NumberConstraints, StringConstraints } from '@/types'
 import type { AnySchema } from '@/types/schema'
 
 import { jsonOutputFingerprint } from './jsonOutput'

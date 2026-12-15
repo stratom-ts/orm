@@ -1,5 +1,5 @@
 import type { CatalogColumn, CatalogTable, Dialect } from '@/dialects'
-import type { CanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
+import type { CanonicalRelationIdentityModule } from '@/migrations'
 
 import { knownDefaultChange } from './declaredMembers'
 import { snapshotDefault } from './desiredSchemaSnapshot'

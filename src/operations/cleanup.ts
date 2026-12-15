@@ -1,6 +1,6 @@
-import { enrichMigrationError } from '@/migrations/migrationDiagnostics'
-import type { MigrationCleanupFailure } from '@/utils/error'
-import { DriverError, QueryError, TaggedError, isErrorTag } from '@/utils/error'
+import { enrichMigrationError } from '@/migrations'
+import type { MigrationCleanupFailure } from '@/utils'
+import { DriverError, QueryError, TaggedError, isErrorTag } from '@/utils'
 
 /** Internal envelope for a primary defect accompanied by secondary cleanup failures. */
 class OperationCleanupError extends TaggedError('OperationCleanupError')<{

@@ -1,4 +1,4 @@
-import type { DialectExpressionKind, DialectExpressionResult } from '@/dialects/types'
+import type { DialectExpressionKind, DialectExpressionResult } from '@/dialects'
 import type { TableHandle } from '@/types'
 
 /** Private provenance survives nesting without storing conversions in SQL AST nodes. */

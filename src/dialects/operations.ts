@@ -1,4 +1,4 @@
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 import type { CompiledQuery, OperationCommand } from './types'
 

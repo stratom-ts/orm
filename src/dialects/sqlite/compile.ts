@@ -1,6 +1,5 @@
-import type { NamespaceIdentifierInput } from '@/migrations/canonicalRelationIdentity'
-import type { RelationIdentityInput } from '@/schemas'
-import { InvariantError, QueryError } from '@/utils/error'
+import type { NamespaceIdentifierInput, RelationIdentityInput } from '@/schemas'
+import { InvariantError, QueryError } from '@/utils'
 
 import { compileCompoundSelect } from '../compoundQuery'
 import { compileWithSelect, isCteRelation } from '../cteQuery'

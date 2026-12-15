@@ -3,7 +3,7 @@ import { getDotPath } from 'valibot'
 
 import type { MigrationTarget } from '@/ddl/migrationPlan'
 import type { MigrationCapabilityIssue } from '@/ddl/migrationProgram'
-import type { Equals } from '@/types/equals'
+import type { Equals } from '@/types'
 
 // Symbol.for keeps the brand stable when two copies of Stratom are loaded.
 const errorBrand = Symbol.for('stratom.error')

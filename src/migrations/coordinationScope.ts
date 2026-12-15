@@ -1,4 +1,4 @@
-import { SchemaError } from '@/utils/error'
+import { SchemaError } from '@/utils'
 
 type MigrationCoordinationScopeInput = Readonly<{
   /** Stable dialect identity supplied by the owning runtime. */

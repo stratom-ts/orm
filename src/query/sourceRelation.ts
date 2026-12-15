@@ -1,5 +1,5 @@
 import type { RelationIdentityInput } from '@/schemas'
-import type { ReadSource } from '@/types/tableHandle'
+import type { ReadSource } from '@/types'
 
 const sources = new WeakMap<RelationIdentityInput, ReadSource>()
 

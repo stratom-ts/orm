@@ -1,4 +1,4 @@
-import { InvariantError, SchemaError } from '@/utils/error'
+import { InvariantError, SchemaError } from '@/utils'
 
 import type { CanonicalRelationIdentity } from './canonicalRelationIdentity'
 

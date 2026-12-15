@@ -12,17 +12,16 @@ import type {
   QualifiedColumnAst,
   ReturningAst,
   SelectAst,
+  SelectCteAst,
   SelectItemAst,
   SqlExprAst,
   UpdateAst,
 } from '@/dialects'
-import type { SelectCteAst } from '@/dialects/types'
-import { contextualOperationError } from '@/operations/errorContext'
+import { contextualOperationError } from '@/operations'
 import type { RelationIdentityInput } from '@/schemas'
 import { createReferenceResolver } from '@/schemas/actions/lazyReference'
-import type { ColumnRef, Prettify, TableHandle } from '@/types'
-import type { ReadSource } from '@/types/tableHandle'
 import type {
+  ColumnRef,
   InferInsert,
   InferSelect,
   InferSelectAllSide,
@@ -31,10 +30,13 @@ import type {
   MergeJoinStar,
   MergeSelection,
   NullableFields,
+  Prettify,
+  ReadSource,
   RightJoinStarResult,
+  TableHandle,
   TableIdentityOf,
-} from '@/types/views'
-import { InvariantError, QueryError } from '@/utils/error'
+} from '@/types'
+import { InvariantError, QueryError } from '@/utils'
 
 import type { UpdatePatch } from './arithmetic'
 import { isAddition } from './arithmetic'
@@ -3765,8 +3767,6 @@ function createTableBuilder<THandle extends ReadSource>(
   return builder
 }
 
-export type { CompiledQuery } from './compiled'
-
 export type {
   WriteResult,
   InsertBuilder,
@@ -3785,5 +3785,3 @@ export {
   createDeleteBuilder,
   createTableBuilder,
 }
-
-export type { CompoundSelectBuilder } from './compound'

@@ -5,8 +5,8 @@ import type {
   CanonicalIdentifier,
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
-} from '@/migrations/canonicalRelationIdentity'
-import { SchemaError, isErrorTag } from '@/utils/error'
+} from '@/migrations'
+import { SchemaError, isErrorTag } from '@/utils'
 
 import type { DesiredSchemaRename } from './declaredChangesTypes'
 import { relation as snapshotRelation } from './desiredSchemaSnapshotCodec'

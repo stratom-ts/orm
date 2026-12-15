@@ -32,7 +32,7 @@ import { postgresDialect } from '@/dialects/postgres/dialect'
 import { sqliteDialect } from '@/dialects/sqlite/dialect'
 import { SchemaError, column, createDatabase, defineTable, reference } from '@/index'
 import type { OperationSessionProvider } from '@/operations/operationSession'
-import type { CompiledQuery } from '@/query/builder'
+import type { CompiledQuery } from '@/query/compiled'
 import { createValueMapper } from '@/query/mapping'
 import { QueryError } from '@/utils/error'
 

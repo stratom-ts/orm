@@ -1,7 +1,7 @@
 import { types } from 'node:util'
 
-import type { StorageFacts } from '@/storage/facts'
-import { QueryError } from '@/utils/error'
+import type { StorageFacts } from '@/storage'
+import { QueryError } from '@/utils'
 
 import type { DialectValueMappingContext } from '../types'
 

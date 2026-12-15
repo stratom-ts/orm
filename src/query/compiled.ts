@@ -1,5 +1,5 @@
 import type { CompiledQuery as DialectCompiledQuery } from '@/dialects'
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 declare const compiledQuery: unique symbol
 

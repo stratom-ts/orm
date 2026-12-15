@@ -1,4 +1,4 @@
-import { MigrationError, SchemaError } from '@/utils/error'
+import { MigrationError, SchemaError } from '@/utils'
 
 /** Base types allowed in DDL (with optional precision/length suffixes). */
 const POSTGRES_ALLOWED_BASE_TYPES = new Set([

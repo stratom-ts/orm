@@ -2,10 +2,10 @@ import type { BaseIssue, ObjectEntries, ObjectSchema } from 'valibot'
 import { object, optional, safeParse } from 'valibot'
 
 import { getColumnMetadata } from '@/schemas'
-import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
+import { extractStorageFacts } from '@/schemas/valibot'
 import type { TableHandle } from '@/types'
 import type { AnySchema } from '@/types/schema'
-import { ValidationError } from '@/utils/error'
+import { ValidationError } from '@/utils'
 
 /**
  * Checks whether the outermost schema wrapper permits omission.

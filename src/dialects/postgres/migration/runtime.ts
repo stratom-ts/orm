@@ -7,11 +7,10 @@ import type {
   MigrationRuntimeSuccess,
 } from '@/ddl/migrationProgram'
 import { migrationProgramPhases } from '@/ddl/migrationProgram'
-import type { CanonicalRelationIdentity } from '@/migrations/canonicalRelationIdentity'
-import { migrationExecutionError } from '@/migrations/migrationDiagnostics'
-import { MigrationOwnershipSchemaError } from '@/migrations/migrationOwnership'
-import type { MigrationCleanupFailure, MigrationExecutionStage } from '@/utils/error'
-import { InvariantError, MigrationError, isErrorTag } from '@/utils/error'
+import type { CanonicalRelationIdentity } from '@/migrations'
+import { MigrationOwnershipSchemaError, migrationExecutionError } from '@/migrations'
+import type { MigrationCleanupFailure, MigrationExecutionStage } from '@/utils'
+import { InvariantError, MigrationError, isErrorTag } from '@/utils'
 
 import type {
   CancellationState,

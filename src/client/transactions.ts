@@ -1,12 +1,8 @@
 import type { Dialect, DialectOperations, OperationCommand } from '@/dialects'
-import type { OperationCoordinator } from '@/operations/coordinator'
-import {
-  contextualOperationError,
-  operationCommandErrorMessage,
-} from '@/operations/errorContext'
-import type { Executor } from '@/query'
-import type { QueryTracing } from '@/query/observation'
-import { QueryError, attempt } from '@/utils/error'
+import type { OperationCoordinator } from '@/operations'
+import { contextualOperationError, operationCommandErrorMessage } from '@/operations'
+import type { Executor, QueryTracing } from '@/query'
+import { QueryError, attempt } from '@/utils'
 
 import type { TransactionScope } from './transactionScope'
 import {

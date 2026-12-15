@@ -1,7 +1,8 @@
 import type { MigrationStep, PlannedMigration } from '@/ddl/migrationPlan'
 import type { MigrationCapabilityIssue } from '@/ddl/migrationProgram'
-import type { CompiledQuery } from '@/dialects/types'
-import type { CanonicalRelationIdentity } from '@/migrations/canonicalRelationIdentity'
+import type { CanonicalRelationIdentity } from '@/migrations'
+
+import type { CompiledQuery } from '../../types'
 
 type ActionDraft = {
   step: MigrationStep

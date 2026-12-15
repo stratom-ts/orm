@@ -7,31 +7,27 @@ import type {
   LoweredDesiredColumn,
   LoweredDesiredSchema,
   LoweredDesiredTable,
-} from '@/dialects/types'
+} from '@/dialects'
 import type {
   CanonicalIdentifier,
   CanonicalNamespaceSegment,
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
   CanonicalRelationRegistry,
-  NamespaceContext,
-  NamespaceIdentifierInput,
-} from '@/migrations/canonicalRelationIdentity'
-import type {
   MigrationOwnershipDeclaration,
+  NamespaceContext,
+  PhysicalNameRegistry,
+  PhysicalNameSeed,
   ResolvedMigrationOwnership,
-} from '@/migrations/migrationOwnership'
-import {
-  MigrationOwnershipSchemaError,
-  resolveMigrationOwnership,
-} from '@/migrations/migrationOwnership'
-import type { PhysicalNameRegistry, PhysicalNameSeed } from '@/migrations/physicalNaming'
-import { getReferenceMetadata } from '@/schemas/actions/reference'
+} from '@/migrations'
+import { MigrationOwnershipSchemaError, resolveMigrationOwnership } from '@/migrations'
+import type { NamespaceIdentifierInput } from '@/schemas'
+import { getReferenceMetadata } from '@/schemas'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { columnNamesFingerprint, physicalColumnName } from '@/schemas/physicalColumn'
 import type { TableHandle } from '@/types'
 import type { AnySchema } from '@/types/schema'
-import { MigrationError, isErrorTag } from '@/utils/error'
+import { MigrationError, isErrorTag } from '@/utils'
 
 import { lowerDesiredSchema } from './desiredSchema'
 import type {

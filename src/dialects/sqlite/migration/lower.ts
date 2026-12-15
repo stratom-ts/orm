@@ -14,7 +14,7 @@ import type {
 } from '@/ddl/migrationProgram'
 import { isDangerousColumnDrop } from '@/ddl/migrationProgram'
 import { originalColumnName } from '@/ddl/renameColumn'
-import { attemptSync } from '@/utils/error'
+import { attemptSync } from '@/utils'
 
 import { asciiFoldSqliteIdentifier, sqliteIdentity } from '../identity'
 import { assertSafeSqliteDataType } from '../validate'

@@ -1,4 +1,4 @@
-import { SchemaError } from '@/utils/error'
+import { SchemaError } from './error'
 
 /**
  * Asserts that a value is a non-empty string.

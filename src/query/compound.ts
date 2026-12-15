@@ -1,5 +1,4 @@
-import type { ColumnRef, Prettify } from '@/types'
-import type { Equals as Equal } from '@/types/equals'
+import type { ColumnRef, Equals as Equal, Prettify } from '@/types'
 
 import type { CompiledQuery } from './compiled'
 import type { CursorTerminals } from './cursor'

@@ -1,10 +1,9 @@
 import { unknown } from 'valibot'
 
 import type { DialectQueryResolution, SelectAst } from '@/dialects'
-import type { CteHandle } from '@/types/cte'
+import type { CteHandle, ReadSource } from '@/types'
 import { cteAliases, cteHandles } from '@/types/cte'
-import type { ReadSource } from '@/types/tableHandle'
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 import type { Combined, Compatible, OutputName, Shape } from './compound'
 import { cteOutputNames, cteOutputSources, prepareSelectProjection } from './projection'

@@ -1,8 +1,7 @@
 import { isTableHandle } from '@/defineTable'
-import type { RelationIdentityInput } from '@/migrations/canonicalRelationIdentity'
-import type { TableHandle } from '@/types'
-import type { ReadSource } from '@/types/tableHandle'
-import { SchemaError } from '@/utils/error'
+import type { RelationIdentityInput } from '@/schemas'
+import type { ReadSource, TableHandle } from '@/types'
+import { SchemaError } from '@/utils'
 
 /**
  * Formats a structured authored relation for diagnostics.

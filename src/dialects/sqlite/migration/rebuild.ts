@@ -1,8 +1,8 @@
 import type { MigrationStep, PlannedMigration } from '@/ddl/migrationPlan'
 import type { MigrationAction, MigrationPrecondition } from '@/ddl/migrationProgram'
-import type { LoweredDesiredColumn, LoweredDesiredTable } from '@/dialects/types'
-import type { CanonicalRelationIdentity } from '@/migrations/canonicalRelationIdentity'
+import type { CanonicalRelationIdentity } from '@/migrations'
 
+import type { LoweredDesiredColumn, LoweredDesiredTable } from '../../types'
 import { normalizeSqliteDataType, normalizeSqliteDefaultExpression } from '../normalize'
 import { assertSafeSqliteDataType } from '../validate'
 

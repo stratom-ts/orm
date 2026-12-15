@@ -1,4 +1,4 @@
-import type { NumberConstraints, StringConstraints } from '@/types/constraints'
+import type { NumberConstraints, StringConstraints } from '@/types'
 
 /** Logical value families, independent of validation libraries and SQL affinity. */
 export type StorageOutputKind =

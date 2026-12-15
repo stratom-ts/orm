@@ -8,19 +8,19 @@ import type {
   UpdateSetBuilder,
 } from '@/query'
 import {
+  createCteMethods,
   createDeleteBuilder,
   createInsertBuilder,
   createTableBuilder,
   createUpdateBuilder,
+  cteAttachments,
+  cteBase,
+  cteDefinitions,
+  prepareUpdatePatch,
   validateInsertRow,
 } from '@/query'
-import { prepareUpdatePatch } from '@/query/arithmetic'
-import { createCteMethods, cteAttachments, cteBase, cteDefinitions } from '@/query/cte'
-import type { TableHandle } from '@/types'
-import type { CteHandle } from '@/types/cte'
-import type { ReadSource } from '@/types/tableHandle'
-import type { InferSelect } from '@/types/views'
-import { QueryError } from '@/utils/error'
+import type { CteHandle, InferSelect, ReadSource, TableHandle } from '@/types'
+import { QueryError } from '@/utils'
 
 import { assertRegisteredHandle } from './registration'
 import type { Db } from './types'

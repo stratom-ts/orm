@@ -1,5 +1,5 @@
-import type { StorageFacts } from '@/storage/facts'
-import { SchemaError } from '@/utils/error'
+import type { StorageFacts } from '@/storage'
+import { SchemaError } from '@/utils'
 
 import type {
   AuthoredDesiredColumn,

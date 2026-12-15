@@ -1,10 +1,10 @@
-import type { Dialect } from '@/dialects/types'
-import type { CanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
+import type { Dialect } from '@/dialects'
+import type { CanonicalRelationIdentityModule } from '@/migrations'
 import type { ColumnNamingFunction } from '@/naming'
 import type { TableHandle } from '@/types'
-import { SchemaError } from '@/utils/error'
+import { SchemaError } from '@/utils'
 
-import { getColumnMetadata } from './actions/column'
+import { getColumnMetadata } from './actions'
 
 /** Client-owned lookup of stored physical names by authored relation and property. */
 type ResolvedColumnNames = (handle: TableHandle, property: string) => string

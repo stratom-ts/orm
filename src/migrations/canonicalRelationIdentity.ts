@@ -2,8 +2,8 @@ import type {
   NamespaceIdentifierInput,
   NamespaceRole,
   RelationIdentityInput,
-} from '@/schemas/actions/relation'
-import { SchemaError } from '@/utils/error'
+} from '@/schemas'
+import { SchemaError } from '@/utils'
 
 type NamespaceContext = Readonly<{
   writableDefault: readonly NamespaceIdentifierInput[]
@@ -554,12 +554,6 @@ function createCanonicalRelationIdentityModule(options: {
     createRegistry,
   }
 }
-
-export type {
-  NamespaceIdentifierInput,
-  NamespaceRole,
-  RelationIdentityInput,
-} from '@/schemas/actions/relation'
 
 export type {
   NamespaceContext,

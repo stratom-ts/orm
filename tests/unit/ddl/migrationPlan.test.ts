@@ -11,7 +11,6 @@ import { column, defineTable, postgresDialect, reference } from '@/index'
 import type {
   CanonicalRelationIdentityModule,
   NamespaceContext,
-  NamespaceIdentifierInput,
 } from '@/migrations/canonicalRelationIdentity'
 import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
 import { createCatalogRequest } from '@/migrations/migrationOwnership'
@@ -20,6 +19,7 @@ import {
   generatePhysicalName,
   validatePhysicalName,
 } from '@/migrations/physicalNaming'
+import type { NamespaceIdentifierInput } from '@/schemas'
 
 import type { PostgresCatalogSnapshotFixture as CatalogSnapshot } from '../dialects/postgresCatalogFixtures'
 import {

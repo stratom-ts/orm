@@ -1,6 +1,6 @@
 import type { AnySchema } from '@/types/schema'
 
-import { extractStorageFacts } from '../valibot/storageFacts'
+import { extractStorageFacts } from '../valibot'
 
 /**
  * Returns whether a schema allows null or undefined values.

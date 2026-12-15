@@ -9,7 +9,8 @@ import type {
   MigrationLoweringPolicy,
 } from '@/ddl/migrationProgram'
 import { migrationTargetsEqual } from '@/ddl/migrationProgram'
-import type { CatalogIndex, CatalogRelation, CatalogTable } from '@/dialects/catalog'
+
+import type { CatalogIndex, CatalogRelation, CatalogTable } from '../../catalog'
 
 import type { ActionDraft } from './orderActions'
 import { compilePostgresDdl } from './sql'

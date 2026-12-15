@@ -10,7 +10,7 @@ import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { physicalColumnName } from '@/schemas/physicalColumn'
 import type { TableHandle } from '@/types'
 import { cteAliases } from '@/types/cte'
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 import { isCteRelation } from './cteQuery'
 import type {

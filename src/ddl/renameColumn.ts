@@ -1,14 +1,14 @@
-import type { CatalogRelation, CatalogSnapshot, CatalogTable } from '@/dialects/catalog'
+import type { CatalogRelation, CatalogSnapshot, CatalogTable } from '@/dialects'
 import type {
   CanonicalIdentifier,
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
-  NamespaceIdentifierInput,
-} from '@/migrations/canonicalRelationIdentity'
-import type { MigrationOwnershipDeclaration } from '@/migrations/migrationOwnership'
-import { resolveMigrationOwnership } from '@/migrations/migrationOwnership'
+  MigrationOwnershipDeclaration,
+} from '@/migrations'
+import { resolveMigrationOwnership } from '@/migrations'
+import type { NamespaceIdentifierInput } from '@/schemas'
 import type { TableHandle } from '@/types'
-import { MigrationError } from '@/utils/error'
+import { MigrationError } from '@/utils'
 
 import { lowerDesiredSchema } from './desiredSchema'
 import type {

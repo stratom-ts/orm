@@ -4,8 +4,8 @@ import type {
   CatalogKeyConstraint,
   CatalogSet,
   CatalogTable,
-} from '@/dialects/catalog'
-import type { CanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
+} from '@/dialects'
+import type { CanonicalRelationIdentityModule } from '@/migrations'
 
 import type {
   DesiredSchemaSnapshotColumn,

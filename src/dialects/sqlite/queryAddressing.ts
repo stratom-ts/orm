@@ -1,6 +1,6 @@
 import type { RelationIdentityInput } from '@/schemas'
 import type { TableHandle } from '@/types'
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 import type { DialectQueryResolution, DialectQueryResolveOptions } from '../types'
 

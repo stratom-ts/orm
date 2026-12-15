@@ -1,12 +1,14 @@
 import type {
   CanonicalNamespaceSegment,
   CanonicalRelationIdentity,
+  MigrationRelationShape,
   NamespaceContext,
+} from '@/migrations'
+import type {
   NamespaceIdentifierInput,
+  ReferentialAction,
   RelationIdentityInput,
-} from '@/migrations/canonicalRelationIdentity'
-import type { MigrationRelationShape } from '@/migrations/migrationOwnership'
-import type { ReferentialAction } from '@/schemas/actions/types'
+} from '@/schemas'
 
 export type CatalogNoEvidence =
   | Readonly<{ state: 'unsupported'; by: 'engine' | 'adapter'; reason: string }>

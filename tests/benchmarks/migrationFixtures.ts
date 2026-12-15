@@ -15,7 +15,7 @@ import {
   reference,
   sqliteDialect,
 } from '@/index'
-import type { NamespaceIdentifierInput } from '@/migrations/canonicalRelationIdentity'
+import type { NamespaceIdentifierInput } from '@/schemas'
 
 type MigrationFixture = {
   db: Db

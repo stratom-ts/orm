@@ -1,6 +1,6 @@
 import type { AnySchema } from '@/types/schema'
 
-import { unwrapSchema } from '../valibot/unwrapSchema'
+import { unwrapSchema } from '../valibot'
 
 /**
  * Unwraps optional/nullable/nullish wrappers and pipes to the base schema.

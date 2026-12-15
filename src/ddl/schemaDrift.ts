@@ -1,7 +1,7 @@
+import type { CatalogSnapshot, CatalogTable } from '@/dialects'
 import { resolveDialect } from '@/dialects'
-import type { CatalogSnapshot, CatalogTable } from '@/dialects/catalog'
-import type { CanonicalRelationIdentityModule } from '@/migrations/canonicalRelationIdentity'
-import { isErrorTag } from '@/utils/error'
+import type { CanonicalRelationIdentityModule } from '@/migrations'
+import { isErrorTag } from '@/utils'
 
 import { redactions } from './declaredChanges'
 import {

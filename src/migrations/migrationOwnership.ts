@@ -1,15 +1,14 @@
 import { isTableHandle } from '@/defineTable'
-import type { CatalogRequest } from '@/dialects/catalog'
+import type { CatalogRequest } from '@/dialects'
+import type { NamespaceIdentifierInput, RelationIdentityInput } from '@/schemas'
 import type { TableHandle } from '@/types'
-import { SchemaError } from '@/utils/error'
+import { SchemaError } from '@/utils'
 
 import type {
   CanonicalNamespaceSegment,
   CanonicalRelationIdentity,
   CanonicalRelationIdentityModule,
   CanonicalRelationRegistry,
-  NamespaceIdentifierInput,
-  RelationIdentityInput,
 } from './canonicalRelationIdentity'
 
 type MigrationRelationShape = 'complete' | 'additive'

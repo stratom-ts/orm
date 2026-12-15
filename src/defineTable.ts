@@ -23,18 +23,22 @@ import {
   isSqlNullable,
   table,
 } from '@/schemas'
-import { getLazyReferenceMetadata } from '@/schemas/actions/lazyReference'
+import { getLazyReferenceMetadata } from '@/schemas/actions/referenceMetadata'
 import { validateRelationInput } from '@/schemas/actions/relation'
-import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
-import type { StorageDefault } from '@/storage/facts'
-import type { ColumnRef, ColumnRefsOf, SchemaNameOf, TableHandle } from '@/types'
+import { extractStorageFacts } from '@/schemas/valibot'
+import type { StorageDefault } from '@/storage'
+import type {
+  ColumnRef,
+  ColumnRefsOf,
+  CteHandle,
+  ReadSource,
+  SchemaNameOf,
+  TableHandle,
+} from '@/types'
 import { TABLE_HANDLE } from '@/types'
-import type { CteHandle } from '@/types/cte'
 import { cteAliases, cteHandles } from '@/types/cte'
 import type { AnySchema } from '@/types/schema'
-import type { ReadSource } from '@/types/tableHandle'
-import { assertNonEmptyString } from '@/utils/assertNonEmptyString'
-import { SchemaError } from '@/utils/error'
+import { SchemaError, assertNonEmptyString } from '@/utils'
 
 /** Handle methods that must not collide with column names. */
 const RESERVED_HANDLE_KEYS = new Set(['getSchema', 'getTableMetadata'])

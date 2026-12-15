@@ -1,8 +1,8 @@
 import type { PlannedMigration } from '@/ddl/migrationPlan'
-import type { CatalogFact, CatalogSet, CatalogTable } from '@/dialects/catalog'
-import type { LoweredDesiredColumn, LoweredDesiredTable } from '@/dialects/types'
-import type { CanonicalRelationIdentity } from '@/migrations/canonicalRelationIdentity'
+import type { CanonicalRelationIdentity } from '@/migrations'
 
+import type { CatalogFact, CatalogSet, CatalogTable } from '../../catalog'
+import type { LoweredDesiredColumn, LoweredDesiredTable } from '../../types'
 import { isSqliteDefaultLiteral } from '../defaultExpression'
 import { asciiFoldSqliteIdentifier } from '../identity'
 import { assertSafeSqliteDataType, assertSafeSqliteDefaultExpression } from '../validate'

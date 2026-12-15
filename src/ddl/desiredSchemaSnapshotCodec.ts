@@ -13,8 +13,8 @@ import {
 
 import type { Dialect } from '@/dialects'
 import { resolveDialect } from '@/dialects'
-import type { NamespaceContext } from '@/migrations/canonicalRelationIdentity'
-import { SchemaError, isErrorTag } from '@/utils/error'
+import type { NamespaceContext } from '@/migrations'
+import { SchemaError, isErrorTag } from '@/utils'
 
 import type { DesiredSchemaSnapshot } from './desiredSchemaSnapshotTypes'
 import { canonicalSnapshot } from './desiredSchemaSnapshotValidation'

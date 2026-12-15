@@ -11,7 +11,7 @@ import {
   variant,
 } from 'valibot'
 
-import { SchemaError } from '@/utils/error'
+import { SchemaError } from '@/utils'
 
 import { compareDesiredSchemas } from './declaredChanges'
 import type { DesiredSchemaRename } from './declaredChangesTypes'

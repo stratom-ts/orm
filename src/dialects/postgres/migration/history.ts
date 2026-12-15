@@ -1,12 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
-import type { HistoryStorage, HistoryStorageState } from '@/migrations/history/storage'
-import {
-  assertHistoryStorageReady,
-  createHistoryStorage,
-} from '@/migrations/history/storage'
+import type { HistoryStorage, HistoryStorageState } from '@/migrations/history'
+import { assertHistoryStorageReady, createHistoryStorage } from '@/migrations/history'
 import type { Executor } from '@/query'
-import { InvariantError } from '@/utils/error'
+import { InvariantError } from '@/utils'
 
 import type { CancellationState, PostgresMigrationRuntimeOptions } from './coordination'
 import {

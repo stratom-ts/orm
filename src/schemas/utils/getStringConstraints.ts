@@ -1,7 +1,7 @@
-import type { StringConstraints } from '@/types/constraints'
+import type { StringConstraints } from '@/types'
 import type { AnySchema, AnySchemaAsync } from '@/types/schema'
 
-import { extractStorageFacts } from '../valibot/storageFacts'
+import { extractStorageFacts } from '../valibot'
 
 /**
  * Reads min/max length constraints from a string schema pipe.

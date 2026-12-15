@@ -1,4 +1,11 @@
 import type {
+  CanonicalNamespaceSegment,
+  CanonicalRelationIdentity,
+  CanonicalRelationIdentityModule,
+} from '@/migrations'
+import { InvariantError, MigrationError } from '@/utils'
+
+import type {
   CatalogConstraintNameReservation,
   CatalogDiagnostic,
   CatalogExecutor,
@@ -11,13 +18,7 @@ import type {
   CatalogSnapshot,
   OpaqueCatalogObject,
   ResolvedCatalogRequest,
-} from '@/dialects/catalog'
-import type {
-  CanonicalNamespaceSegment,
-  CanonicalRelationIdentity,
-  CanonicalRelationIdentityModule,
-} from '@/migrations/canonicalRelationIdentity'
-import { InvariantError, MigrationError } from '@/utils/error'
+} from '../catalog'
 
 import { asciiFoldSqliteIdentifier, sqliteIdentity } from './identity'
 import { inspectSqliteHistoryRows, sqliteHistoryTableName } from './migration/history'

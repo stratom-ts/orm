@@ -1,8 +1,8 @@
 import type { MigrationProgram } from '@/ddl/migrationProgram'
 import { migrationProgramPhases } from '@/ddl/migrationProgram'
 import type { Executor } from '@/query'
-import type { MigrationCleanupFailure } from '@/utils/error'
-import { InvariantError } from '@/utils/error'
+import type { MigrationCleanupFailure } from '@/utils'
+import { InvariantError } from '@/utils'
 
 import type { CancellationState, PostgresMigrationRuntimeOptions } from './coordination'
 import {

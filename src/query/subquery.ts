@@ -1,5 +1,5 @@
 import type { SelectAst } from '@/dialects'
-import { QueryError } from '@/utils/error'
+import { QueryError } from '@/utils'
 
 /** Private authored query metadata. Executors and mapping functions never enter the AST. */
 const selectDefinitions = new WeakMap<object, { owner: object; build(): SelectAst }>()

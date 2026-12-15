@@ -1,10 +1,10 @@
 import type { DialectQuery } from '@/dialects'
-import type { CompiledQuery } from '@/query/compiled'
-import { markCompiledQuery } from '@/query/compiled'
-import { QueryError } from '@/utils/error'
+import type { ExecutableQuery } from '@/query'
+import { markCompiledQuery } from '@/query'
+import { QueryError } from '@/utils'
 
 /** Parameterized fragment accepted by the SQL tag and execute(). */
-type SqlFragment = CompiledQuery
+type SqlFragment = ExecutableQuery
 
 /** Scoped SQL execution. Values bind; identifiers require id(). */
 type SqlTag = {
@@ -60,7 +60,7 @@ function assertTemplate(
 /** Creates an eager tag using the same executor as the surrounding client scope. */
 function createSqlTag(
   syntax: DialectQuery['rawSql'],
-  execute: (query: CompiledQuery) => Promise<unknown[]>,
+  execute: (query: ExecutableQuery) => Promise<unknown[]>,
 ): SqlTag {
   const fragment = (strings: TemplateStringsArray, ...values: unknown[]): SqlFragment => {
     assertTemplate(strings, values.length)
