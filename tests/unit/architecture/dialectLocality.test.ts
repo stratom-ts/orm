@@ -59,6 +59,7 @@ const classifiesSComparisonData = [
 const ROOT = process.cwd()
 const CORE_PATHS = [
   'src/client.ts',
+  'src/client',
   'src/defineTable.ts',
   'src/ddl',
   'src/migrations',
@@ -101,6 +102,7 @@ const sharedExecutionFiles = SHARED_EXECUTION_PATHS.flatMap(sourceFiles)
 const sharedDriverClassificationFiles = [
   ...sharedExecutionFiles,
   ...sourceFiles('src/client.ts'),
+  ...sourceFiles('src/client'),
   ...sourceFiles('src/utils/error.ts'),
 ]
 

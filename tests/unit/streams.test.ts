@@ -258,11 +258,15 @@ it('should guard buffered ancestor rows inside nested callbacks and child rows a
 
 it('should reject SQLite streams without opening root sessions or harming caller transactions', async () => {
   const { db, controls } = fixture(undefined, 'sqlite')
-  await expect(db.from(Items).stream().next()).rejects.toBeInstanceOf(QueryError)
+  const rootRead = db.from(Items).stream().next()
+  await expect(rootRead).rejects.toBeInstanceOf(QueryError)
+  await expect(rootRead).rejects.toThrow('"sqlite" dialect does not support streams')
   expect(controls.openCount).toBe(0)
 
   await db.transaction(async (tx) => {
-    await expect(tx.from(Items).stream().next()).rejects.toBeInstanceOf(QueryError)
+    const read = tx.from(Items).stream().next()
+    await expect(read).rejects.toBeInstanceOf(QueryError)
+    await expect(read).rejects.toThrow('"sqlite" dialect does not support cursors')
     await tx.ping()
   })
 
