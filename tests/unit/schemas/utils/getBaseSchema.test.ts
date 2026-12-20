@@ -63,7 +63,7 @@ describe('getBaseSchema: should extract base schema from a pipe', () => {
   it('should extract base schema from a pipe', () => {
     const base = string()
     const schema = pipe(base, title('test'))
-    expect(getBaseSchema(schema).type).toBe('string')
+    expect(getBaseSchema(schema)).toBe(base)
   })
 
   it('should return base schema for object schema', () => {

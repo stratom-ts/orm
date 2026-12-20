@@ -1,5 +1,5 @@
 import type { Connector } from 'db0'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { compilePostgresOperationCommand } from '@/dialects/postgres/operations'
 import {
@@ -489,8 +489,16 @@ function registerSerializedReuse() {
   })
 }
 
+/** Give runnable work a turn to settle while the test still holds the gate. */
+async function expectPending(promise: Promise<void>) {
+  const settled = vi.fn<() => void>()
+  void promise.then(settled, settled)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  expect(settled).not.toHaveBeenCalled()
+}
+
 function registerActiveCallCancellation() {
-  it('should cancel an active call and safely discards the uncertain client', async () => {
+  it('should cancel an active call and safely discard the uncertain client', async () => {
     const started = deferred()
     const endStarted = deferred()
     const finishEnd = deferred()
@@ -516,9 +524,7 @@ function registerActiveCallCancellation() {
     const cancel = session.cancel()
     await endStarted.promise
 
-    expect(
-      await Promise.race([cancel.then(() => 'settled'), Promise.resolve('pending')]),
-    ).toBe('pending')
+    await expectPending(cancel)
 
     finishEnd.resolve()
     await expect(withDeadline(cancel)).resolves.toBeUndefined()
@@ -629,12 +635,11 @@ function registerReleaseAndClose() {
     const secondClose = provider.close()
     expect(secondClose).toBe(firstClose)
 
-    expect(
-      await Promise.race([firstClose.then(() => 'settled'), Promise.resolve('waiting')]),
-    ).toBe('waiting')
-
     await expect(provider.open()).rejects.toThrow(/closed/i)
     await session.query({ sql: 'select 1', params: [] })
+    await expectPending(firstClose)
+    expect(connector.disposeCount).toBe(0)
+
     await session.release('reuse')
     await expect(withDeadline(firstClose)).resolves.toBeUndefined()
     expect(connector.disposeCount).toBe(1)

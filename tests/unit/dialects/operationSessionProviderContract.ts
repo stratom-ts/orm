@@ -162,9 +162,11 @@ function registerLeaseDrainScenario(createProvider: ProviderContractFactory) {
     finish.resolve()
     await Promise.all([first, second, close])
 
-    expect(controls.events.indexOf('release-finished:2:reuse')).toBeLessThan(
-      controls.events.indexOf('provider-closed'),
-    )
+    const release = controls.events.indexOf('release-finished:2:reuse')
+    const shutdown = controls.events.indexOf('provider-closed')
+    expect(release).toBeGreaterThanOrEqual(0)
+    expect(shutdown).toBeGreaterThanOrEqual(0)
+    expect(release).toBeLessThan(shutdown)
   })
 }
 

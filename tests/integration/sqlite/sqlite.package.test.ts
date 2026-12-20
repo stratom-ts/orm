@@ -1,6 +1,8 @@
-import { access, readFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { copyFile, unlink } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { integer, nullable, number, pipe, string } from 'valibot'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 
 import type { createDatabase, defineTable, generateMigrationReview } from '@/index'
 import type { snakeCase } from '@/naming'
@@ -9,32 +11,46 @@ import { assertGuardedReview } from '../support/migrationReviewContract'
 
 import { withSqliteDatabase } from './sqliteIntegration'
 
-it('should ship declarations for the main entry and every exported subpath', async () => {
-  const root = new URL('../../../', import.meta.url)
-  const metadata = JSON.parse(await readFile(new URL('package.json', root), 'utf8')) as {
-    types: string
-    exports: Record<string, { types: string }>
-  }
+it('should infer selected rows across the built schema, naming and main entries', async () => {
+  // Keep the consumer out of source checks until the integration build exists.
+  const fixture = new URL('./packageConsumer.ts.fixture', import.meta.url)
+  const consumer = new URL('../../../dist/packageConsumer.ts', import.meta.url)
+  await copyFile(fixture, consumer)
+  onTestFinished(() => unlink(consumer))
 
-  const declarations = [
-    metadata.types,
-    ...Object.values(metadata.exports).map((entry) => entry.types),
-  ]
+  // Compile separately from the repository tsconfig so only package exports resolve.
+  const tsc = new URL('./bin/tsc', import.meta.resolve('typescript/package.json'))
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(tsc),
+      '--ignoreConfig',
+      '--strict',
+      '--noEmit',
+      // db0 also declares optional drivers that the SQLite profile doesn't install.
+      '--skipLibCheck',
+      '--module',
+      'NodeNext',
+      '--types',
+      'node',
+      fileURLToPath(consumer),
+    ],
+    { encoding: 'utf8' },
+  )
 
-  for (const declaration of declarations) {
-    await expect(access(new URL(declaration, root))).resolves.toBeUndefined()
-  }
+  if (result.error) throw result.error
+
+  expect(result.status, result.stdout + result.stderr).toBe(0)
 })
 
 it('should create a table and round-trip a row through the built package', async () => {
   // A variable specifier keeps typecheck independent of a prior build.
   const packageName = '@stratom/orm'
-  const library = (await import(packageName)) as {
-    createDatabase: typeof createDatabase
-    defineTable: typeof defineTable
-  }
+  const schemaSubpath = '@stratom/orm/schema'
+  const library = (await import(packageName)) as { createDatabase: typeof createDatabase }
+  const schema = (await import(schemaSubpath)) as { defineTable: typeof defineTable }
 
-  const Records = library.defineTable(
+  const Records = schema.defineTable(
     'package_records',
     { id: pipe(number(), integer()), label: string() },
     { primaryKey: 'id' },
