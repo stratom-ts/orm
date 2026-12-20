@@ -25,7 +25,18 @@ import { column, defineTable, postgresDialect, reference } from '@/index'
 import { createValueMapper } from '@/query/mapping'
 import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
 
-const registerQueryCases1 = () => {
+const temporalReferenceCases = [
+  [isoTime(), isoTimeSecond(), 'time', '03:04:00', '03:04'],
+  [
+    isoDateTime(),
+    isoDateTimeSecond(),
+    'timestamp',
+    '2026-01-02 03:04:00',
+    '2026-01-02T03:04',
+  ],
+] as const
+
+function registerReferenceOutputMapping() {
   it('should reject reference transformations that change the resolved output kind', () => {
     const Parents = defineTable('parents', { id: string() }, { primaryKey: 'id' })
     const Children = defineTable(
@@ -77,7 +88,7 @@ const registerQueryCases1 = () => {
   })
 }
 
-const registerQueryCases2 = () => {
+function registerUnresolvedReferenceMapping() {
   it('should reject a local conversion of an explicitly stored unresolved target', () => {
     const Parents = defineTable(
       'unresolved_parents',
@@ -107,7 +118,7 @@ const registerQueryCases2 = () => {
   })
 }
 
-const registerQueryCases3 = () => {
+function registerNumericValueMapping() {
   it('should map bigint numeric values from the effective schema without losing precision', () => {
     const schema = pipe(bigint(), minValue(-(2n ** 63n)), maxValue(2n ** 63n - 1n))
     const context = { facts: extractStorageFacts(schema) }
@@ -159,7 +170,7 @@ const registerQueryCases3 = () => {
   })
 }
 
-const registerQueryCases4 = () => {
+function registerEmptyProjections() {
   it('should reject empty select and returning AST projections', () => {
     expect(() =>
       compilePostgresQuery({
@@ -181,43 +192,8 @@ const registerQueryCases4 = () => {
   })
 }
 
-function registerQueryGroup1() {
-  describe('PostgreSQL reference output mapping', () => {
-    registerQueryCases1()
-  })
-}
-
-function registerQueryGroup2() {
-  describe('PostgreSQL unresolved reference output mapping', () => {
-    registerQueryCases2()
-  })
-}
-
-function registerQueryGroup3() {
-  describe('PostgreSQL numeric value mapping', () => {
-    registerQueryCases3()
-  })
-}
-
-function registerQueryGroup4() {
-  describe('PostgreSQL query compilation', () => {
-    registerQueryCases4()
-  })
-}
-
-const registerQueryGroup5Data = [
-  [isoTime(), isoTimeSecond(), 'time', '03:04:00', '03:04'],
-  [
-    isoDateTime(),
-    isoDateTimeSecond(),
-    'timestamp',
-    '2026-01-02 03:04:00',
-    '2026-01-02T03:04',
-  ],
-] as const
-
-function registerQueryGroup5() {
-  it.each(registerQueryGroup5Data)(
+function registerChainedTemporalFormats() {
+  it.each(temporalReferenceCases)(
     'should preserve authored formats through nullable and chained references',
     (minute, second, type, raw, parentValue) => {
       const Parent = defineTable(
@@ -272,7 +248,7 @@ function registerQueryGroup5() {
   )
 }
 
-function registerQueryGroup6() {
+function registerSelectedStorage() {
   it.each(['time(0)', 'text', 'varchar(40)'])(
     'should respect selected %s storage and ignore SQLite overrides',
     (type) => {
@@ -314,7 +290,7 @@ function registerQueryGroup6() {
   )
 }
 
-function registerQueryGroup7() {
+function registerPairedTemporalHooks() {
   it.each([
     ['column', 'column'],
     ['client', 'client'],
@@ -364,7 +340,7 @@ function registerQueryGroup7() {
   )
 }
 
-function registerQueryGroup8() {
+function registerUnpairedTemporalHooks() {
   it.each(['column parameter', 'column result', 'client parameter', 'client result'])(
     'should reject an incompatible temporal reference with only a %s hook',
     (direction) => {
@@ -403,7 +379,7 @@ function registerQueryGroup8() {
   )
 }
 
-function registerQueryGroup9() {
+function registerColumnHookPrecedence() {
   it('should retain column hook precedence independently in each direction', () => {
     const Parent = defineTable(
       'hook_parent',
@@ -441,13 +417,19 @@ function registerQueryGroup9() {
 }
 
 describe('PostgreSQL query', () => {
-  registerQueryGroup1()
-  registerQueryGroup2()
-  registerQueryGroup3()
-  registerQueryGroup4()
-  registerQueryGroup5()
-  registerQueryGroup6()
-  registerQueryGroup7()
-  registerQueryGroup8()
-  registerQueryGroup9()
+  describe('reference output mapping', () => {
+    registerReferenceOutputMapping()
+    registerUnresolvedReferenceMapping()
+  })
+
+  registerNumericValueMapping()
+  registerEmptyProjections()
+
+  describe('temporal storage and mapping hooks', () => {
+    registerChainedTemporalFormats()
+    registerSelectedStorage()
+    registerPairedTemporalHooks()
+    registerUnpairedTemporalHooks()
+    registerColumnHookPrecedence()
+  })
 })

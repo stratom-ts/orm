@@ -1388,7 +1388,51 @@ async function assertCompleteNamespaceCoverage() {
   })
 }
 
-const registerCatalogCases1 = () => {
+function registerVersionedCatalogQueries() {
+  it.each([
+    ['120000', false],
+    ['140023', false],
+    ['149999', false],
+    ['150000', true],
+    ['180004', true],
+  ] as const)(
+    'should use supported catalog fields for server %s on both observations',
+    async (version, direct) => {
+      const queries: string[] = []
+      const delegate = executor({ version })
+      await postgresDialect.catalog.introspectCatalog(
+        {
+          execute(query) {
+            queries.push(query.sql)
+            return delegate.execute(query)
+          },
+        },
+        request,
+      )
+
+      const indexes = queries.filter((sql) => sql.includes('as has_supported_semantics'))
+      const constraints = queries.filter((sql) =>
+        sql.includes('as has_column_specific_delete_action'),
+      )
+
+      expect(indexes).toHaveLength(2)
+      expect(constraints).toHaveLength(2)
+
+      for (const sql of indexes) {
+        expect(sql.includes('i.indnullsnotdistinct')).toBe(direct)
+        expect(sql.includes('to_jsonb(i)')).toBe(!direct)
+      }
+
+      for (const sql of constraints) {
+        expect(sql.includes('backing_index.indnullsnotdistinct')).toBe(direct)
+        expect(sql.includes('array_length(con.confdelsetcols, 1)')).toBe(direct)
+        expect(sql.includes('to_jsonb(con)')).toBe(!direct)
+      }
+    },
+  )
+}
+
+function registerNotNullConstraints() {
   it('should keep PostgreSQL 18 NOT NULL constraints as nullable column evidence', async () => {
     const catalog = await postgresDialect.catalog.introspectCatalog(
       executor({ version: '180001' }),
@@ -1424,7 +1468,7 @@ const registerCatalogCases1 = () => {
   })
 }
 
-const registerCatalogCases2 = () => {
+function registerRowOrderAndNativeObjects() {
   it('should normalize row-order permutations and preserve native objects', async () => {
     const queries: Parameters<CatalogExecutor['execute']>[0][] = []
     const delegate = executor()
@@ -1473,7 +1517,7 @@ const registerCatalogCases2 = () => {
   })
 }
 
-const registerCatalogCases3 = () => {
+function registerUnrelatedCatalogRaces() {
   it('should ignore unrelated races and skip table-shaped rows for views', async () => {
     const raced = await postgresDialect.catalog.introspectCatalog(
       executor({ unrelatedRace: true }),
@@ -1511,7 +1555,7 @@ const registerCatalogCases3 = () => {
   })
 }
 
-const registerCatalogCases4 = () => {
+function registerUnsupportedVersions() {
   it('should report unsupported server versions', async () => {
     const versionLimited = await postgresDialect.catalog.introspectCatalog(
       executor({ version: '90600' }),
@@ -1536,7 +1580,7 @@ const registerCatalogCases4 = () => {
   })
 }
 
-const registerCatalogCases5 = () => {
+function registerMalformedAndRacedRows() {
   it('should reject malformed and cross-query raced rows instead of fabricating facts', async () => {
     await expect(
       postgresDialect.catalog.introspectCatalog(
@@ -1589,7 +1633,60 @@ const registerCatalogCases5 = () => {
   })
 }
 
-const registerCatalogCases9 = () => {
+function registerReturnedNamesAndCatalogRaces() {
+  it.each([
+    ['NUL', 'events\0bad'],
+    ['unpaired surrogate', 'events\ud800bad'],
+  ])(
+    'should keep PostgreSQL returned relation names containing %s as defects',
+    async (_, name) => {
+      await expect(
+        postgresDialect.catalog.introspectCatalog(
+          executor({ returnedRelationName: name }),
+          request,
+        ),
+      ).rejects.toBeInstanceOf(InvariantError)
+    },
+  )
+
+  it.each(['plan', 'dryRun', 'execute'] as const)(
+    'should report a raced PostgreSQL catalog through public migrate().%s()',
+    async (method) => {
+      const migration = migrationWithCatalogFixture({ changedMembers: true })
+      const error = await migration[method]().catch((cause: unknown) => cause)
+
+      expect(error).toBeInstanceOf(MigrationError)
+
+      expect(error).toMatchObject({
+        _tag: 'MigrationError',
+        stage: 'introspection',
+        outcome: 'unchanged',
+        retryable: true,
+      })
+
+      expect((error as MigrationError).defect).toBeUndefined()
+    },
+  )
+}
+
+function registerMigrationFailuresAndNamespaceResolution() {
+  it('should preserve malformed PostgreSQL rows as defects through public migration', async () => {
+    const preview = migrationWithCatalogFixture({ malformedIndex: true })
+    await expect(preview.plan()).rejects.toBeInstanceOf(InvariantError)
+
+    const execution = migrationWithCatalogFixture({ malformedIndex: true })
+    const error = await execution.execute().catch((cause: unknown) => cause)
+
+    expect(error).toMatchObject({
+      _tag: 'MigrationError',
+      stage: 'introspection',
+      outcome: 'unchanged',
+      defect: true,
+    })
+
+    expect((error as MigrationError).cause).toBeInstanceOf(InvariantError)
+  })
+
   it('should reject an unresolved writable namespace instead of defaulting to public', async () => {
     const executor: Executor = {
       /** Executes fixture SQL with the configured native observations. */
@@ -1606,7 +1703,7 @@ const registerCatalogCases9 = () => {
   })
 }
 
-const registerCatalogCases10 = () => {
+function registerSnapshotIdentity() {
   it('should normalize catalog rows into a public snapshot', async () => {
     const executedSql: string[] = []
     const executor = normalizationFixtureExecutor(executedSql)
@@ -1626,9 +1723,7 @@ const registerCatalogCases10 = () => {
     assertNormalizedCatalogReservations(snapshot)
     assertPostgresCatalogQueries(executedSql)
   })
-}
 
-const registerCatalogCases11 = () => {
   it('should keep dotted schema and relation tuples distinct during introspection', async () => {
     const executor: Executor = createDottedCatalogExecutor()
 
@@ -1652,7 +1747,7 @@ const registerCatalogCases11 = () => {
   })
 }
 
-const registerCatalogCases12 = () => {
+function registerForeignKeyTargets() {
   it('should reject foreign keys with unresolved referenced relation metadata', async () => {
     const executor: Executor = {
       /** Executes fixture SQL with the configured native observations. */
@@ -1694,173 +1789,15 @@ const registerCatalogCases12 = () => {
   })
 }
 
-function registerCatalogGroup1() {
-  describe('PostgreSQL catalog', () => {
-    registerCatalogCases1()
-  })
-}
-
-function registerCatalogGroup2() {
-  describe('PostgreSQL catalog', () => {
-    registerCatalogCases2()
-  })
-}
-
-function registerCatalogGroup3() {
-  describe('PostgreSQL catalog', () => {
-    registerCatalogCases3()
-  })
-}
-
-function registerCatalogGroup4() {
-  describe('PostgreSQL catalog', () => {
-    registerCatalogCases4()
-  })
-}
-
-function registerCatalogGroup5() {
-  describe('PostgreSQL catalog', () => {
-    registerCatalogCases5()
-  })
-}
-
-function registerCatalogGroup6() {
-  it.each([
-    ['NUL', 'events\0bad'],
-    ['unpaired surrogate', 'events\ud800bad'],
-  ])(
-    'should keep PostgreSQL returned relation names containing %s as defects',
-    async (_, name) => {
-      await expect(
-        postgresDialect.catalog.introspectCatalog(
-          executor({ returnedRelationName: name }),
-          request,
-        ),
-      ).rejects.toBeInstanceOf(InvariantError)
-    },
-  )
-}
-
-function registerCatalogGroup7() {
-  it.each(['plan', 'dryRun', 'execute'] as const)(
-    'should report a raced PostgreSQL catalog through public migrate().%s()',
-    async (method) => {
-      const migration = migrationWithCatalogFixture({ changedMembers: true })
-      const error = await migration[method]().catch((cause: unknown) => cause)
-
-      expect(error).toBeInstanceOf(MigrationError)
-
-      expect(error).toMatchObject({
-        _tag: 'MigrationError',
-        stage: 'introspection',
-        outcome: 'unchanged',
-        retryable: true,
-      })
-
-      expect((error as MigrationError).defect).toBeUndefined()
-    },
-  )
-}
-
-function registerCatalogGroup8() {
-  it('should preserve malformed PostgreSQL rows as defects through public migration', async () => {
-    const preview = migrationWithCatalogFixture({ malformedIndex: true })
-    await expect(preview.plan()).rejects.toBeInstanceOf(InvariantError)
-
-    const execution = migrationWithCatalogFixture({ malformedIndex: true })
-    const error = await execution.execute().catch((cause: unknown) => cause)
-
-    expect(error).toMatchObject({
-      _tag: 'MigrationError',
-      stage: 'introspection',
-      outcome: 'unchanged',
-      defect: true,
-    })
-
-    expect((error as MigrationError).cause).toBeInstanceOf(InvariantError)
-  })
-}
-
-function registerCatalogGroup9() {
-  describe('PostgreSQL catalog', () => {
-    registerCatalogCases9()
-  })
-}
-
-function registerCatalogGroup10() {
-  describe('PostgreSQL catalog', () => {
-    registerCatalogCases10()
-  })
-}
-
-function registerCatalogGroup11() {
-  describe('PostgreSQL catalog', () => {
-    registerCatalogCases11()
-  })
-}
-
-function registerCatalogGroup12() {
-  describe('PostgreSQL catalog', () => {
-    registerCatalogCases12()
-  })
-}
-
-function registerVersionedCatalogQueries() {
-  it.each([
-    ['120000', false],
-    ['140023', false],
-    ['149999', false],
-    ['150000', true],
-    ['180004', true],
-  ] as const)(
-    'should use supported catalog fields for server %s on both observations',
-    async (version, direct) => {
-      const queries: string[] = []
-      const delegate = executor({ version })
-      await postgresDialect.catalog.introspectCatalog(
-        {
-          execute(query) {
-            queries.push(query.sql)
-            return delegate.execute(query)
-          },
-        },
-        request,
-      )
-
-      const indexes = queries.filter((sql) => sql.includes('as has_supported_semantics'))
-      const constraints = queries.filter((sql) =>
-        sql.includes('as has_column_specific_delete_action'),
-      )
-
-      expect(indexes).toHaveLength(2)
-      expect(constraints).toHaveLength(2)
-
-      for (const sql of indexes) {
-        expect(sql.includes('i.indnullsnotdistinct')).toBe(direct)
-        expect(sql.includes('to_jsonb(i)')).toBe(!direct)
-      }
-
-      for (const sql of constraints) {
-        expect(sql.includes('backing_index.indnullsnotdistinct')).toBe(direct)
-        expect(sql.includes('array_length(con.confdelsetcols, 1)')).toBe(direct)
-        expect(sql.includes('to_jsonb(con)')).toBe(!direct)
-      }
-    },
-  )
-}
-
 describe('PostgreSQL catalog', () => {
   registerVersionedCatalogQueries()
-  registerCatalogGroup1()
-  registerCatalogGroup2()
-  registerCatalogGroup3()
-  registerCatalogGroup4()
-  registerCatalogGroup5()
-  registerCatalogGroup6()
-  registerCatalogGroup7()
-  registerCatalogGroup8()
-  registerCatalogGroup9()
-  registerCatalogGroup10()
-  registerCatalogGroup11()
-  registerCatalogGroup12()
+  registerNotNullConstraints()
+  registerRowOrderAndNativeObjects()
+  registerUnrelatedCatalogRaces()
+  registerUnsupportedVersions()
+  registerMalformedAndRacedRows()
+  registerReturnedNamesAndCatalogRaces()
+  registerMigrationFailuresAndNamespaceResolution()
+  registerSnapshotIdentity()
+  registerForeignKeyTargets()
 })

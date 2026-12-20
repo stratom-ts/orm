@@ -754,7 +754,283 @@ function supportedSchemaHandles() {
   return { Accounts, Memberships, References }
 }
 
-const registerDesiredSchemaCases13 = () => {
+function registerNullableTransformedOutputs() {
+  it('should lower a nullable transformed output to nullable number storage', () => {
+    const Transformed = defineTable(
+      'nullable_output',
+      {
+        id: string(),
+        value: pipe(
+          string(),
+          transform((value): number | null => (value === 'null' ? null : Number(value))),
+          nullable(number()),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const tables = lowerDesiredSchema(
+      [Transformed],
+      postgresIdentities(),
+      postgresDialect.schema,
+    ).tables
+
+    expect(loweredColumn(tables, 'nullable_output', 'value')).toMatchObject({
+      dataType: 'double precision',
+      notNull: false,
+    })
+  })
+}
+
+function registerInvalidStorageCauses() {
+  it('should keep unsafe JSON composite inference as the MigrationError cause', () => {
+    const Unsafe = defineTable(
+      'unsafe_json_composite',
+      { id: string(), value: union([object({ at: date() }), object({ at: date() })]) },
+      { primaryKey: 'id' },
+    )
+
+    const result = attemptSync(() =>
+      lowerDesiredSchema([Unsafe], postgresIdentities(), postgresDialect.schema),
+    )
+
+    expect(result.ok).toBe(false)
+
+    if (result.ok) throw new Error('Expected unsafe JSON composite lowering to fail')
+
+    if (!(result.error instanceof MigrationError))
+      throw new Error('Expected MigrationError')
+
+    expect(result.error.cause).toBeInstanceOf(SchemaError)
+
+    expect((result.error.cause as SchemaError).message).toContain(
+      'JSON composite output is not preserved',
+    )
+  })
+
+  it('should reject an override that cannot carry the output with a SchemaError cause', () => {
+    const result = attemptSync(() =>
+      lowerDesiredSchema(
+        [overriddenDate()],
+        postgresIdentities(),
+        postgresDialect.schema,
+      ),
+    )
+
+    if (result.ok) throw new Error('Expected incompatible override lowering to fail')
+
+    if (!(result.error instanceof MigrationError))
+      throw new Error('Expected MigrationError')
+
+    expect(result.error.cause).toBeInstanceOf(SchemaError)
+
+    expect((result.error.cause as SchemaError).message).toMatch(
+      /PostgreSQL date schema with "text" requires explicit parameter and result mappings/,
+    )
+  })
+}
+
+function registerTemporalAndColumnOverrides() {
+  it.each<[AnySchema, string]>([
+    [pipe(string(), isoDate()), 'timestamptz'],
+    [pipe(string(), isoDate()), 'timestamp'],
+    [pipe(string(), isoDateTime()), 'timestamptz'],
+    [pipe(string(), isoDateTime()), 'date'],
+    [pipe(string(), isoTimestamp()), 'timestamp'],
+  ])(
+    'should lower incompatible ISO temporal storage as MigrationError with SchemaError cause',
+    (schema, type) => {
+      const Table = defineTable(
+        'iso_temporal_override',
+        {
+          id: string(),
+          value: pipe(schema, column({ physicalType: { postgresql: type } })),
+        },
+        { primaryKey: 'id' },
+      )
+
+      const result = attemptSync(() =>
+        lowerDesiredSchema([Table], postgresIdentities(), postgresDialect.schema),
+      )
+
+      if (result.ok)
+        throw new Error('Expected incompatible ISO temporal lowering to fail')
+
+      if (!(result.error instanceof MigrationError))
+        throw new Error('Expected MigrationError')
+
+      expect(result.error.cause).toBeInstanceOf(SchemaError)
+      expect((result.error.cause as SchemaError).message).toMatch(/ISO output formats/)
+    },
+  )
+
+  it('should lower the same override with paired column hooks', () => {
+    const Mapped = overriddenDate({
+      mapParam: (value) => (value as Date).toISOString(),
+      mapResult: (value) => new Date(String(value)),
+    })
+
+    const tables = lowerDesiredSchema(
+      [Mapped],
+      postgresIdentities(),
+      postgresDialect.schema,
+    ).tables
+
+    expect(loweredColumn(tables, 'override_storage', 'value')?.dataType).toBe('text')
+  })
+}
+
+function registerTemporalColumnHooks() {
+  it('should lower an incompatible ISO override only with paired column hooks', () => {
+    const schema = pipe(string(), isoDate())
+    const Table = (hooks: {
+      mapParam?: (value: unknown) => unknown
+      mapResult?: (value: unknown) => unknown
+    }) =>
+      defineTable(
+        'iso_temporal_hooks',
+        {
+          id: string(),
+          value: pipe(
+            schema,
+            column({ physicalType: { postgresql: 'timestamp(0)' }, ...hooks }),
+          ),
+        },
+        { primaryKey: 'id' },
+      )
+
+    expect(() =>
+      lowerDesiredSchema(
+        [Table({ mapParam: String })],
+        postgresIdentities(),
+        postgresDialect.schema,
+      ),
+    ).toThrow(MigrationError)
+
+    const tables = lowerDesiredSchema(
+      [
+        Table({
+          mapParam: (value) => `${String(value)} 00:00:00`,
+          mapResult: (value) => String(value).slice(0, 10),
+        }),
+      ],
+      postgresIdentities(),
+      postgresDialect.schema,
+    ).tables
+
+    expect(loweredColumn(tables, 'iso_temporal_hooks', 'value')?.dataType).toBe(
+      'timestamp(0)',
+    )
+  })
+
+  it('should reject the override with only one column hook direction', () => {
+    const ParamOnly = overriddenDate({ mapParam: (value) => String(value) })
+
+    const lower = () =>
+      lowerDesiredSchema([ParamOnly], postgresIdentities(), postgresDialect.schema)
+
+    expect(lower).toThrow(MigrationError)
+    expect(lower).toThrow(/requires explicit parameter and result mappings/)
+  })
+}
+
+function registerClientHooksAndTypeSafety() {
+  it('should lower the same override with paired client hooks', () => {
+    const graph = registerDesiredSchema([overriddenDate()], postgresIdentities())
+
+    expect(
+      loweredColumn(
+        postgresDialect.schema.lowerDesiredSchema(graph, {
+          hasGlobalParameterMapping: true,
+          hasGlobalResultMapping: true,
+        }).tables,
+        'override_storage',
+        'value',
+      )?.dataType,
+    ).toBe('text')
+
+    const resultOnly = () =>
+      postgresDialect.schema.lowerDesiredSchema(graph, { hasGlobalResultMapping: true })
+
+    expect(resultOnly).toThrow(MigrationError)
+    expect(resultOnly).toThrow(/requires explicit parameter and result mappings/)
+  })
+
+  it('should keep rejecting an unsafe override type before checking its storage', () => {
+    const Unsafe = defineTable(
+      'unsafe_override_storage',
+      {
+        id: string(),
+        value: pipe(
+          date(),
+          column({ physicalType: { postgresql: 'text; drop table x' } }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const result = attemptSync(() =>
+      lowerDesiredSchema([Unsafe], postgresIdentities(), postgresDialect.schema),
+    )
+
+    if (result.ok) throw new Error('Expected unsafe override lowering to fail')
+
+    if (!(result.error instanceof MigrationError))
+      throw new Error('Expected MigrationError')
+
+    expect((result.error.cause as SchemaError).message).toMatch(/unsafe column data type/)
+  })
+}
+
+function registerDialectSpecificOverrides() {
+  it('should ignore an override selected only for SQLite', () => {
+    const SqliteOnly = defineTable(
+      'sqlite_only_override',
+      { id: string(), value: pipe(date(), column({ physicalType: { sqlite: 'TEXT' } })) },
+      { primaryKey: 'id' },
+    )
+
+    const tables = lowerDesiredSchema(
+      [SqliteOnly],
+      postgresIdentities(),
+      postgresDialect.schema,
+    ).tables
+
+    expect(loweredColumn(tables, 'sqlite_only_override', 'value')?.dataType).toBe(
+      'timestamptz',
+    )
+  })
+
+  it('should keep inheriting a text override on a UUID reference target', () => {
+    const Parent = defineTable(
+      'text_uuid_parent',
+      { id: pipe(string(), uuid(), column({ physicalType: { postgresql: 'text' } })) },
+      { primaryKey: 'id' },
+    )
+
+    const Child = defineTable(
+      'text_uuid_child',
+      {
+        id: string(),
+        parentId: pipe(
+          reference(Parent, 'id'),
+          column({ physicalType: { postgresql: 'text' } }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const tables = lowerDesiredSchema(
+      [Parent, Child],
+      postgresIdentities(),
+      postgresDialect.schema,
+    ).tables
+
+    expect(loweredColumn(tables, 'text_uuid_child', 'parentId')?.dataType).toBe('text')
+  })
+}
+
+function registerCompositeReferenceStorage() {
   it('should lower composite nullability, selected override, and inherited reference storage', () => {
     const Parent = defineTable(
       'composite_parent',
@@ -805,856 +1081,7 @@ const registerDesiredSchemaCases13 = () => {
   })
 }
 
-const registerDesiredSchemaCases21 = () => {
-  it('should infer a UUID primary key and nullable UUID column, with selected overrides winning', () => {
-    const Users = defineTable(
-      'uuid_users',
-      {
-        id: pipe(string(), uuid()),
-        optionalId: nullable(pipe(string(), maxLength(36), uuid())),
-        textId: pipe(string(), uuid(), column({ physicalType: { postgresql: 'text' } })),
-        varcharId: pipe(
-          string(),
-          uuid(),
-          column({ physicalType: { postgresql: 'varchar(36)' } }),
-        ),
-        selectedUuid: pipe(
-          string(),
-          uuid(),
-          column({ physicalType: { postgresql: 'uuid' } }),
-        ),
-        sqliteOverride: pipe(
-          string(),
-          uuid(),
-          column({ physicalType: { sqlite: 'BLOB' } }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const table = lowerDesiredSchema(
-      [Users],
-      postgresIdentities(),
-      postgresDialect.schema,
-    ).tables[0]
-
-    const columns = Object.fromEntries(
-      table.columns.map((item) => [item.identifier.spelling, item]),
-    )
-
-    expect(table.primaryKey).toEqual([identifier('id')])
-    expect(columns.id).toMatchObject({ dataType: 'uuid', notNull: true })
-    expect(columns.optionalId).toMatchObject({ dataType: 'uuid', notNull: false })
-    expect(columns.textId.dataType).toBe('text')
-    expect(columns.varcharId.dataType).toBe('varchar(36)')
-    expect(columns.selectedUuid.dataType).toBe('uuid')
-    expect(columns.sqliteOverride.dataType).toBe('uuid')
-  })
-}
-
-const registerDesiredSchemaCases22 = () => {
-  it.each(['uuid', 'text', 'varchar(36)'])(
-    'should inherit selected %s storage through direct, nullable, and chained references',
-    (targetType) => {
-      const Parent = uuidReferenceParent(targetType)
-      const Child = defineTable(
-        'uuid_children',
-        {
-          id: string(),
-          parentId: reference(Parent, 'id'),
-          nullableParentId: nullable(reference(Parent, 'id')),
-        },
-        { primaryKey: 'id', indexes: [{ columns: ['parentId'], unique: true }] },
-      )
-
-      const Grandchild = defineTable(
-        'uuid_grandchildren',
-        { id: string(), parentId: reference(Child, 'parentId') },
-        { primaryKey: 'id' },
-      )
-
-      const tables = lowerDesiredSchema(
-        [Grandchild, Child, Parent],
-        postgresIdentities(),
-        postgresDialect.schema,
-      ).tables
-
-      expect(loweredColumn(tables, 'uuid_parents', 'id')?.dataType).toBe(targetType)
-
-      expect(loweredColumn(tables, 'uuid_children', 'parentId')?.dataType).toBe(
-        targetType,
-      )
-
-      expect(loweredColumn(tables, 'uuid_children', 'nullableParentId')).toMatchObject({
-        dataType: targetType,
-        notNull: false,
-      })
-
-      expect(loweredColumn(tables, 'uuid_grandchildren', 'parentId')?.dataType).toBe(
-        targetType,
-      )
-    },
-  )
-}
-
-const registerDesiredSchemaCases23 = () => {
-  it.each(['uuid', 'text', 'varchar(36)'])(
-    'should accept matching %s and reject mismatched local storage',
-    (targetType) => {
-      const Parent = uuidReferenceParent(targetType)
-      const Matching = defineTable(
-        'matching_uuid_refs',
-        {
-          id: string(),
-          parentId: pipe(
-            reference(Parent, 'id'),
-            column({ physicalType: { postgresql: targetType } }),
-          ),
-        },
-        { primaryKey: 'id' },
-      )
-
-      const matching = lowerDesiredSchema(
-        [Matching, Parent],
-        postgresIdentities(),
-        postgresDialect.schema,
-      ).tables
-
-      expect(loweredColumn(matching, 'matching_uuid_refs', 'parentId')?.dataType).toBe(
-        targetType,
-      )
-
-      const mismatch = targetType === 'uuid' ? 'text' : 'uuid'
-      const Mismatch = defineTable(
-        'mismatched_uuid_refs',
-        {
-          id: string(),
-          parentId: pipe(
-            reference(Parent, 'id'),
-            column({ physicalType: { postgresql: mismatch } }),
-          ),
-        },
-        { primaryKey: 'id' },
-      )
-
-      expect(() =>
-        lowerDesiredSchema(
-          [Mismatch, Parent],
-          postgresIdentities(),
-          postgresDialect.schema,
-        ),
-      ).toThrow(MigrationError)
-    },
-  )
-}
-
-const registerDesiredSchemaCases24 = () => {
-  it('should lower every supported metadata and reference form to one fixed schema graph', () => {
-    const { Accounts, Memberships, References } = supportedSchemaHandles()
-
-    const lowered = lowerDesiredSchema(
-      [References, Memberships, Accounts],
-      postgresIdentities(),
-      postgresDialect.schema,
-    )
-
-    expect(
-      lowered.tables.map(({ identity, columns, primaryKey }) => ({
-        identity,
-        columns,
-        primaryKey,
-      })),
-    ).toEqual(expectedSupportedSchemaGraph)
-  })
-}
-
-const registerDesiredSchemaCases25 = () => {
-  it('should report the same first lowering error across column-order permutations', () => {
-    /**
-     * Lowers ing error for the current fixture scenario.
-     *
-     * @param table - Table metadata or evidence used to resolve its members.
-     *
-     * @returns The expected MigrationError; successful lowering fails the test.
-     */
-    const loweringError = (table: TableHandle): MigrationError => {
-      const result = attemptSync(() =>
-        lowerDesiredSchema([table], postgresIdentities(), postgresDialect.schema),
-      )
-
-      if (result.ok) throw new Error('Expected desired-schema lowering to fail')
-
-      expect(result.error).toBeInstanceOf(MigrationError)
-      return result.error as MigrationError
-    }
-
-    const PhysicalForward = createPhysicalForwardTable()
-    const PhysicalReverse = createPhysicalReverseTable()
-    const physicalForward = loweringError(PhysicalForward)
-    const physicalReverse = loweringError(PhysicalReverse)
-    expect(physicalForward.message).toBe(physicalReverse.message)
-    expect(physicalForward.message).toMatch(/unsupported_alpha/)
-
-    const computed = {
-      kind: 'computed' as const,
-      expression: {
-        kind: 'dialectExpression' as const,
-        dialect: 'postgresql' as const,
-        expression: 'lower(id::text)',
-      },
-      storage: 'stored' as const,
-    }
-
-    const CapabilityForward = createCapabilityForwardTable(computed)
-    const CapabilityReverse = createCapabilityReverseTable(computed)
-    const capabilityForward = loweringError(CapabilityForward)
-    const capabilityReverse = loweringError(CapabilityReverse)
-    expect(capabilityForward.message).toBe(capabilityReverse.message)
-    expect(capabilityForward.message).toMatch(/finite/)
-  })
-}
-
-const registerDesiredSchemaCases26 = () => {
-  it('should acknowledge matching local reference types and reject mismatches', () => {
-    const Target = defineTable(
-      'typed_targets',
-      { id: pipe(number(), column({ physicalType: { postgresql: 'integer' } })) },
-      { primaryKey: 'id' },
-    )
-
-    const Matching = createMatchingTable(Target)
-    const matching = lowerDesiredSchema(
-      [Matching, Target],
-      postgresIdentities(),
-      postgresDialect.schema,
-    ).tables.find((table) => table.identity.relation.spelling === 'matching_refs')!
-
-    expect(
-      matching.columns
-        .filter((value) => value.identifier.spelling !== 'id')
-        .map((value) => value.dataType),
-    ).toEqual(['integer', 'integer', 'integer'])
-
-    const LegacyMismatch = defineTable(
-      'legacy_mismatch',
-      {
-        id: pipe(number(), column({ physicalType: { postgresql: 'integer' } })),
-        targetId: pipe(
-          reference(Target, 'id'),
-          column({ physicalType: { postgresql: 'text' } }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const SelectedMismatch = defineTable(
-      'selected_mismatch',
-      {
-        id: pipe(number(), column({ physicalType: { postgresql: 'integer' } })),
-        targetId: pipe(
-          reference(Target, 'id'),
-          column({ physicalType: { postgresql: 'bigint' } }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    assertPostgresReferenceTypeCompatibility(LegacyMismatch, Target, SelectedMismatch)
-  })
-}
-
-const registerDesiredSchemaCases27 = () => {
-  it('should distinguish tagged literals from portable and dialect expressions', () => {
-    const Defaults = createDefaultsTable()
-    const table = lowerDesiredSchema(
-      [Defaults],
-      postgresIdentities(),
-      postgresDialect.schema,
-    ).tables[0]
-
-    const defaults = table.columns.map((column) => column.databaseDefault?.sql)
-
-    expect(defaults).toContain(`'now()'`)
-    expect(defaults).toContain("E'C:\\\\O''Brien\\\\'")
-    expect(defaults).toContain('current_timestamp')
-    expect(defaults).toContain('now()')
-  })
-}
-
-const registerDesiredSchemaCases28 = () => {
-  it('should reject unbalanced or dollar-quoted dialect expressions', () => {
-    for (const expression of [
-      "'unterminated",
-      '(now()',
-      ')now()(',
-      '$$now()$$',
-      '$tag$now()$tag$',
-    ]) {
-      const Invalid = createInvalidTable(expression)
-      expect(() =>
-        lowerDesiredSchema([Invalid], postgresIdentities(), postgresDialect.schema),
-      ).toThrow(/unsafe PostgreSQL database expression/i)
-    }
-
-    const Valid = defineTable(
-      'valid_expression',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        value: pipe(
-          string(),
-          column({
-            physicalType: { postgresql: 'text' },
-            databaseDefault: {
-              kind: 'dialectExpression',
-              dialect: 'postgresql',
-              expression: "coalesce(nullif('it''s )', ''), 'fallback')",
-            },
-          }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    expect(() =>
-      lowerDesiredSchema([Valid], postgresIdentities(), postgresDialect.schema),
-    ).not.toThrow()
-  })
-}
-
-const registerDesiredSchemaCases29 = () => {
-  it('should report missing direct-lowering reference targets as MigrationError', () => {
-    const Target = defineTable(
-      'direct_targets',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        label: pipe(string(), column({ physicalType: { postgresql: 'text' } })),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const Source = defineTable(
-      'direct_sources',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        targetId: reference(Target, 'id'),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const graph = registerDesiredSchema([Source, Target], postgresIdentities())
-
-    expect(() =>
-      postgresDialect.schema.lowerDesiredSchema({
-        tables: graph.tables.filter(
-          (table) => table.identity.relation.spelling !== Target.getTableMetadata().name,
-        ),
-      }),
-    ).toThrow(/unregistered relation/i)
-
-    expect(() =>
-      postgresDialect.schema.lowerDesiredSchema({
-        tables: graph.tables.map((table) =>
-          table.identity.relation.spelling === Target.getTableMetadata().name
-            ? {
-                ...table,
-                columns: table.columns.filter((column) => column.name !== 'id'),
-              }
-            : table,
-        ),
-      }),
-    ).toThrow(/missing column/i)
-  })
-}
-
-const registerDesiredSchemaCases30 = () => {
-  it('should reject mismatched tags and unsupported generation with MigrationError', () => {
-    const Mismatched = defineTable(
-      'mismatched',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        value: pipe(
-          string(),
-          column({
-            physicalType: { postgresql: 'text' },
-            databaseDefault: {
-              kind: 'dialectExpression',
-              dialect: 'sqlite',
-              expression: 'CURRENT_TIMESTAMP',
-            },
-          }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const Computed = defineTable(
-      'computed',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        value: pipe(
-          string(),
-          column({
-            physicalType: { postgresql: 'text' },
-            generation: {
-              kind: 'computed',
-              expression: {
-                kind: 'dialectExpression',
-                dialect: 'postgresql',
-                expression: 'lower(id)',
-              },
-              storage: 'stored',
-            },
-          }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    assertInvalidPostgresColumnMetadata(Mismatched, Computed)
-  })
-}
-
-const registerDesiredSchemaCases31 = () => {
-  it('should defer comments, onUpdate, and identity type checks to PostgreSQL lowering', () => {
-    const BadIdentity = createBadIdentityTable()
-    const Commented = defineTable(
-      'commented',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        value: pipe(
-          string(),
-          column({ physicalType: { postgresql: 'text' }, comment: 'value' }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const Updated = defineTable(
-      'updated',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        value: pipe(
-          string(),
-          column({ physicalType: { postgresql: 'text' }, onUpdate: 'now()' }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    for (const [table, message] of [
-      [BadIdentity, /identity/i],
-      [Commented, /comments/i],
-      [Updated, /onUpdate/i],
-    ] as const) {
-      expect(() =>
-        lowerDesiredSchema([table], postgresIdentities(), postgresDialect.schema),
-      ).toThrow(MigrationError)
-
-      expect(() =>
-        lowerDesiredSchema([table], postgresIdentities(), postgresDialect.schema),
-      ).toThrow(message)
-    }
-  })
-}
-
-const registerDesiredSchemaCases32 = () => {
-  it('should reject unsupported local metadata on composed reference columns', () => {
-    const Target = defineTable(
-      'reference_option_targets',
-      { id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })) },
-      { primaryKey: 'id' },
-    )
-
-    const Commented = defineTable(
-      'reference_commented',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        targetId: pipe(reference(Target, 'id'), column({ comment: 'target' })),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const Updated = defineTable(
-      'reference_updated',
-      {
-        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
-        targetId: pipe(reference(Target, 'id'), column({ onUpdate: 'now()' })),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const Computed = createComputedTable(Target)
-
-    for (const [source, message] of [
-      [Commented, /comments/i],
-      [Updated, /onUpdate/i],
-      [Computed, /computed generation/i],
-    ] as const) {
-      expect(() =>
-        lowerDesiredSchema(
-          [source, Target],
-          postgresIdentities(),
-          postgresDialect.schema,
-        ),
-      ).toThrow(MigrationError)
-
-      expect(() =>
-        lowerDesiredSchema(
-          [source, Target],
-          postgresIdentities(),
-          postgresDialect.schema,
-        ),
-      ).toThrow(message)
-    }
-  })
-}
-
-const registerDesiredSchemaCases33 = () => {
-  it('should keep by-default identity explicitly insertable and always/computed omitted', () => {
-    const Generated = defineTable(
-      'generated',
-      {
-        id: pipe(
-          number(),
-          column({
-            physicalType: { postgresql: 'integer' },
-            generation: { kind: 'identity', mode: 'byDefault' },
-          }),
-        ),
-        always: pipe(
-          number(),
-          column({
-            physicalType: { postgresql: 'integer' },
-            generation: { kind: 'identity', mode: 'always' },
-          }),
-        ),
-        computed: pipe(
-          string(),
-          column({
-            physicalType: { postgresql: 'text' },
-            generation: {
-              kind: 'computed',
-              expression: {
-                kind: 'portableExpression',
-                expression: 'currentTimestamp',
-              },
-              storage: 'stored',
-            },
-          }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    expect(validateInsertRow(Generated, {})).toEqual({})
-    expect(validateInsertRow(Generated, { id: 1 })).toEqual({ id: 1 })
-    expect(() => validateInsertRow(Generated, { always: 1 })).toThrow(/non-insertable/i)
-
-    expect(() => validateInsertRow(Generated, { computed: 'x' })).toThrow(
-      /non-insertable/i,
-    )
-  })
-}
-
-function registerDesiredSchemaGroup1() {
-  afterEach(() => {
-    vi.restoreAllMocks()
-  })
-}
-
-function registerDesiredSchemaGroup2() {
-  it('should lower a nullable transformed output to nullable number storage', () => {
-    const Transformed = defineTable(
-      'nullable_output',
-      {
-        id: string(),
-        value: pipe(
-          string(),
-          transform((value): number | null => (value === 'null' ? null : Number(value))),
-          nullable(number()),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const tables = lowerDesiredSchema(
-      [Transformed],
-      postgresIdentities(),
-      postgresDialect.schema,
-    ).tables
-
-    expect(loweredColumn(tables, 'nullable_output', 'value')).toMatchObject({
-      dataType: 'double precision',
-      notNull: false,
-    })
-  })
-}
-
-function registerDesiredSchemaGroup3() {
-  it('should keep unsafe JSON composite inference as the MigrationError cause', () => {
-    const Unsafe = defineTable(
-      'unsafe_json_composite',
-      { id: string(), value: union([object({ at: date() }), object({ at: date() })]) },
-      { primaryKey: 'id' },
-    )
-
-    const result = attemptSync(() =>
-      lowerDesiredSchema([Unsafe], postgresIdentities(), postgresDialect.schema),
-    )
-
-    expect(result.ok).toBe(false)
-
-    if (result.ok) throw new Error('Expected unsafe JSON composite lowering to fail')
-
-    if (!(result.error instanceof MigrationError))
-      throw new Error('Expected MigrationError')
-
-    expect(result.error.cause).toBeInstanceOf(SchemaError)
-
-    expect((result.error.cause as SchemaError).message).toContain(
-      'JSON composite output is not preserved',
-    )
-  })
-}
-
-function registerDesiredSchemaGroup4() {
-  it('should reject an override that cannot carry the output with a SchemaError cause', () => {
-    const result = attemptSync(() =>
-      lowerDesiredSchema(
-        [overriddenDate()],
-        postgresIdentities(),
-        postgresDialect.schema,
-      ),
-    )
-
-    if (result.ok) throw new Error('Expected incompatible override lowering to fail')
-
-    if (!(result.error instanceof MigrationError))
-      throw new Error('Expected MigrationError')
-
-    expect(result.error.cause).toBeInstanceOf(SchemaError)
-
-    expect((result.error.cause as SchemaError).message).toMatch(
-      /PostgreSQL date schema with "text" requires explicit parameter and result mappings/,
-    )
-  })
-}
-
-function registerDesiredSchemaGroup5() {
-  it.each<[AnySchema, string]>([
-    [pipe(string(), isoDate()), 'timestamptz'],
-    [pipe(string(), isoDate()), 'timestamp'],
-    [pipe(string(), isoDateTime()), 'timestamptz'],
-    [pipe(string(), isoDateTime()), 'date'],
-    [pipe(string(), isoTimestamp()), 'timestamp'],
-  ])(
-    'should lower incompatible ISO temporal storage as MigrationError with SchemaError cause',
-    (schema, type) => {
-      const Table = defineTable(
-        'iso_temporal_override',
-        {
-          id: string(),
-          value: pipe(schema, column({ physicalType: { postgresql: type } })),
-        },
-        { primaryKey: 'id' },
-      )
-
-      const result = attemptSync(() =>
-        lowerDesiredSchema([Table], postgresIdentities(), postgresDialect.schema),
-      )
-
-      if (result.ok)
-        throw new Error('Expected incompatible ISO temporal lowering to fail')
-
-      if (!(result.error instanceof MigrationError))
-        throw new Error('Expected MigrationError')
-
-      expect(result.error.cause).toBeInstanceOf(SchemaError)
-      expect((result.error.cause as SchemaError).message).toMatch(/ISO output formats/)
-    },
-  )
-}
-
-function registerDesiredSchemaGroup6() {
-  it('should lower the same override with paired column hooks', () => {
-    const Mapped = overriddenDate({
-      mapParam: (value) => (value as Date).toISOString(),
-      mapResult: (value) => new Date(String(value)),
-    })
-
-    const tables = lowerDesiredSchema(
-      [Mapped],
-      postgresIdentities(),
-      postgresDialect.schema,
-    ).tables
-
-    expect(loweredColumn(tables, 'override_storage', 'value')?.dataType).toBe('text')
-  })
-}
-
-function registerDesiredSchemaGroup7() {
-  it('should lower an incompatible ISO override only with paired column hooks', () => {
-    const schema = pipe(string(), isoDate())
-    const Table = (hooks: {
-      mapParam?: (value: unknown) => unknown
-      mapResult?: (value: unknown) => unknown
-    }) =>
-      defineTable(
-        'iso_temporal_hooks',
-        {
-          id: string(),
-          value: pipe(
-            schema,
-            column({ physicalType: { postgresql: 'timestamp(0)' }, ...hooks }),
-          ),
-        },
-        { primaryKey: 'id' },
-      )
-
-    expect(() =>
-      lowerDesiredSchema(
-        [Table({ mapParam: String })],
-        postgresIdentities(),
-        postgresDialect.schema,
-      ),
-    ).toThrow(MigrationError)
-
-    const tables = lowerDesiredSchema(
-      [
-        Table({
-          mapParam: (value) => `${String(value)} 00:00:00`,
-          mapResult: (value) => String(value).slice(0, 10),
-        }),
-      ],
-      postgresIdentities(),
-      postgresDialect.schema,
-    ).tables
-
-    expect(loweredColumn(tables, 'iso_temporal_hooks', 'value')?.dataType).toBe(
-      'timestamp(0)',
-    )
-  })
-}
-
-function registerDesiredSchemaGroup8() {
-  it('should reject the override with only one column hook direction', () => {
-    const ParamOnly = overriddenDate({ mapParam: (value) => String(value) })
-
-    const lower = () =>
-      lowerDesiredSchema([ParamOnly], postgresIdentities(), postgresDialect.schema)
-
-    expect(lower).toThrow(MigrationError)
-    expect(lower).toThrow(/requires explicit parameter and result mappings/)
-  })
-}
-
-function registerDesiredSchemaGroup9() {
-  it('should lower the same override with paired client hooks', () => {
-    const graph = registerDesiredSchema([overriddenDate()], postgresIdentities())
-
-    expect(
-      loweredColumn(
-        postgresDialect.schema.lowerDesiredSchema(graph, {
-          hasGlobalParameterMapping: true,
-          hasGlobalResultMapping: true,
-        }).tables,
-        'override_storage',
-        'value',
-      )?.dataType,
-    ).toBe('text')
-
-    const resultOnly = () =>
-      postgresDialect.schema.lowerDesiredSchema(graph, { hasGlobalResultMapping: true })
-
-    expect(resultOnly).toThrow(MigrationError)
-    expect(resultOnly).toThrow(/requires explicit parameter and result mappings/)
-  })
-}
-
-function registerDesiredSchemaGroup10() {
-  it('should keep rejecting an unsafe override type before checking its storage', () => {
-    const Unsafe = defineTable(
-      'unsafe_override_storage',
-      {
-        id: string(),
-        value: pipe(
-          date(),
-          column({ physicalType: { postgresql: 'text; drop table x' } }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const result = attemptSync(() =>
-      lowerDesiredSchema([Unsafe], postgresIdentities(), postgresDialect.schema),
-    )
-
-    if (result.ok) throw new Error('Expected unsafe override lowering to fail')
-
-    if (!(result.error instanceof MigrationError))
-      throw new Error('Expected MigrationError')
-
-    expect((result.error.cause as SchemaError).message).toMatch(/unsafe column data type/)
-  })
-}
-
-function registerDesiredSchemaGroup11() {
-  it('should ignore an override selected only for SQLite', () => {
-    const SqliteOnly = defineTable(
-      'sqlite_only_override',
-      { id: string(), value: pipe(date(), column({ physicalType: { sqlite: 'TEXT' } })) },
-      { primaryKey: 'id' },
-    )
-
-    const tables = lowerDesiredSchema(
-      [SqliteOnly],
-      postgresIdentities(),
-      postgresDialect.schema,
-    ).tables
-
-    expect(loweredColumn(tables, 'sqlite_only_override', 'value')?.dataType).toBe(
-      'timestamptz',
-    )
-  })
-}
-
-function registerDesiredSchemaGroup12() {
-  it('should keep inheriting a text override on a UUID reference target', () => {
-    const Parent = defineTable(
-      'text_uuid_parent',
-      { id: pipe(string(), uuid(), column({ physicalType: { postgresql: 'text' } })) },
-      { primaryKey: 'id' },
-    )
-
-    const Child = defineTable(
-      'text_uuid_child',
-      {
-        id: string(),
-        parentId: pipe(
-          reference(Parent, 'id'),
-          column({ physicalType: { postgresql: 'text' } }),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const tables = lowerDesiredSchema(
-      [Parent, Child],
-      postgresIdentities(),
-      postgresDialect.schema,
-    ).tables
-
-    expect(loweredColumn(tables, 'text_uuid_child', 'parentId')?.dataType).toBe('text')
-  })
-}
-
-function registerDesiredSchemaGroup13() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases13()
-  })
-}
-
-function registerDesiredSchemaGroup14() {
+function registerBoundedBigintReferences() {
   it.each([undefined, 'numeric'])(
     'should inherit bounded bigint composite storage with PostgreSQL override %s',
     (override) => {
@@ -1694,7 +1121,7 @@ function registerDesiredSchemaGroup14() {
   )
 }
 
-function registerDesiredSchemaGroup15() {
+function registerChainedReferenceStorage() {
   it.each([
     [ip(), 'inet'],
     [mac48(), 'macaddr'],
@@ -1740,7 +1167,7 @@ function registerDesiredSchemaGroup15() {
   )
 }
 
-function registerDesiredSchemaGroup16() {
+function registerConflictingStorageChoices() {
   it('should permit portable conflicts and retain SchemaError as the migration cause', () => {
     const Conflict = defineTable(
       'native_conflict',
@@ -1770,9 +1197,7 @@ function registerDesiredSchemaGroup16() {
 
     expect(result.error.cause.message).toContain('Use one format or column(')
   })
-}
 
-function registerDesiredSchemaGroup17() {
   it('should let a selected PostgreSQL override resolve conflicts before inference', () => {
     const Explicit = defineTable(
       'native_explicit',
@@ -1797,7 +1222,7 @@ function registerDesiredSchemaGroup17() {
   })
 }
 
-function registerDesiredSchemaGroup18() {
+function registerChoiceReferenceStorage() {
   it('should lower inferred choices, selected overrides, and inherited reference storage', () => {
     const Parent = defineTable(
       'choice_parents',
@@ -1850,7 +1275,7 @@ function registerDesiredSchemaGroup18() {
   })
 }
 
-function registerDesiredSchemaGroup19() {
+function registerChoiceInferenceErrors() {
   it('should retain a choice inference SchemaError as the migration cause', () => {
     const Mixed = defineTable(
       'mixed_choices',
@@ -1879,7 +1304,7 @@ function registerDesiredSchemaGroup19() {
   })
 }
 
-function registerDesiredSchemaGroup20() {
+function registerMixedChoiceOverrides() {
   it('should apply a selected PostgreSQL type before inferring a mixed choice', () => {
     const Mixed = defineTable(
       'mixed_choice_override',
@@ -1929,85 +1354,558 @@ function registerDesiredSchemaGroup20() {
   })
 }
 
-function registerDesiredSchemaGroup21() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases21()
+function registerUuidOverrides() {
+  it('should infer a UUID primary key and nullable UUID column, with selected overrides winning', () => {
+    const Users = defineTable(
+      'uuid_users',
+      {
+        id: pipe(string(), uuid()),
+        optionalId: nullable(pipe(string(), maxLength(36), uuid())),
+        textId: pipe(string(), uuid(), column({ physicalType: { postgresql: 'text' } })),
+        varcharId: pipe(
+          string(),
+          uuid(),
+          column({ physicalType: { postgresql: 'varchar(36)' } }),
+        ),
+        selectedUuid: pipe(
+          string(),
+          uuid(),
+          column({ physicalType: { postgresql: 'uuid' } }),
+        ),
+        sqliteOverride: pipe(
+          string(),
+          uuid(),
+          column({ physicalType: { sqlite: 'BLOB' } }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const table = lowerDesiredSchema(
+      [Users],
+      postgresIdentities(),
+      postgresDialect.schema,
+    ).tables[0]
+
+    const columns = Object.fromEntries(
+      table.columns.map((item) => [item.identifier.spelling, item]),
+    )
+
+    expect(table.primaryKey).toEqual([identifier('id')])
+    expect(columns.id).toMatchObject({ dataType: 'uuid', notNull: true })
+    expect(columns.optionalId).toMatchObject({ dataType: 'uuid', notNull: false })
+    expect(columns.textId.dataType).toBe('text')
+    expect(columns.varcharId.dataType).toBe('varchar(36)')
+    expect(columns.selectedUuid.dataType).toBe('uuid')
+    expect(columns.sqliteOverride.dataType).toBe('uuid')
   })
 }
 
-function registerDesiredSchemaGroup22() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases22()
+function registerSelectedReferenceStorage() {
+  it.each(['uuid', 'text', 'varchar(36)'])(
+    'should inherit selected %s storage through direct, nullable, and chained references',
+    (targetType) => {
+      const Parent = uuidReferenceParent(targetType)
+      const Child = defineTable(
+        'uuid_children',
+        {
+          id: string(),
+          parentId: reference(Parent, 'id'),
+          nullableParentId: nullable(reference(Parent, 'id')),
+        },
+        { primaryKey: 'id', indexes: [{ columns: ['parentId'], unique: true }] },
+      )
+
+      const Grandchild = defineTable(
+        'uuid_grandchildren',
+        { id: string(), parentId: reference(Child, 'parentId') },
+        { primaryKey: 'id' },
+      )
+
+      const tables = lowerDesiredSchema(
+        [Grandchild, Child, Parent],
+        postgresIdentities(),
+        postgresDialect.schema,
+      ).tables
+
+      expect(loweredColumn(tables, 'uuid_parents', 'id')?.dataType).toBe(targetType)
+
+      expect(loweredColumn(tables, 'uuid_children', 'parentId')?.dataType).toBe(
+        targetType,
+      )
+
+      expect(loweredColumn(tables, 'uuid_children', 'nullableParentId')).toMatchObject({
+        dataType: targetType,
+        notNull: false,
+      })
+
+      expect(loweredColumn(tables, 'uuid_grandchildren', 'parentId')?.dataType).toBe(
+        targetType,
+      )
+    },
+  )
+}
+
+function registerReferenceTypeCompatibility() {
+  it.each(['uuid', 'text', 'varchar(36)'])(
+    'should accept matching %s and reject mismatched local storage',
+    (targetType) => {
+      const Parent = uuidReferenceParent(targetType)
+      const Matching = defineTable(
+        'matching_uuid_refs',
+        {
+          id: string(),
+          parentId: pipe(
+            reference(Parent, 'id'),
+            column({ physicalType: { postgresql: targetType } }),
+          ),
+        },
+        { primaryKey: 'id' },
+      )
+
+      const matching = lowerDesiredSchema(
+        [Matching, Parent],
+        postgresIdentities(),
+        postgresDialect.schema,
+      ).tables
+
+      expect(loweredColumn(matching, 'matching_uuid_refs', 'parentId')?.dataType).toBe(
+        targetType,
+      )
+
+      const mismatch = targetType === 'uuid' ? 'text' : 'uuid'
+      const Mismatch = defineTable(
+        'mismatched_uuid_refs',
+        {
+          id: string(),
+          parentId: pipe(
+            reference(Parent, 'id'),
+            column({ physicalType: { postgresql: mismatch } }),
+          ),
+        },
+        { primaryKey: 'id' },
+      )
+
+      expect(() =>
+        lowerDesiredSchema(
+          [Mismatch, Parent],
+          postgresIdentities(),
+          postgresDialect.schema,
+        ),
+      ).toThrow(MigrationError)
+    },
+  )
+}
+
+function registerSupportedMetadata() {
+  it('should lower every supported metadata and reference form to one fixed schema graph', () => {
+    const { Accounts, Memberships, References } = supportedSchemaHandles()
+
+    const lowered = lowerDesiredSchema(
+      [References, Memberships, Accounts],
+      postgresIdentities(),
+      postgresDialect.schema,
+    )
+
+    expect(
+      lowered.tables.map(({ identity, columns, primaryKey }) => ({
+        identity,
+        columns,
+        primaryKey,
+      })),
+    ).toEqual(expectedSupportedSchemaGraph)
   })
 }
 
-function registerDesiredSchemaGroup23() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases23()
+function registerLoweringErrorOrder() {
+  it('should report the same first lowering error across column-order permutations', () => {
+    /**
+     * Lowers ing error for the current fixture scenario.
+     *
+     * @param table - Table metadata or evidence used to resolve its members.
+     *
+     * @returns The expected MigrationError; successful lowering fails the test.
+     */
+    const loweringError = (table: TableHandle): MigrationError => {
+      const result = attemptSync(() =>
+        lowerDesiredSchema([table], postgresIdentities(), postgresDialect.schema),
+      )
+
+      if (result.ok) throw new Error('Expected desired-schema lowering to fail')
+
+      expect(result.error).toBeInstanceOf(MigrationError)
+      return result.error as MigrationError
+    }
+
+    const PhysicalForward = createPhysicalForwardTable()
+    const PhysicalReverse = createPhysicalReverseTable()
+    const physicalForward = loweringError(PhysicalForward)
+    const physicalReverse = loweringError(PhysicalReverse)
+    expect(physicalForward.message).toBe(physicalReverse.message)
+    expect(physicalForward.message).toMatch(/unsupported_alpha/)
+
+    const computed = {
+      kind: 'computed' as const,
+      expression: {
+        kind: 'dialectExpression' as const,
+        dialect: 'postgresql' as const,
+        expression: 'lower(id::text)',
+      },
+      storage: 'stored' as const,
+    }
+
+    const CapabilityForward = createCapabilityForwardTable(computed)
+    const CapabilityReverse = createCapabilityReverseTable(computed)
+    const capabilityForward = loweringError(CapabilityForward)
+    const capabilityReverse = loweringError(CapabilityReverse)
+    expect(capabilityForward.message).toBe(capabilityReverse.message)
+    expect(capabilityForward.message).toMatch(/finite/)
   })
 }
 
-function registerDesiredSchemaGroup24() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases24()
+function registerLocalReferenceTypes() {
+  it('should acknowledge matching local reference types and reject mismatches', () => {
+    const Target = defineTable(
+      'typed_targets',
+      { id: pipe(number(), column({ physicalType: { postgresql: 'integer' } })) },
+      { primaryKey: 'id' },
+    )
+
+    const Matching = createMatchingTable(Target)
+    const matching = lowerDesiredSchema(
+      [Matching, Target],
+      postgresIdentities(),
+      postgresDialect.schema,
+    ).tables.find((table) => table.identity.relation.spelling === 'matching_refs')!
+
+    expect(
+      matching.columns
+        .filter((value) => value.identifier.spelling !== 'id')
+        .map((value) => value.dataType),
+    ).toEqual(['integer', 'integer', 'integer'])
+
+    const LegacyMismatch = defineTable(
+      'legacy_mismatch',
+      {
+        id: pipe(number(), column({ physicalType: { postgresql: 'integer' } })),
+        targetId: pipe(
+          reference(Target, 'id'),
+          column({ physicalType: { postgresql: 'text' } }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const SelectedMismatch = defineTable(
+      'selected_mismatch',
+      {
+        id: pipe(number(), column({ physicalType: { postgresql: 'integer' } })),
+        targetId: pipe(
+          reference(Target, 'id'),
+          column({ physicalType: { postgresql: 'bigint' } }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    assertPostgresReferenceTypeCompatibility(LegacyMismatch, Target, SelectedMismatch)
   })
 }
 
-function registerDesiredSchemaGroup25() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases25()
+function registerDefaultKinds() {
+  it('should distinguish tagged literals from portable and dialect expressions', () => {
+    const Defaults = createDefaultsTable()
+    const table = lowerDesiredSchema(
+      [Defaults],
+      postgresIdentities(),
+      postgresDialect.schema,
+    ).tables[0]
+
+    const defaults = table.columns.map((column) => column.databaseDefault?.sql)
+
+    expect(defaults).toContain(`'now()'`)
+    expect(defaults).toContain("E'C:\\\\O''Brien\\\\'")
+    expect(defaults).toContain('current_timestamp')
+    expect(defaults).toContain('now()')
   })
 }
 
-function registerDesiredSchemaGroup26() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases26()
+function registerInvalidDefaultExpressions() {
+  it('should reject unbalanced or dollar-quoted dialect expressions', () => {
+    for (const expression of [
+      "'unterminated",
+      '(now()',
+      ')now()(',
+      '$$now()$$',
+      '$tag$now()$tag$',
+    ]) {
+      const Invalid = createInvalidTable(expression)
+      expect(() =>
+        lowerDesiredSchema([Invalid], postgresIdentities(), postgresDialect.schema),
+      ).toThrow(/unsafe PostgreSQL database expression/i)
+    }
+
+    const Valid = defineTable(
+      'valid_expression',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        value: pipe(
+          string(),
+          column({
+            physicalType: { postgresql: 'text' },
+            databaseDefault: {
+              kind: 'dialectExpression',
+              dialect: 'postgresql',
+              expression: "coalesce(nullif('it''s )', ''), 'fallback')",
+            },
+          }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    expect(() =>
+      lowerDesiredSchema([Valid], postgresIdentities(), postgresDialect.schema),
+    ).not.toThrow()
   })
 }
 
-function registerDesiredSchemaGroup27() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases27()
+function registerMissingReferenceTargets() {
+  it('should report missing direct-lowering reference targets as MigrationError', () => {
+    const Target = defineTable(
+      'direct_targets',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        label: pipe(string(), column({ physicalType: { postgresql: 'text' } })),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const Source = defineTable(
+      'direct_sources',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        targetId: reference(Target, 'id'),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const graph = registerDesiredSchema([Source, Target], postgresIdentities())
+
+    expect(() =>
+      postgresDialect.schema.lowerDesiredSchema({
+        tables: graph.tables.filter(
+          (table) => table.identity.relation.spelling !== Target.getTableMetadata().name,
+        ),
+      }),
+    ).toThrow(/unregistered relation/i)
+
+    expect(() =>
+      postgresDialect.schema.lowerDesiredSchema({
+        tables: graph.tables.map((table) =>
+          table.identity.relation.spelling === Target.getTableMetadata().name
+            ? {
+                ...table,
+                columns: table.columns.filter((column) => column.name !== 'id'),
+              }
+            : table,
+        ),
+      }),
+    ).toThrow(/missing column/i)
   })
 }
 
-function registerDesiredSchemaGroup28() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases28()
+function registerUnsupportedGeneration() {
+  it('should reject mismatched tags and unsupported generation with MigrationError', () => {
+    const Mismatched = defineTable(
+      'mismatched',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        value: pipe(
+          string(),
+          column({
+            physicalType: { postgresql: 'text' },
+            databaseDefault: {
+              kind: 'dialectExpression',
+              dialect: 'sqlite',
+              expression: 'CURRENT_TIMESTAMP',
+            },
+          }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const Computed = defineTable(
+      'computed',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        value: pipe(
+          string(),
+          column({
+            physicalType: { postgresql: 'text' },
+            generation: {
+              kind: 'computed',
+              expression: {
+                kind: 'dialectExpression',
+                dialect: 'postgresql',
+                expression: 'lower(id)',
+              },
+              storage: 'stored',
+            },
+          }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    assertInvalidPostgresColumnMetadata(Mismatched, Computed)
   })
 }
 
-function registerDesiredSchemaGroup29() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases29()
+function registerDeferredMetadataChecks() {
+  it('should defer comments, onUpdate, and identity type checks to PostgreSQL lowering', () => {
+    const BadIdentity = createBadIdentityTable()
+    const Commented = defineTable(
+      'commented',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        value: pipe(
+          string(),
+          column({ physicalType: { postgresql: 'text' }, comment: 'value' }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const Updated = defineTable(
+      'updated',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        value: pipe(
+          string(),
+          column({ physicalType: { postgresql: 'text' }, onUpdate: 'now()' }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    for (const [table, message] of [
+      [BadIdentity, /identity/i],
+      [Commented, /comments/i],
+      [Updated, /onUpdate/i],
+    ] as const) {
+      expect(() =>
+        lowerDesiredSchema([table], postgresIdentities(), postgresDialect.schema),
+      ).toThrow(MigrationError)
+
+      expect(() =>
+        lowerDesiredSchema([table], postgresIdentities(), postgresDialect.schema),
+      ).toThrow(message)
+    }
   })
 }
 
-function registerDesiredSchemaGroup30() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases30()
+function registerComposedReferenceMetadata() {
+  it('should reject unsupported local metadata on composed reference columns', () => {
+    const Target = defineTable(
+      'reference_option_targets',
+      { id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })) },
+      { primaryKey: 'id' },
+    )
+
+    const Commented = defineTable(
+      'reference_commented',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        targetId: pipe(reference(Target, 'id'), column({ comment: 'target' })),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const Updated = defineTable(
+      'reference_updated',
+      {
+        id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })),
+        targetId: pipe(reference(Target, 'id'), column({ onUpdate: 'now()' })),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const Computed = createComputedTable(Target)
+
+    for (const [source, message] of [
+      [Commented, /comments/i],
+      [Updated, /onUpdate/i],
+      [Computed, /computed generation/i],
+    ] as const) {
+      expect(() =>
+        lowerDesiredSchema(
+          [source, Target],
+          postgresIdentities(),
+          postgresDialect.schema,
+        ),
+      ).toThrow(MigrationError)
+
+      expect(() =>
+        lowerDesiredSchema(
+          [source, Target],
+          postgresIdentities(),
+          postgresDialect.schema,
+        ),
+      ).toThrow(message)
+    }
   })
 }
 
-function registerDesiredSchemaGroup31() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases31()
+function registerIdentityInsertability() {
+  it('should keep by-default identity explicitly insertable and always/computed omitted', () => {
+    const Generated = defineTable(
+      'generated',
+      {
+        id: pipe(
+          number(),
+          column({
+            physicalType: { postgresql: 'integer' },
+            generation: { kind: 'identity', mode: 'byDefault' },
+          }),
+        ),
+        always: pipe(
+          number(),
+          column({
+            physicalType: { postgresql: 'integer' },
+            generation: { kind: 'identity', mode: 'always' },
+          }),
+        ),
+        computed: pipe(
+          string(),
+          column({
+            physicalType: { postgresql: 'text' },
+            generation: {
+              kind: 'computed',
+              expression: {
+                kind: 'portableExpression',
+                expression: 'currentTimestamp',
+              },
+              storage: 'stored',
+            },
+          }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    expect(validateInsertRow(Generated, {})).toEqual({})
+    expect(validateInsertRow(Generated, { id: 1 })).toEqual({ id: 1 })
+    expect(() => validateInsertRow(Generated, { always: 1 })).toThrow(/non-insertable/i)
+
+    expect(() => validateInsertRow(Generated, { computed: 'x' })).toThrow(
+      /non-insertable/i,
+    )
   })
 }
 
-function registerDesiredSchemaGroup32() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases32()
-  })
-}
-
-function registerDesiredSchemaGroup33() {
-  describe('PostgreSQL desired schema', () => {
-    registerDesiredSchemaCases33()
-  })
-}
-
-function registerDesiredSchemaGroup35() {
+function registerTemporalReferenceMetadata() {
   it('should retain inherited TIME storage and foreign-key metadata with authored second output', () => {
     const Parent = defineTable(
       'temporal_parent',
@@ -2046,38 +1944,49 @@ function registerDesiredSchemaGroup35() {
 }
 
 describe('PostgreSQL desired schema', () => {
-  registerDesiredSchemaGroup1()
-  registerDesiredSchemaGroup2()
-  registerDesiredSchemaGroup3()
-  registerDesiredSchemaGroup4()
-  registerDesiredSchemaGroup5()
-  registerDesiredSchemaGroup6()
-  registerDesiredSchemaGroup7()
-  registerDesiredSchemaGroup8()
-  registerDesiredSchemaGroup9()
-  registerDesiredSchemaGroup10()
-  registerDesiredSchemaGroup11()
-  registerDesiredSchemaGroup12()
-  registerDesiredSchemaGroup13()
-  registerDesiredSchemaGroup14()
-  registerDesiredSchemaGroup15()
-  registerDesiredSchemaGroup16()
-  registerDesiredSchemaGroup17()
-  registerDesiredSchemaGroup18()
-  registerDesiredSchemaGroup19()
-  registerDesiredSchemaGroup20()
-  registerDesiredSchemaGroup21()
-  registerDesiredSchemaGroup22()
-  registerDesiredSchemaGroup23()
-  registerDesiredSchemaGroup24()
-  registerDesiredSchemaGroup25()
-  registerDesiredSchemaGroup26()
-  registerDesiredSchemaGroup27()
-  registerDesiredSchemaGroup28()
-  registerDesiredSchemaGroup29()
-  registerDesiredSchemaGroup30()
-  registerDesiredSchemaGroup31()
-  registerDesiredSchemaGroup32()
-  registerDesiredSchemaGroup33()
-  registerDesiredSchemaGroup35()
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  describe('storage inference and mapping hooks', () => {
+    registerNullableTransformedOutputs()
+    registerInvalidStorageCauses()
+    registerTemporalAndColumnOverrides()
+    registerTemporalColumnHooks()
+    registerClientHooksAndTypeSafety()
+  })
+
+  describe('inherited reference storage', () => {
+    registerDialectSpecificOverrides()
+    registerCompositeReferenceStorage()
+    registerBoundedBigintReferences()
+    registerChainedReferenceStorage()
+  })
+
+  describe('choice inference and overrides', () => {
+    registerConflictingStorageChoices()
+    registerChoiceReferenceStorage()
+    registerChoiceInferenceErrors()
+    registerMixedChoiceOverrides()
+  })
+
+  describe('column types and reference compatibility', () => {
+    registerUuidOverrides()
+    registerSelectedReferenceStorage()
+    registerReferenceTypeCompatibility()
+    registerSupportedMetadata()
+    registerLoweringErrorOrder()
+    registerLocalReferenceTypes()
+  })
+
+  describe('defaults, references and generation', () => {
+    registerDefaultKinds()
+    registerInvalidDefaultExpressions()
+    registerMissingReferenceTargets()
+    registerUnsupportedGeneration()
+    registerDeferredMetadataChecks()
+    registerComposedReferenceMetadata()
+    registerIdentityInsertability()
+    registerTemporalReferenceMetadata()
+  })
 })

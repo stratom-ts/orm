@@ -31,7 +31,7 @@ const Parent = defineTable(
   { primaryKey: 'id', indexes: [{ name: 'parent_label', columns: ['label'] }] },
 )
 
-function registerMigrationGroup1() {
+function registerUnexpectedLoweringFailures() {
   it('should not turn an unexpected SQLite lowering failure into a capability issue', async () => {
     const connector = customConnector('sqlite')
     const db = createDatabase({
@@ -62,7 +62,7 @@ function registerMigrationGroup1() {
   })
 }
 
-function registerMigrationGroup2() {
+function registerLowererDefects() {
   it('should rethrow defects from the real SQLite lowerer without capability conversion', async () => {
     const connector = customConnector('sqlite')
     const db = createDatabase({
@@ -101,7 +101,7 @@ function registerMigrationGroup2() {
   })
 }
 
-function registerMigrationGroup3() {
+function registerReservedNames() {
   it('should suppress the whole SQLite Migration Program when one table name is reserved', async () => {
     const Valid = defineTable(
       'aaa_valid',
@@ -160,7 +160,7 @@ function registerMigrationGroup3() {
 }
 
 describe('SQLite migration', () => {
-  registerMigrationGroup1()
-  registerMigrationGroup2()
-  registerMigrationGroup3()
+  registerUnexpectedLoweringFailures()
+  registerLowererDefects()
+  registerReservedNames()
 })

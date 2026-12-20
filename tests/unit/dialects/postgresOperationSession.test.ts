@@ -88,7 +88,102 @@ async function assertTransactionLeaseCleanup(
   ])
 }
 
-const registerOperationSessionCases5 = () => {
+function registerExecutorCountsAndOpenDefects() {
+  it.each([0, 7, null])(
+    'should return native PostgreSQL count %s through executor.run',
+    async (rowCount) => {
+      const coordinator = new OperationCoordinator(
+        createDb0PostgresOperationSessionProvider(
+          createPostgresNativeConnector({ rowCount }),
+        ),
+      )
+
+      try {
+        await expect(
+          coordinator.run(({ executor }) =>
+            executor.run({ sql: 'update records set value = 1', params: [] }),
+          ),
+        ).resolves.toBe(rowCount ?? undefined)
+      } finally {
+        await coordinator.close()
+      }
+    },
+  )
+
+  it('should preserve a connector open defect through db.ping()', async () => {
+    const defect = new TypeError('connector getInstance failed')
+    const stack = defect.stack
+    const connector = {
+      ...createPostgresNativeConnector(),
+      getInstance() {
+        throw defect
+      },
+    }
+
+    const db = createDatabase({ connector, schemas: [] })
+
+    try {
+      const failure = await db.ping().catch((cause: unknown) => cause)
+      expect(failure).toBe(defect)
+      expect((failure as Error).stack).toBe(stack)
+    } finally {
+      await db.close()
+    }
+  })
+}
+
+function registerDisposalFailures() {
+  it('should retain disposal failure beside a frozen connector defect during open', async () => {
+    const defect = Object.freeze(new TypeError('connector open failed'))
+    const cleanup = new Error('disposal failed')
+    const connector = {
+      ...createPostgresNativeConnector(),
+      getInstance() {
+        throw defect
+      },
+      async dispose() {
+        throw cleanup
+      },
+    }
+
+    const provider = createDb0PostgresOperationSessionProvider(connector)
+
+    const failure = await provider.open().catch((cause: unknown) => cause)
+
+    expect((failure as Error).cause).toBe(defect)
+    expect(((failure as Error).cause as Error).stack).toBe(defect.stack)
+    expect(getOperationReleaseCleanupFailures(failure)).toEqual([cleanup])
+  })
+
+  it('should retain disposal failure after release verification rejects a primitive', async () => {
+    let openings = 0
+    const cleanup = new Error('disposal failed')
+    const connector = {
+      ...createPostgresNativeConnector(),
+      getInstance() {
+        openings++
+
+        if (openings === 2) throw 'identity unavailable'
+
+        return createPostgresNativeConnector().getInstance()
+      },
+      async dispose() {
+        throw cleanup
+      },
+    }
+
+    const provider = createDb0PostgresOperationSessionProvider(connector)
+    const session = await provider.open()
+    const failure = await session.release('reuse').catch((cause: unknown) => cause)
+
+    expect(failure).toMatchObject({
+      cause: 'identity unavailable',
+      cleanupFailures: [{ stage: 'sessionCleanup', cause: cleanup }],
+    })
+  })
+}
+
+function registerNativeRejections() {
   it.each([undefined, null, 7, { code: '23505' }])(
     'should retain native rejection %s with the selected dialect and parameter-free SQL',
     async (nativeCause) => {
@@ -132,7 +227,7 @@ const registerOperationSessionCases5 = () => {
   )
 }
 
-const registerOperationSessionCases6 = () => {
+function registerCommandFailures() {
   it.each([
     { command: { kind: 'ping' } as const, sql: 'select 1', call: 'query' as const },
     {
@@ -180,7 +275,7 @@ const registerOperationSessionCases6 = () => {
   )
 }
 
-const registerOperationSessionCases7 = () => {
+function registerLeaseIdentity() {
   it('should prove identity at every lease and after reuse cleanup', async () => {
     const connector = createPostgresNativeConnector()
     const provider = createDb0PostgresOperationSessionProvider(connector)
@@ -226,7 +321,7 @@ const registerOperationSessionCases7 = () => {
   })
 }
 
-const registerOperationSessionCases8 = () => {
+function registerFreshNamespace() {
   it('should read changed current_schema for a fresh physical-session lease', async () => {
     let schema = 'public'
     const connector = createPostgresNativeConnector({
@@ -261,7 +356,7 @@ const registerOperationSessionCases8 = () => {
   })
 }
 
-const registerOperationSessionCases9 = () => {
+function registerReusedNamespaceChanges() {
   it('should discard a reused session when DDL changes current_schema during its lease', async () => {
     let schema = 'public'
     const connector = createPostgresNativeConnector({
@@ -309,7 +404,7 @@ const registerOperationSessionCases9 = () => {
   })
 }
 
-const registerOperationSessionCases10 = () => {
+function registerNamespaceCleanup() {
   it('should retain final namespace-evidence cleanup without replacing a primary operation failure', async () => {
     const primary = new Error('primary native operation failure')
     const connector = createPostgresNativeConnector({
@@ -349,7 +444,7 @@ const registerOperationSessionCases10 = () => {
   })
 }
 
-const registerOperationSessionCases11 = () => {
+function registerSerializedReuse() {
   it('should prove stable identity and serialize native calls through reuse release', async () => {
     const gates = [deferred(), deferred()]
     const firstStarted = deferred()
@@ -394,7 +489,7 @@ const registerOperationSessionCases11 = () => {
   })
 }
 
-const registerOperationSessionCases12 = () => {
+function registerActiveCallCancellation() {
   it('should cancel an active call and safely discards the uncertain client', async () => {
     const started = deferred()
     const endStarted = deferred()
@@ -450,7 +545,7 @@ const registerOperationSessionCases12 = () => {
   })
 }
 
-const registerOperationSessionCases13 = () => {
+function registerConnectorPinning() {
   it('should reject connectors that cannot prove native PostgreSQL pinning', async () => {
     expect(() =>
       createDb0PostgresOperationSessionProvider(customConnector('postgresql')),
@@ -504,7 +599,7 @@ const registerOperationSessionCases13 = () => {
   })
 }
 
-const registerOperationSessionCases14 = () => {
+function registerReleaseAndClose() {
   it('should preserve an undefined rejection from exact-provider release verification', async () => {
     const connector = createPostgresNativeConnector({
       releaseFailure: { value: undefined },
@@ -544,9 +639,7 @@ const registerOperationSessionCases14 = () => {
     await expect(withDeadline(firstClose)).resolves.toBeUndefined()
     expect(connector.disposeCount).toBe(1)
   })
-}
 
-const registerOperationSessionCases15 = () => {
   it('should allow provider close cleanup to retry after disposal fails', async () => {
     const connector = createPostgresNativeConnector({ disposeFailures: 1 })
     const provider = createDb0PostgresOperationSessionProvider(connector)
@@ -560,185 +653,25 @@ const registerOperationSessionCases15 = () => {
   })
 }
 
-function registerOperationSessionGroup1() {
-  it.each([0, 7, null])(
-    'should return native PostgreSQL count %s through executor.run',
-    async (rowCount) => {
-      const coordinator = new OperationCoordinator(
-        createDb0PostgresOperationSessionProvider(
-          createPostgresNativeConnector({ rowCount }),
-        ),
-      )
-
-      try {
-        await expect(
-          coordinator.run(({ executor }) =>
-            executor.run({ sql: 'update records set value = 1', params: [] }),
-          ),
-        ).resolves.toBe(rowCount ?? undefined)
-      } finally {
-        await coordinator.close()
-      }
-    },
-  )
-}
-
-function registerOperationSessionGroup2() {
-  it('should preserve a connector open defect through db.ping()', async () => {
-    const defect = new TypeError('connector getInstance failed')
-    const stack = defect.stack
-    const connector = {
-      ...createPostgresNativeConnector(),
-      getInstance() {
-        throw defect
-      },
-    }
-
-    const db = createDatabase({ connector, schemas: [] })
-
-    try {
-      const failure = await db.ping().catch((cause: unknown) => cause)
-      expect(failure).toBe(defect)
-      expect((failure as Error).stack).toBe(stack)
-    } finally {
-      await db.close()
-    }
-  })
-}
-
-function registerOperationSessionGroup3() {
-  it('should retain disposal failure beside a frozen connector defect during open', async () => {
-    const defect = Object.freeze(new TypeError('connector open failed'))
-    const cleanup = new Error('disposal failed')
-    const connector = {
-      ...createPostgresNativeConnector(),
-      getInstance() {
-        throw defect
-      },
-      async dispose() {
-        throw cleanup
-      },
-    }
-
-    const provider = createDb0PostgresOperationSessionProvider(connector)
-
-    const failure = await provider.open().catch((cause: unknown) => cause)
-
-    expect((failure as Error).cause).toBe(defect)
-    expect(((failure as Error).cause as Error).stack).toBe(defect.stack)
-    expect(getOperationReleaseCleanupFailures(failure)).toEqual([cleanup])
-  })
-}
-
-function registerOperationSessionGroup4() {
-  it('should retain disposal failure after release verification rejects a primitive', async () => {
-    let openings = 0
-    const cleanup = new Error('disposal failed')
-    const connector = {
-      ...createPostgresNativeConnector(),
-      getInstance() {
-        openings++
-
-        if (openings === 2) throw 'identity unavailable'
-
-        return createPostgresNativeConnector().getInstance()
-      },
-      async dispose() {
-        throw cleanup
-      },
-    }
-
-    const provider = createDb0PostgresOperationSessionProvider(connector)
-    const session = await provider.open()
-    const failure = await session.release('reuse').catch((cause: unknown) => cause)
-
-    expect(failure).toMatchObject({
-      cause: 'identity unavailable',
-      cleanupFailures: [{ stage: 'sessionCleanup', cause: cleanup }],
-    })
-  })
-}
-
-function registerOperationSessionGroup5() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases5()
-  })
-}
-
-function registerOperationSessionGroup6() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases6()
-  })
-}
-
-function registerOperationSessionGroup7() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases7()
-  })
-}
-
-function registerOperationSessionGroup8() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases8()
-  })
-}
-
-function registerOperationSessionGroup9() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases9()
-  })
-}
-
-function registerOperationSessionGroup10() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases10()
-  })
-}
-
-function registerOperationSessionGroup11() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases11()
-  })
-}
-
-function registerOperationSessionGroup12() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases12()
-  })
-}
-
-function registerOperationSessionGroup13() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases13()
-  })
-}
-
-function registerOperationSessionGroup14() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases14()
-  })
-}
-
-function registerOperationSessionGroup15() {
-  describe('PostgreSQL operation session', () => {
-    registerOperationSessionCases15()
-  })
-}
-
 describe('PostgreSQL operation session', () => {
-  registerOperationSessionGroup1()
-  registerOperationSessionGroup2()
-  registerOperationSessionGroup3()
-  registerOperationSessionGroup4()
-  registerOperationSessionGroup5()
-  registerOperationSessionGroup6()
-  registerOperationSessionGroup7()
-  registerOperationSessionGroup8()
-  registerOperationSessionGroup9()
-  registerOperationSessionGroup10()
-  registerOperationSessionGroup11()
-  registerOperationSessionGroup12()
-  registerOperationSessionGroup13()
-  registerOperationSessionGroup14()
-  registerOperationSessionGroup15()
+  describe('native execution and failures', () => {
+    registerExecutorCountsAndOpenDefects()
+    registerDisposalFailures()
+    registerNativeRejections()
+    registerCommandFailures()
+  })
+
+  describe('session identity and namespace evidence', () => {
+    registerLeaseIdentity()
+    registerFreshNamespace()
+    registerReusedNamespaceChanges()
+    registerNamespaceCleanup()
+    registerSerializedReuse()
+  })
+
+  describe('cancellation, pinning and release', () => {
+    registerActiveCallCancellation()
+    registerConnectorPinning()
+    registerReleaseAndClose()
+  })
 })

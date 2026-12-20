@@ -39,7 +39,7 @@ function assertSqliteIdentifierSafety(
   ).not.toThrow()
 }
 
-const registerNamingCases1 = () => {
+describe('SQLite naming', () => {
   it('should allow long SQLite names and validate identifier safety and collisions', () => {
     const identity = sqliteIdentity.create({
       context: {
@@ -82,14 +82,4 @@ const registerNamingCases1 = () => {
 
     assertSqliteIdentifierSafety(registry, events, archive)
   })
-}
-
-function registerNamingGroup1() {
-  describe('SQLite naming', () => {
-    registerNamingCases1()
-  })
-}
-
-describe('SQLite naming', () => {
-  registerNamingGroup1()
 })

@@ -27,7 +27,7 @@ const invalidNumericLiterals: readonly [string, number | bigint][] = [
   ['above the signed 64-bit bigint range', 9223372036854775808n],
 ]
 
-function registerLiteralInferenceGroup1() {
+function registerClientLiteralValidation() {
   it.each(invalidNumericLiterals)(
     'should reject a %s literal before acquiring a connector or exposing a Migration Program',
     async (_name, value) => {
@@ -53,7 +53,7 @@ function registerLiteralInferenceGroup1() {
   )
 }
 
-function registerLiteralInferenceGroup2() {
+function registerUnsafeNumericOverrides() {
   it.each([
     ['no mapping hooks', undefined, undefined, undefined, undefined],
     ['column parameter hook only', () => 'encoded', undefined, undefined, undefined],
@@ -102,7 +102,7 @@ function registerLiteralInferenceGroup2() {
   )
 }
 
-function registerLiteralInferenceGroup3() {
+function registerBigintOverrideBounds() {
   it('should reject an out-of-range bigint literal with an explicit BIGINT type for direct desired-schema lowering', () => {
     const InvalidRecords = defineTable(
       'invalid_explicit_bigint_records',
@@ -122,7 +122,7 @@ function registerLiteralInferenceGroup3() {
 }
 
 describe('SQLite literal inference', () => {
-  registerLiteralInferenceGroup1()
-  registerLiteralInferenceGroup2()
-  registerLiteralInferenceGroup3()
+  registerClientLiteralValidation()
+  registerUnsafeNumericOverrides()
+  registerBigintOverrideBounds()
 })

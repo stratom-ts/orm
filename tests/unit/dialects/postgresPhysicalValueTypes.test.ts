@@ -28,7 +28,7 @@ type ColumnHooks = Pick<
 
 type ClientHooks = NonNullable<Parameters<typeof createDatabase>[0]['map']>
 
-function registerPhysicalValueTypesGroup1() {
+function registerInvalidClientStorage() {
   it.each<[string, AnySchema, string]>([
     ['date/text', date(), 'text'],
     ['number/varchar', number(), 'varchar(20)'],
@@ -64,7 +64,7 @@ function registerPhysicalValueTypesGroup1() {
   )
 }
 
-function registerPhysicalValueTypesGroup2() {
+function registerUnsupportedOverrides() {
   it.each<[string, AnySchema, string]>([
     ['isoDate/timestamptz', pipe(string(), isoDate()), 'timestamptz'],
     ['isoDate/timestamp', pipe(string(), isoDate()), 'timestamp'],
@@ -89,7 +89,7 @@ function registerPhysicalValueTypesGroup2() {
   })
 }
 
-function registerPhysicalValueTypesGroup3() {
+function registerTemporalColumnHooks() {
   it('should require paired column hooks for an incompatible ISO temporal override', () => {
     const schema = pipe(string(), isoDate())
     const table = (hooks: ColumnHooks) =>
@@ -133,7 +133,7 @@ function registerPhysicalValueTypesGroup3() {
   })
 }
 
-function registerPhysicalValueTypesGroup4() {
+function registerTemporalClientHooks() {
   it('should require paired client hooks for an incompatible ISO temporal override', () => {
     const schema = pipe(string(), isoDate())
     const Records = defineTable(
@@ -171,7 +171,7 @@ function registerPhysicalValueTypesGroup4() {
   })
 }
 
-function registerPhysicalValueTypesGroup5() {
+function registerUnpairedOverrides() {
   it.each<[string, ColumnHooks, ClientHooks]>([
     ['column parameter', { mapParam: () => 'now' }, {}],
     ['column result', { mapResult: () => new Date(0) }, {}],
@@ -202,7 +202,7 @@ function registerPhysicalValueTypesGroup5() {
   )
 }
 
-function registerPhysicalValueTypesGroup6() {
+function registerPairedColumnHooks() {
   it('should accept an incompatible override with paired column hooks', async () => {
     const Records = defineTable(
       'records',
@@ -238,7 +238,7 @@ function registerPhysicalValueTypesGroup6() {
   })
 }
 
-function registerPhysicalValueTypesGroup7() {
+function registerClientHooksAndCompatibleOverrides() {
   it('should accept an incompatible override with paired client hooks', async () => {
     const Records = defineTable(
       'records',
@@ -270,9 +270,7 @@ function registerPhysicalValueTypesGroup7() {
 
     await db.close()
   })
-}
 
-function registerPhysicalValueTypesGroup8() {
   it.each<[string, AnySchema, string]>([
     ['string/varchar', string(), 'varchar(40)'],
     ['number/integer', number(), 'integer'],
@@ -295,12 +293,11 @@ function registerPhysicalValueTypesGroup8() {
 }
 
 describe('PostgreSQL physical value types', () => {
-  registerPhysicalValueTypesGroup1()
-  registerPhysicalValueTypesGroup2()
-  registerPhysicalValueTypesGroup3()
-  registerPhysicalValueTypesGroup4()
-  registerPhysicalValueTypesGroup5()
-  registerPhysicalValueTypesGroup6()
-  registerPhysicalValueTypesGroup7()
-  registerPhysicalValueTypesGroup8()
+  registerInvalidClientStorage()
+  registerUnsupportedOverrides()
+  registerTemporalColumnHooks()
+  registerTemporalClientHooks()
+  registerUnpairedOverrides()
+  registerPairedColumnHooks()
+  registerClientHooksAndCompatibleOverrides()
 })

@@ -8,7 +8,7 @@ import { customConnector } from '../helpers/operationSessionFixtures'
 
 import { createSqliteControllableProvider } from './sqliteSharedFixtures'
 
-const registerDefaultLogicalTypesGroup1Data: [
+const invalidLogicalDefaults: [
   string,
   AnySchema,
   string | number | boolean | null,
@@ -32,9 +32,9 @@ const registerDefaultLogicalTypesGroup1Data: [
   ['Date with time-only text', date(), '12:34:56', 'TEXT'],
 ]
 
-function registerDefaultLogicalTypesGroup1() {
+function registerInvalidLogicalDefaults() {
   it.each<[string, AnySchema, string | number | boolean | null, string]>(
-    registerDefaultLogicalTypesGroup1Data,
+    invalidLogicalDefaults,
   )(
     'should reject %s during desired-schema validation',
     async (_name, schema, value, type) => {
@@ -71,7 +71,7 @@ function registerDefaultLogicalTypesGroup1() {
   )
 }
 
-function registerDefaultLogicalTypesGroup2() {
+function registerParameterOnlyMappings() {
   it('should not let a parameter-only mapping approve incompatible omitted defaults', async () => {
     const Records = defineTable(
       'records',
@@ -107,6 +107,6 @@ function registerDefaultLogicalTypesGroup2() {
 }
 
 describe('SQLite default logical types', () => {
-  registerDefaultLogicalTypesGroup1()
-  registerDefaultLogicalTypesGroup2()
+  registerInvalidLogicalDefaults()
+  registerParameterOnlyMappings()
 })
