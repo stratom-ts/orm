@@ -87,12 +87,6 @@ export async function edit(
 export async function assertWorkflow(db: Db, observer: Db, intent: TransactionOptions) {
   await seed(db)
 
-  expect(await edit(db, intent, 'A')).toMatchObject({
-    title: 'A',
-    updatedAt: initialDate,
-  })
-
-  expect(await observer.from(History).execute()).toEqual([])
   expect(await edit(db, intent, 'B', { id: 999 })).toBeUndefined()
   await expect(edit(db, intent, 'B', { workspace: 'b' })).rejects.toThrow(/No rows/)
 

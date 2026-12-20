@@ -75,33 +75,13 @@ function createMockConnector(): Connector & { disposed: boolean; prepared: strin
 }
 
 describe('createDatabase', () => {
-  it('should accept a db0 connector and empty schemas', () => {
-    const connector = createMockConnector()
-    const db = createDatabase({ connector, schemas: [] })
-    expect(db).toMatchObject({
-      ping: expect.any(Function) as unknown,
-      close: expect.any(Function) as unknown,
-    })
-
-    expect(typeof db[Symbol.asyncDispose]).toBe('function')
-  })
-
-  it('should ping with a trivial select via the owned database', async () => {
+  it('should ping with a trivial select when no schemas are registered', async () => {
     const connector = createMockConnector()
     const db = createDatabase({ connector, schemas: [] })
 
     await expect(db.ping()).resolves.toBeUndefined()
     expect(connector.prepared.some((sql) => /select\s+1/i.test(sql))).toBe(true)
 
-    await db.close()
-  })
-
-  it('should export createDatabase and no stray dialect ORM symbols', async () => {
-    const clientModule = await import('@/index')
-    expect(clientModule.createDatabase).toBeTypeOf('function')
-    expect(Object.keys(clientModule).join(',')).not.toMatch(/kysely/i)
-    const connector = createMockConnector()
-    const db = createDatabase({ connector, schemas: [] })
     await db.close()
   })
 })

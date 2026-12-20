@@ -1,12 +1,14 @@
 import { number } from 'valibot'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
-import { compilePostgresQuery } from '@/dialects/postgres/compile'
-import { compileSqliteQuery } from '@/dialects/sqlite/compile'
 import type { OrderTerm } from '@/index'
 import { QueryError, after, before, createDatabase, defineTable } from '@/index'
 
 import { createMockPostgresConnector } from '../dialects/postgresNativeClientFixtures'
+import {
+  createControllableProvider,
+  customConnector,
+} from '../helpers/operationSessionFixtures'
 
 const Entries = defineTable(
   'keyset.entries',
@@ -37,13 +39,15 @@ describe('keyset input validation', () => {
   )
 })
 
-it('should compile explicit null placement without changing omitted defaults', async () => {
-  const db = createDatabase({
-    connector: createMockPostgresConnector(),
-    schemas: [Entries],
-  })
+it.each(['postgresql', 'sqlite'] as const)(
+  'should compile explicit null placement without changing omitted defaults on %s',
+  async (dialect) => {
+    await using db = createDatabase({
+      connector: customConnector(dialect),
+      schemas: [Entries],
+      operationSessionProvider: createControllableProvider().provider,
+    })
 
-  try {
     const original = db.from(Entries).orderBy(Entries.id).compile().sql
     expect(original).not.toContain('nulls')
 
@@ -59,27 +63,6 @@ it('should compile explicit null placement without changing omitted defaults', a
     )
 
     expect(query.params).toEqual([2])
-  } finally {
-    await db.close()
-  }
-})
-
-it.each([compilePostgresQuery, compileSqliteQuery])(
-  'should compile null placement in each dialect',
-  (compile) => {
-    const query = compile({
-      kind: 'select',
-      relation: { relation: 'entries' },
-      selection: [{ kind: 'all' }],
-      orderBy: [
-        { column: 'score', direction: 'desc', nulls: 'first' },
-        { column: 'id', direction: 'asc', nulls: 'last' },
-      ],
-    })
-
-    expect(query.sql).toMatch(
-      /order by .*"score" desc nulls first, .*"id" asc nulls last$/,
-    )
   },
 )
 

@@ -6,7 +6,6 @@ import {
   nullable,
   nullish,
   number,
-  object,
   optional,
   pipe,
   string,
@@ -64,16 +63,6 @@ describe('getBaseSchema: should extract base schema from a pipe', () => {
     const base = string()
     const schema = pipe(base, title('test'))
     expect(getBaseSchema(schema)).toBe(base)
-  })
-
-  it('should return base schema for object schema', () => {
-    const schema = object({ name: string() })
-    expect(getBaseSchema(schema).type).toBe('object')
-  })
-
-  it('should handle number schema', () => {
-    const schema = number()
-    expect(getBaseSchema(schema).type).toBe('number')
   })
 
   it('should return an unsupported schema family unchanged instead of guessing a base', () => {

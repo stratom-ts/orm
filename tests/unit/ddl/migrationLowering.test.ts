@@ -375,33 +375,11 @@ describe('should lower native format Migration Plans', () => {
 })
 
 describe('PostgreSQL whole-plan lowering: compiles a plan-atomic program with canonical source provenance', () => {
-  it('should compile a plan-atomic program with canonical source provenance', () => {
+  it('should compile a plan-atomic program with source provenance and defer foreign keys until both tables exist', () => {
     const program = lower(plan())
 
     expect(program).toEqual(
       structuredClone(compilesAPlanAtomicProgramWithCanonicalSourceProvenanceData),
-    )
-  })
-
-  it('should remove fresh foreign keys from table creation and defer them until both tables exist', () => {
-    const statements = lower(plan()).actions.flatMap((action) => action.statements)
-    const postsCreate = statements.find((statement) =>
-      /create table "public"\."posts"/i.test(statement.sql),
-    )
-
-    const usersCreateIndex = statements.findIndex((statement) =>
-      /create table "public"\."users"/i.test(statement.sql),
-    )
-
-    const foreignKeyIndex = statements.findIndex((statement) =>
-      /foreign key \("authorId"\)/i.test(statement.sql),
-    )
-
-    expect(postsCreate?.sql).not.toContain('references')
-    expect(foreignKeyIndex).toBeGreaterThan(usersCreateIndex)
-
-    expect(statements[foreignKeyIndex]?.sql).toContain(
-      'references "public"."users" ("id")',
     )
   })
 })
