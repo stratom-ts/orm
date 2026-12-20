@@ -140,7 +140,7 @@ type InsertValuesBuilder<THandle extends TableHandle = TableHandle> = {
   /**
    * Supplies insert rows for schema validation and SQL compilation.
    *
-   * @param row - Current native catalog row, insert row, or result object.
+   * @param row - One insert row or a non-empty array of insert rows.
    *
    * @returns An insert builder containing the validated and mapped rows.
    *
@@ -159,7 +159,7 @@ type UpdateSetBuilder<THandle extends TableHandle = TableHandle> = {
   /**
    * Supplies the column patch for schema validation and update compilation.
    *
-   * @param patch - Column updates or builder state changes applied to a fresh builder.
+   * @param patch - A non-empty patch of writable columns and their new values.
    *
    * @returns An update builder containing the validated and mapped column patch.
    *
