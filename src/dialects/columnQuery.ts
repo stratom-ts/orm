@@ -26,6 +26,13 @@ import type {
   SqlExprAst,
 } from './types'
 
+const statementResolution = Symbol('stratom.statementResolution')
+
+/** A dialect can scope lookups to the entire lowering and compilation of one AST. */
+type ColumnQueryResolution = DialectQueryResolution & {
+  [statementResolution]?(): DialectQueryResolution
+}
+
 class ColumnQuery {
   /**
    * Binds physical column lowering to one resolved dialect context.
@@ -452,14 +459,16 @@ class ColumnQuery {
  * @returns Dialect SQL, parameters, and any output-name restoration metadata.
  */
 function compileColumnQuery(
-  query: DialectQueryResolution,
+  query: ColumnQueryResolution,
   node: SqlAst,
   columnNames?: ResolvedColumnNames,
 ): CompiledQuery {
+  const statement = query[statementResolution]?.() ?? query
   const projection: { sqlName: string; outputName: string }[] = []
-  const lowered = new ColumnQuery(query, columnNames).statement(node, projection)
-  const compiled = query.compile(lowered)
+  const lowered = new ColumnQuery(statement, columnNames).statement(node, projection)
+  const compiled = statement.compile(lowered)
   return projection.length ? { ...compiled, resultProjection: projection } : compiled
 }
 
-export { compileColumnQuery }
+export type { ColumnQueryResolution }
+export { compileColumnQuery, statementResolution }

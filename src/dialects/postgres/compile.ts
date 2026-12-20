@@ -21,6 +21,13 @@ import type {
   UpdateAst,
 } from '../types'
 
+import type { SessionRequirements } from './sessionRequirements'
+import {
+  guardQuerySession,
+  recordRequirement,
+  relationSessionRequirement,
+} from './sessionRequirements'
+
 /**
  * Wraps an identifier in double quotes, escaping any internal quotes.
  *
@@ -272,18 +279,7 @@ function resolveRelationAlias(
   if (exactMatches.length === 1) return exactMatches[0].alias
 
   const matches = relations.filter(
-    (relation) =>
-      relation.table === resolved.table &&
-      !(
-        relation.database !== undefined &&
-        resolved.database !== undefined &&
-        relation.database !== resolved.database
-      ) &&
-      !(
-        relation.schema !== undefined &&
-        resolved.schema !== undefined &&
-        relation.schema !== resolved.schema
-      ),
+    (relation) => relationSessionRequirement(relation, resolved) !== undefined,
   )
 
   if (matches.length === 1) return matches[0].alias
@@ -1087,50 +1083,6 @@ function selectRelationReferences(node: SelectAst): RelationIdentityInput[] {
   ]
 }
 
-/**
- * Finds database and namespace evidence required for a query relation to be valid.
- *
- * @param physical - Observed physical namespace or relation-name reservation.
- * @param reference - Foreign-key target and referential actions.
- *
- * @returns The native namespace requirement for the resolved relation, when needed.
- */
-function relationSessionRequirement(
-  physical: PostgresQueryRelation,
-  reference: PostgresQueryRelation,
-): Readonly<{ database?: string; schema?: string }> | undefined {
-  if (physical.table !== reference.table) return undefined
-
-  if (
-    physical.database !== undefined &&
-    reference.database !== undefined &&
-    physical.database !== reference.database
-  ) {
-    return undefined
-  }
-
-  if (
-    physical.schema !== undefined &&
-    reference.schema !== undefined &&
-    physical.schema !== reference.schema
-  ) {
-    return undefined
-  }
-
-  return {
-    ...(physical.database === undefined && reference.database !== undefined
-      ? { database: reference.database }
-      : reference.database === undefined && physical.database !== undefined
-        ? { database: physical.database }
-        : {}),
-    ...(physical.schema === undefined && reference.schema !== undefined
-      ? { schema: reference.schema }
-      : reference.schema === undefined && physical.schema !== undefined
-        ? { schema: physical.schema }
-        : {}),
-  }
-}
-
 /** Keeps prepared references with their owning occurrence's session requirements. */
 function isLocalReference(
   reference: RelationIdentityInput,
@@ -1147,134 +1099,45 @@ function isLocalReference(
   )
 }
 
-/**
- * Collects and checks identity requirements introduced by resolved query relations.
- *
- * @param resolvedPhysical - Validated physical-name and namespace evidence.
- * @param references - Foreign-key references used by the fixture schema.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns And checks identity requirements introduced by resolved query relations.
- */
+/** Collects database and implicit namespace checks within one relation scope. */
 function collectSessionRequirements(
-  resolvedPhysical: PostgresQueryRelation[],
-  references: readonly Readonly<{
-    namespace?: readonly NamespaceIdentifierInput[]
-    relation: string
-  }>[],
+  requirements: SessionRequirements,
+  physicalRelations: readonly RelationIdentityInput[],
+  references: readonly RelationIdentityInput[],
   resolveRelation: PostgresQueryRelationResolver,
-) {
-  const requirements = new Map<string, Readonly<{ database?: string; schema?: string }>>()
+): void {
+  const resolvedPhysical = physicalRelations
+    .filter((relation) => !isCteRelation(relation))
+    .map(resolveRelation)
 
   for (const relation of resolvedPhysical) {
-    if (relation.database !== undefined) {
-      const requirement = { database: relation.database }
-      requirements.set(JSON.stringify(requirement), requirement)
-    }
+    if (relation.database !== undefined)
+      recordRequirement(requirements, { database: relation.database })
   }
 
   for (const input of references) {
+    if (isCteRelation(input) || !isLocalReference(input, physicalRelations)) continue
+
     const reference = resolveRelation(input)
     const matches = resolvedPhysical.flatMap((physical) => {
       const requirement = relationSessionRequirement(physical, reference)
       return requirement === undefined ? [] : [requirement]
     })
 
-    const requirement = matches.length === 1 ? matches[0] : undefined
-
-    if (
-      requirement &&
-      (requirement.database !== undefined || requirement.schema !== undefined)
-    ) {
-      requirements.set(JSON.stringify(requirement), requirement)
-    }
-  }
-
-  return requirements
-}
-
-/**
- * Adds physical-session preconditions to a compiled PostgreSQL query.
- *
- * @param compiled - Compiled SQL, bound parameters, and optional session preconditions.
- * @param physicalRelations - Native relation inventory used for physical-name
- *   reservation.
- * @param references - Foreign-key references used by the fixture schema.
- * @param resolveRelation - Resolves authored relation intent under the selected query
- *   namespace rules.
- *
- * @returns The compiled query with any required physical-session identity guard attached.
- */
-function guardQuerySession(
-  compiled: CompiledQuery,
-  physicalRelations: readonly RelationIdentityInput[],
-  references: readonly RelationIdentityInput[] = [],
-  resolveRelation: PostgresQueryRelationResolver,
-): CompiledQuery {
-  const resolvedPhysical = physicalRelations
-    .filter((relation) => !isCteRelation(relation))
-    .map(resolveRelation)
-
-  const requirements = collectSessionRequirements(
-    resolvedPhysical,
-    references.filter(
-      (reference) =>
-        !isCteRelation(reference) && isLocalReference(reference, physicalRelations),
-    ),
-    resolveRelation,
-  )
-
-  if (requirements.size === 0) return compiled
-
-  return {
-    ...compiled,
-    /**
-     * Rejects execution on a session that does not satisfy the compiled query's identity
-     * requirements.
-     */
-    assertSession(identity) {
-      compiled.assertSession?.(identity)
-      const namespace = identity.namespaceContext?.writableDefault
-      const database =
-        namespace?.find((segment) => segment.role === 'database')?.spelling ??
-        identity.database
-
-      const schema = namespace?.find((segment) => segment.role === 'schema')?.spelling
-
-      for (const requirement of requirements.values()) {
-        if (requirement.database !== undefined && requirement.database !== database) {
-          throw new QueryError({
-            message: `PostgreSQL query database ${JSON.stringify(requirement.database)} does not match executing database ${JSON.stringify(database)}`,
-          })
-        }
-
-        if (requirement.schema !== undefined && requirement.schema !== schema) {
-          throw new QueryError({
-            message: `PostgreSQL query schema ${JSON.stringify(requirement.schema)} does not match executing current schema ${JSON.stringify(schema)}`,
-          })
-        }
-      }
-    },
+    if (matches.length === 1) recordRequirement(requirements, matches[0])
   }
 }
 
-/** Preserves general and inferred-reference identity requirements for one select scope. */
-function guardSelectSession(
-  compiled: CompiledQuery,
+/** Compound operands are visited as separate SELECT scopes. */
+function collectSelectRequirements(
+  requirements: SessionRequirements,
   node: SelectAst,
   resolveRelation: PostgresQueryRelationResolver,
-): CompiledQuery {
-  if (node.compound) {
-    return guardSelectSession(
-      guardSelectSession(compiled, node.compound.left, resolveRelation),
-      node.compound.right,
-      resolveRelation,
-    )
-  }
+): void {
+  if (node.compound) return
 
-  let guarded = guardQuerySession(
-    compiled,
+  collectSessionRequirements(
+    requirements,
     [node.relation, ...(node.joins ?? []).map((join) => join.relation)],
     selectRelationReferences(node),
     resolveRelation,
@@ -1283,96 +1146,46 @@ function guardSelectSession(
   for (const join of node.joins ?? []) {
     if (!join.reference) continue
 
-    guarded = guardQuerySession(
-      guarded,
+    collectSessionRequirements(
+      requirements,
       [join.reference.occurrence],
       [join.reference.relation],
       resolveRelation,
     )
   }
-
-  return guarded
 }
 
-/**
- * Compiles a PostgreSQL AST node to a parameterized SQL query.
- *
- * @example
- *   compilePostgresQuery({
- *     kind: 'select',
- *     relation: { relation: 'users' },
- *     selection: [{ kind: 'all' }],
- *   })
- *   // { sql: 'select * from "public"."users"', params: [] }
- *
- * @param node - SQL AST node.
- *
- * @returns Compiled query with SQL string and bound parameters
- */
 function compilePostgresQueryNode(
   node: SqlAst,
-  resolveRelation: PostgresQueryRelationResolver = createPostgresQueryRelationResolver(),
+  resolveRelation: PostgresQueryRelationResolver,
 ): CompiledQuery {
   switch (node.kind) {
     case 'select':
-      return guardSelectSession(
-        selectCompiler.select(node, resolveRelation),
-        node,
-        resolveRelation,
-      )
+      return selectCompiler.select(node, resolveRelation)
     case 'insert':
-      return guardQuerySession(
-        compileInsert(node, resolveRelation),
-        [node.relation],
-        [],
-        resolveRelation,
-      )
+      return compileInsert(node, resolveRelation)
     case 'update':
-      return guardQuerySession(
-        compileUpdate(node, resolveRelation),
-        [node.relation],
-        [...queryPredicateRelations(node.where)],
-        resolveRelation,
-      )
+      return compileUpdate(node, resolveRelation)
     case 'delete':
-      return guardQuerySession(
-        compileDelete(node, resolveRelation),
-        [node.relation],
-        [...queryPredicateRelations(node.where)],
-        resolveRelation,
-      )
+      return compileDelete(node, resolveRelation)
   }
 }
 
-function collectNestedGuards(
+/** Visit each SELECT once, leaving bound application values opaque. */
+function collectQueryRequirements(
   value: unknown,
-  guards: NonNullable<CompiledQuery['assertSession']>[],
+  requirements: SessionRequirements,
   resolveRelation: PostgresQueryRelationResolver,
 ): void {
   if (!value || typeof value !== 'object') return
 
+  if ('kind' in value && value.kind === 'select')
+    collectSelectRequirements(requirements, value as SelectAst, resolveRelation)
+
   for (const [key, child] of Object.entries(value) as [string, unknown][]) {
     if (key === 'value' || key === 'values') continue
 
-    if (
-      child &&
-      typeof child === 'object' &&
-      'kind' in child &&
-      child.kind === 'select'
-    ) {
-      const select = child as SelectAst
-      const guard = guardSelectSession(
-        { sql: '', params: [] },
-        select,
-        resolveRelation,
-      ).assertSession
-
-      guards.push(...(guard ? [guard] : []))
-    }
-
-    if (Array.isArray(child))
-      child.forEach((value) => collectNestedGuards(value, guards, resolveRelation))
-    else collectNestedGuards(child, guards, resolveRelation)
+    collectQueryRequirements(child, requirements, resolveRelation)
   }
 }
 
@@ -1380,21 +1193,26 @@ function collectNestedGuards(
 function compilePostgresQuery(
   node: SqlAst,
   resolveRelation: PostgresQueryRelationResolver = createPostgresQueryRelationResolver(),
+  lookups?: SessionRequirements,
 ): CompiledQuery {
   const compiled = compilePostgresQueryNode(node, resolveRelation)
-  const guards: NonNullable<CompiledQuery['assertSession']>[] = compiled.assertSession
-    ? [compiled.assertSession]
-    : []
+  const requirements: SessionRequirements = new Map()
 
-  collectNestedGuards(node, guards, resolveRelation)
-  return guards.length
-    ? {
-        ...compiled,
-        assertSession(identity) {
-          for (const guard of guards) guard(identity)
-        },
-      }
-    : compiled
+  if (node.kind !== 'select')
+    collectSessionRequirements(
+      requirements,
+      [node.relation],
+      node.kind === 'insert' ? [] : queryPredicateRelations(node.where),
+      resolveRelation,
+    )
+
+  collectQueryRequirements(node, requirements, resolveRelation)
+
+  if (lookups) {
+    for (const [key, requirement] of lookups) requirements.set(key, requirement)
+  }
+
+  return guardQuerySession(compiled, requirements)
 }
 
 export type { PostgresQueryRelation, PostgresQueryRelationResolver }
