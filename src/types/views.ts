@@ -1,6 +1,7 @@
 import type { InferInput, InferOutput } from 'valibot'
 
 import type { ColumnGeneration, TableSchema } from '@/schemas'
+import type { WrapperType } from '@/schemas/valibot/wrapperTypes'
 
 import type { CteRow } from './cte'
 import type { Prettify } from './prettify'
@@ -15,25 +16,11 @@ type DBType<T> = T extends undefined ? never : T
 
 type UnwrapSchema<S> = S extends {
   kind: 'schema'
-  type: 'optional'
+  type: WrapperType
   wrapped: infer W
 }
   ? UnwrapSchema<W>
-  : S extends { kind: 'schema'; type: 'nullable'; wrapped: infer W }
-    ? UnwrapSchema<W>
-    : S extends { kind: 'schema'; type: 'exact_optional'; wrapped: infer W }
-      ? UnwrapSchema<W>
-      : S extends { kind: 'schema'; type: 'undefinedable'; wrapped: infer W }
-        ? UnwrapSchema<W>
-        : S extends { kind: 'schema'; type: 'nullish'; wrapped: infer W }
-          ? UnwrapSchema<W>
-          : S extends { kind: 'schema'; type: 'non_optional'; wrapped: infer W }
-            ? UnwrapSchema<W>
-            : S extends { kind: 'schema'; type: 'non_nullable'; wrapped: infer W }
-              ? UnwrapSchema<W>
-              : S extends { kind: 'schema'; type: 'non_nullish'; wrapped: infer W }
-                ? UnwrapSchema<W>
-                : S
+  : S
 
 type ColumnMetaOf<S> =
   UnwrapSchema<S> extends {
