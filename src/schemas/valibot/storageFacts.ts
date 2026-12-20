@@ -3,18 +3,7 @@ import type { NumberConstraints, StringConstraints } from '@/types'
 import type { AnySchema } from '@/types/schema'
 
 import { jsonOutputFingerprint } from './jsonOutput'
-
-/** The Valibot wrappers whose runtime semantics affect a column. */
-const WRAPPER_TYPES = new Set([
-  'optional',
-  'exact_optional',
-  'undefinedable',
-  'nullable',
-  'nullish',
-  'non_optional',
-  'non_nullable',
-  'non_nullish',
-])
+import { WRAPPER_TYPES } from './wrapperTypes'
 
 type TraversableSchema = AnySchema & {
   wrapped?: AnySchema

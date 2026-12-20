@@ -1,5 +1,7 @@
 import type { AnySchema } from '@/types/schema'
 
+import { WRAPPER_TYPES } from './wrapperTypes'
+
 type JsonSchema = AnySchema & {
   wrapped?: AnySchema
   pipe?: readonly { kind: string }[]
@@ -17,16 +19,6 @@ type JsonSchema = AnySchema & {
 
 const NULL = JSON.stringify(['literal', null])
 const UNDEFINED = JSON.stringify(['undefined'])
-const WRAPPERS = new Set([
-  'optional',
-  'exact_optional',
-  'undefinedable',
-  'nullable',
-  'nullish',
-  'non_optional',
-  'non_nullable',
-  'non_nullish',
-])
 
 /** Sorts alternatives independently of schema and object declaration order. */
 function canonical(options: readonly string[]): string {
@@ -166,7 +158,7 @@ function alternatives(
     return alternatives(schema.pipe[0] as AnySchema, seen, column)
   }
 
-  if (WRAPPERS.has(schema.type)) {
+  if (WRAPPER_TYPES.has(schema.type)) {
     const inner = schema.wrapped && alternatives(schema.wrapped, seen, column)
     return wrappedOutput(schema, inner, column)
   }
