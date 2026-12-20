@@ -18,19 +18,78 @@ type WhereArguments =
   | [predicate: WherePredicate]
   | [column: ColumnRef | string, op: ComparisonOp, value: unknown]
 
-/**
- * Checks whether a value is a predicate AST node.
- *
- * @param value - Value to inspect.
- */
-function isPredicateAst(value: unknown): value is PredicateAst {
-  if (typeof value !== 'object' || value === null || !('kind' in value)) return false
-
-  const kind = value.kind
+function isNode(value: unknown): value is Record<string, unknown> & { kind: string } {
   return (
-    typeof kind === 'string' &&
-    ['cmp', 'and', 'or', 'not', 'exists', 'inQuery', 'exprCmp'].includes(kind)
+    typeof value === 'object' &&
+    value !== null &&
+    'kind' in value &&
+    typeof value.kind === 'string'
   )
+}
+
+function isSelect(value: unknown): boolean {
+  return isNode(value) && value.kind === 'select'
+}
+
+function isComparisonOp(value: unknown): value is ComparisonOp {
+  return (
+    typeof value === 'string' && ['eq', 'neq', 'gt', 'gte', 'lt', 'lte'].includes(value)
+  )
+}
+
+function hasComparisonOperands(value: Record<string, unknown>): boolean {
+  const { right } = value
+
+  if (typeof value.column !== 'string') return false
+  if (right === undefined) return 'value' in value
+
+  return (
+    typeof right === 'object' &&
+    right !== null &&
+    'column' in right &&
+    typeof right.column === 'string'
+  )
+}
+
+function isNonEmptyArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value) && value.length > 0
+}
+
+/** A filter may have a kind column. Only consume it as a node with the matching fields. */
+function isPredicateAst(value: unknown): value is PredicateAst {
+  if (!isNode(value)) return false
+
+  const only = (...fields: string[]) =>
+    Object.keys(value).every((key) => key === 'kind' || fields.includes(key))
+
+  switch (value.kind) {
+    case 'and':
+    case 'or':
+      return (
+        only('preds') && isNonEmptyArray(value.preds) && value.preds.every(isPredicateAst)
+      )
+    case 'not':
+      return only('pred') && isPredicateAst(value.pred)
+    case 'exists':
+      return isSelect(value.query) && only('query')
+    case 'inQuery':
+      return isNode(value.left) && isSelect(value.query) && only('left', 'query')
+    case 'exprCmp':
+      return (
+        isNode(value.left) &&
+        isComparisonOp(value.op) &&
+        isNode(value.right) &&
+        only('left', 'op', 'right')
+      )
+    case 'cmp':
+      return (
+        isComparisonOp(value.op) &&
+        hasComparisonOperands(value) &&
+        only('column', 'relation', 'op', 'value', 'right')
+      )
+    default:
+      return false
+  }
 }
 
 /**
