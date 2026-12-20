@@ -28,7 +28,9 @@ import type {
   DesiredSchemaSnapshotOptions,
 } from './desiredSchemaSnapshotTypes'
 import type { MigrationSemanticProfile } from './migrationPlan'
-import { desiredIndexes, normalizeAction, validateDesiredNames } from './migrationPlan'
+import { validateDesiredNames } from './migrationPlan'
+import { desiredIndexes } from './planning/indexes'
+import { normalizeAction } from './planning/members'
 
 /** A live migration can supply its existing registrations without invoking naming again. */
 type ResolvedDesiredSchemaSnapshotOptions = Readonly<{

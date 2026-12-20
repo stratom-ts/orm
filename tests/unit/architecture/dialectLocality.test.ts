@@ -1889,9 +1889,30 @@ describe('dialect semantic locality: keeps physical DDL addressing out of generi
 })
 
 describe('dialect semantic locality: uses canonical comparison keys for generic Migration member reconciliation', () => {
+  const files = [
+    ...sourceFiles('src/ddl/migrationPlan.ts'),
+    ...sourceFiles('src/ddl/planningCatalog.ts'),
+    ...sourceFiles('src/ddl/planning'),
+  ]
+
   it('should use canonical comparison keys for generic Migration member reconciliation', () => {
-    const source = parse(join(ROOT, 'src/ddl/migrationPlan.ts'))
-    expect(rawMemberComparisonLeaks(source)).toEqual([])
+    expect(files.flatMap((file) => rawMemberComparisonLeaks(parse(file)))).toEqual([])
+  })
+
+  it('should detect raw index comparisons in extracted planner modules', () => {
+    const file = join(ROOT, 'src/ddl/planning/indexes.ts')
+    expect(files).toContain(file)
+    const raw = parseSource('arraysEqual(current.columns, desired.columns)', file)
+    const canonical = parseSource(
+      "arraysEqual(memberKeys('column', current.columns, identities), desired.columns.map(column => column.comparisonKey))",
+      file,
+    )
+
+    expect(rawMemberComparisonLeaks(raw)).toEqual([
+      `${relative(ROOT, file)}:1 compares raw member arrays`,
+    ])
+
+    expect(rawMemberComparisonLeaks(canonical)).toEqual([])
   })
 })
 

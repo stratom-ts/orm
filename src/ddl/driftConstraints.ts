@@ -9,7 +9,6 @@ import type { CanonicalRelationIdentityModule } from '@/migrations'
 
 import type {
   DesiredSchemaSnapshotColumn,
-  DesiredSchemaSnapshotIndex,
   DesiredSchemaSnapshotTable,
 } from './desiredSchemaSnapshotTypes'
 import type {
@@ -17,7 +16,8 @@ import type {
   MigrationRelationTarget,
   MigrationTarget,
 } from './migrationPlan'
-import { arraysEqual, memberKeys, normalizeAction } from './migrationPlan'
+import { sameIndexDefinition } from './planning/indexes'
+import { arraysEqual, memberKeys, normalizeAction } from './planning/members'
 import type { DriftFindings } from './schemaDriftTypes'
 
 type Key = CatalogKeyConstraint | CatalogForeignKey
@@ -190,20 +190,6 @@ function observedIndexes(context: Context, indexes: CatalogSet<CatalogIndex>) {
   if (byName.size === indexes.items.length) return byName
 }
 
-function sameDefinition(
-  { index }: ObservedIndex,
-  desired: DesiredSchemaSnapshotIndex,
-  identities: CanonicalRelationIdentityModule,
-) {
-  return (
-    index.unique === desired.unique &&
-    arraysEqual(
-      memberKeys('column', index.columns, identities),
-      desired.columns.map((member) => member.comparisonKey),
-    )
-  )
-}
-
 /** Claim all candidates before comparing so a reused index never satisfies two targets. */
 function compareIndexes(context: Context, indexes: CatalogSet<CatalogIndex>) {
   const { desired, findings, identities } = context
@@ -216,7 +202,7 @@ function compareIndexes(context: Context, indexes: CatalogSet<CatalogIndex>) {
   const matches = desired.indexes.map((index) => {
     const candidates =
       index.origin === 'generated'
-        ? observed.filter((item) => sameDefinition(item, index, identities))
+        ? observed.filter((item) => sameIndexDefinition(item.index, index, identities))
         : []
 
     const named = byName.get(index.name.comparisonKey)
@@ -241,7 +227,7 @@ function compareIndexes(context: Context, indexes: CatalogSet<CatalogIndex>) {
       findings.issue(target, 'index', 'ambiguousMatch')
     else if (
       checkEvidence(findings, target, 'index', candidate.index) &&
-      !sameDefinition(candidate, index, identities)
+      !sameIndexDefinition(candidate.index, index, identities)
     )
       findings.difference(target, 'index', 'changed')
   }
