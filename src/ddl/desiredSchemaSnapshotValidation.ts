@@ -17,7 +17,7 @@ import {
   reserveCreatedPrimaryKey,
   reserveDesiredForeignKey,
   reserveDesiredUniqueConstraint,
-} from './migrationPlan'
+} from './planning/reservations'
 
 type Namespace = readonly CanonicalNamespaceSegment[]
 type Columns = Map<string, DesiredSchemaSnapshotColumn>
