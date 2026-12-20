@@ -22,6 +22,8 @@ import type {
 
 import { asciiFoldSqliteIdentifier, sqliteIdentity } from './identity'
 import { inspectSqliteHistoryRows, sqliteHistoryTableName } from './migration/history'
+import { hasSqliteToken } from './sqlScan'
+import { SqliteTableMetadataError } from './tableMetadataError'
 import type {
   ForeignKeyRow,
   IndexInfoRow,
@@ -31,9 +33,7 @@ import type {
   XInfoRow,
 } from './tableProof'
 import {
-  SqliteTableMetadataError,
   compareSqliteOpaque,
-  containsNamedSqliteConstraint,
   proveSqliteTables,
   sortSqliteRows as stableRows,
 } from './tableProof'
@@ -942,7 +942,7 @@ function collectNameReservations(
         entry.type === 'table' &&
         !(reserveHistory && entry.name === sqliteHistoryTableName) &&
         entry.sql !== null &&
-        containsNamedSqliteConstraint(entry.sql),
+        hasSqliteToken(entry.sql, 'CONSTRAINT'),
     )
 
   const constraintNameCoverage = hasUnobservableConstraintNames

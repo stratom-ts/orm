@@ -19,11 +19,20 @@ import type {
 import { isSqliteDefaultLiteral, trimSqliteWhitespace } from './defaultExpression'
 import type { sqliteIdentity } from './identity'
 import { asciiFoldSqliteIdentifier } from './identity'
+import type {
+  NativeConstraintEvidence,
+  NativeDefinitionEvidence,
+  NativeIndexTerm,
+} from './nativeDefinition'
+import {
+  getSqliteDefaultSignature,
+  parseSqliteIndexDefinition,
+  parseSqliteTableDefinition,
+} from './nativeDefinition'
 import { normalizeSqliteDataType, normalizeSqliteDefaultExpression } from './normalize'
+import { hasSqliteToken, tokenizeSqliteSql } from './sqlScan'
+import { SqliteTableMetadataError } from './tableMetadataError'
 import { assertSafeSqliteDefaultExpression } from './validate'
-
-/** A known malformed or contradictory SQLite table observation. */
-class SqliteTableMetadataError extends Error {}
 
 const complete = { state: 'complete' } as const
 const absent = { state: 'absent' } as const
@@ -226,625 +235,6 @@ function parseDefault(
       comparisonKey: unsupported('SQLite default expression is not portable'),
     })
   }
-}
-
-/**
- * Finds the end of a quoted SQL token while honoring doubled quote escapes.
- *
- * @param sql - Native SQL text being scanned, compiled, or observed.
- * @param index - Zero-based row, column, or graph position used for ordering and
- *   diagnostics.
- * @param close - Closing quote character or callback that releases the owned resource.
- * @param doubledClose - Whether doubled closing quotes escape the quote inside this
- *   token.
- * @param description - Diagnostic label that identifies invalid input.
- *
- * @returns The position after the closing quote, or the scanner's malformed-input
- *   boundary.
- */
-function quotedSqlEnd(
-  sql: string,
-  index: number,
-  close: string,
-  doubledClose: boolean,
-  description: string,
-): number {
-  let cursor = index + 1
-
-  while (cursor < sql.length) {
-    if (sql[cursor] !== close) {
-      cursor++
-      continue
-    }
-
-    if (doubledClose && sql[cursor + 1] === close) {
-      cursor += 2
-      continue
-    }
-
-    return cursor + 1
-  }
-
-  throw new SqliteTableMetadataError(
-    `Malformed SQLite schema SQL: unterminated ${description}`,
-  )
-}
-
-type DefinitionToken = {
-  kind: 'word' | 'identifier' | 'string' | 'symbol'
-  value: string
-  raw: string
-}
-
-type NativeIndexTerm = { name: string; coll: string; desc: boolean }
-
-type NativeColumnEvidence = {
-  name: string
-  type: string
-  collation: string
-  notNull: boolean
-  default: string | null
-  hidden: 0 | 2 | 3
-}
-
-type NativeConstraintEvidence = {
-  primaryKey: { columns: string[]; terms: NativeIndexTerm[]; rowidAlias: boolean } | null
-  keys: { origin: 'pk' | 'u'; terms: NativeIndexTerm[] }[]
-  foreignKeys: {
-    columns: string[]
-    table: string
-    referencedColumns: string[] | null
-    onDelete: string
-    onUpdate: string
-  }[]
-}
-
-type NativeDefinitionEvidence = NativeConstraintEvidence & {
-  kind: 'table' | 'virtual'
-  strict: boolean
-  withoutRowid: boolean
-  columns: NativeColumnEvidence[]
-}
-
-function definitionBlockCommentEnd(sql: string, index: number): number {
-  const end = sql.indexOf('*/', index + 2)
-
-  if (end < 0)
-    throw new SqliteTableMetadataError(
-      'Malformed SQLite schema SQL: unterminated block comment',
-    )
-
-  return end + 2
-}
-
-function definitionWordEnd(sql: string, index: number): number {
-  let end = index + 1
-  while (end < sql.length && /[A-Za-z0-9_$\u0080-\uFFFF]/.test(sql[end])) end++
-  return end
-}
-
-/** Keeps clause boundaries and quoted identifiers when checking native constraints. */
-function definitionTokens(sql: string): DefinitionToken[] {
-  const tokens: DefinitionToken[] = []
-  let index = 0
-
-  while (index < sql.length) {
-    const char = sql[index]
-
-    if (/\s/.test(char)) {
-      index++
-    } else if (char === '-' && sql[index + 1] === '-') {
-      const end = sql.indexOf('\n', index + 2)
-      index = end < 0 ? sql.length : end + 1
-    } else if (char === '/' && sql[index + 1] === '*') {
-      index = definitionBlockCommentEnd(sql, index)
-    } else if (char === "'" || char === '"' || char === '`' || char === '[') {
-      const close = char === '[' ? ']' : char
-      const end = quotedSqlEnd(
-        sql,
-        index,
-        close,
-        close !== ']',
-        char === "'" ? 'string' : 'quoted identifier',
-      )
-
-      const raw = sql.slice(index + 1, end - 1)
-      tokens.push({
-        kind: char === "'" ? 'string' : 'identifier',
-        value: close === ']' ? raw : raw.replaceAll(close + close, close),
-        raw: sql.slice(index, end),
-      })
-
-      index = end
-    } else if (/[A-Za-z0-9_$\u0080-\uFFFF]/.test(char)) {
-      const end = definitionWordEnd(sql, index)
-      tokens.push({
-        kind: 'word',
-        value: sql.slice(index, end),
-        raw: sql.slice(index, end),
-      })
-
-      index = end
-    } else {
-      tokens.push({ kind: 'symbol', value: char, raw: char })
-      index++
-    }
-  }
-
-  return tokens
-}
-
-function definitionWord(token: DefinitionToken | undefined, word: string): boolean {
-  return (
-    token?.kind === 'word' &&
-    asciiFoldSqliteIdentifier(token.value) === word.toLowerCase()
-  )
-}
-
-function definitionIdentifier(token: DefinitionToken | undefined): string {
-  if (token?.kind === 'word' || token?.kind === 'identifier' || token?.kind === 'string')
-    return token.value
-
-  throw new SqliteTableMetadataError(
-    'SQLite native constraint has an unparseable identifier',
-  )
-}
-
-/** Splits a parenthesized native clause at commas outside nested expressions. */
-function definitionSegments(
-  tokens: readonly DefinitionToken[],
-  open: number,
-): {
-  segments: DefinitionToken[][]
-  end: number
-} {
-  if (tokens[open]?.kind !== 'symbol' || tokens[open].value !== '(')
-    throw new SqliteTableMetadataError('SQLite native constraint has no column list')
-
-  const segments: DefinitionToken[][] = [[]]
-  let depth = 1
-  for (let index = open + 1; index < tokens.length; index++) {
-    const token = tokens[index]
-
-    if (token.kind === 'symbol' && token.value === '(') depth++
-    if (token.kind === 'symbol' && token.value === ')') depth--
-    if (depth === 0) return { segments, end: index }
-
-    if (token.kind === 'symbol' && token.value === ',' && depth === 1) segments.push([])
-    else segments.at(-1)!.push(token)
-  }
-
-  throw new SqliteTableMetadataError(
-    'Malformed SQLite schema SQL: unterminated column list',
-  )
-}
-
-function definitionColumns(tokens: readonly DefinitionToken[], open: number): string[] {
-  return definitionSegments(tokens, open).segments.map((segment) =>
-    definitionIdentifier(segment[0]),
-  )
-}
-
-function definitionIndexTerms(
-  tokens: readonly DefinitionToken[],
-  open: number,
-  columnCollations: ReadonlyMap<string, string>,
-): NativeIndexTerm[] {
-  return definitionSegments(tokens, open).segments.map((segment) => {
-    const name = definitionIdentifier(segment[0])
-    let coll = columnCollations.get(asciiFoldSqliteIdentifier(name)) ?? 'BINARY'
-    let desc = false
-    for (let index = 1; index < segment.length; index++) {
-      if (definitionWord(segment[index], 'COLLATE'))
-        coll = definitionIdentifier(segment[index + 1])
-
-      if (definitionWord(segment[index], 'DESC')) desc = true
-    }
-
-    return { name, coll, desc }
-  })
-}
-
-function nativeForeignKey(
-  segment: readonly DefinitionToken[],
-  columns: string[],
-  reference: number,
-): NativeConstraintEvidence['foreignKeys'][number] {
-  const table = definitionIdentifier(segment[reference + 1])
-  const target = segment.at(reference + 2)
-  const referencedColumns =
-    target?.kind === 'symbol' && target.value === '('
-      ? definitionColumns(segment, reference + 2)
-      : null
-
-  const actions = { onDelete: 'NO ACTION', onUpdate: 'NO ACTION' }
-  const actionStart =
-    referencedColumns === null
-      ? reference + 2
-      : definitionSegments(segment, reference + 2).end + 1
-
-  for (let index = actionStart; index < segment.length; index++) {
-    if (definitionWord(segment[index], 'REFERENCES')) break
-    if (!definitionWord(segment[index], 'ON')) continue
-
-    const kind = definitionWord(segment[index + 1], 'DELETE')
-      ? 'onDelete'
-      : definitionWord(segment[index + 1], 'UPDATE')
-        ? 'onUpdate'
-        : null
-
-    if (kind === null) continue
-
-    const first = definitionIdentifier(segment[index + 2]).replace(/[a-z]/g, (letter) =>
-      letter.toUpperCase(),
-    )
-
-    const second =
-      first === 'SET' || first === 'NO'
-        ? ` ${definitionIdentifier(segment[index + 3]).replace(/[a-z]/g, (letter) => letter.toUpperCase())}`
-        : ''
-
-    actions[kind] = first + second
-  }
-
-  return { columns, table, referencedColumns, ...actions }
-}
-
-function definitionSegmentHead(segment: readonly DefinitionToken[]) {
-  const start = definitionWord(segment[0], 'CONSTRAINT') ? 2 : 0
-  const tableClause =
-    definitionWord(segment[start], 'PRIMARY') ||
-    definitionWord(segment[start], 'UNIQUE') ||
-    definitionWord(segment[start], 'FOREIGN') ||
-    definitionWord(segment[start], 'CHECK') ||
-    definitionWord(segment[0], 'CONSTRAINT')
-
-  return {
-    start: tableClause ? start : 1,
-    column: tableClause ? null : definitionIdentifier(segment[0]),
-  }
-}
-
-/** Reconstructs token SQL without comments or insignificant whitespace. */
-function definitionSql(tokens: readonly DefinitionToken[]): string {
-  let sql = ''
-  let previous: DefinitionToken | undefined
-
-  for (const token of tokens) {
-    const separated =
-      previous !== undefined &&
-      previous.kind !== 'symbol' &&
-      token.kind !== 'symbol' &&
-      !(definitionWord(previous, 'X') && token.kind === 'string')
-
-    sql += (separated ? ' ' : '') + token.raw
-    previous = token
-  }
-
-  return sql
-}
-
-/** Finds a top-level token matching a column-constraint predicate. */
-function definitionTopLevelIndex(
-  segment: readonly DefinitionToken[],
-  start: number,
-  predicate: (index: number) => boolean,
-): number {
-  let depth = 0
-
-  for (let index = start; index < segment.length; index++) {
-    const token = segment[index]
-
-    if (token.kind === 'symbol' && token.value === '(') depth++
-    if (token.kind === 'symbol' && token.value === ')') depth--
-    if (depth === 0 && predicate(index)) return index
-  }
-
-  return -1
-}
-
-/** Distinguishes a generated-column clause from GENERATED used in a type name. */
-function definitionGeneratedStart(
-  segment: readonly DefinitionToken[],
-  index: number,
-): boolean {
-  if (!definitionWord(segment[index], 'GENERATED')) return false
-
-  const asIndex = definitionWord(segment[index + 1], 'ALWAYS') ? index + 2 : index + 1
-
-  return definitionWord(segment[asIndex], 'AS') && segment[asIndex + 1]?.value === '('
-}
-
-/** Recognizes a real column constraint without consuming type-name keywords. */
-function definitionColumnConstraintAt(
-  segment: readonly DefinitionToken[],
-  index: number,
-): boolean {
-  const token = segment[index]
-
-  return (
-    definitionWord(token, 'CONSTRAINT') ||
-    definitionWord(token, 'PRIMARY') ||
-    definitionWord(token, 'NOT') ||
-    definitionWord(token, 'NULL') ||
-    definitionWord(token, 'UNIQUE') ||
-    definitionWord(token, 'CHECK') ||
-    definitionWord(token, 'DEFAULT') ||
-    definitionWord(token, 'COLLATE') ||
-    definitionWord(token, 'REFERENCES') ||
-    definitionGeneratedStart(segment, index) ||
-    (definitionWord(token, 'AS') && segment[index + 1]?.value === '(')
-  )
-}
-
-/** Extracts a DEFAULT clause up to the next top-level column constraint. */
-function definitionColumnDefault(
-  segment: readonly DefinitionToken[],
-  constraintStart: number,
-): string | null {
-  const defaultIndex = definitionTopLevelIndex(segment, constraintStart, (index) =>
-    definitionWord(segment[index], 'DEFAULT'),
-  )
-
-  if (defaultIndex < 0) return null
-
-  const defaultEnd = definitionTopLevelIndex(segment, defaultIndex + 1, (index) => {
-    if (index === defaultIndex + 1) return false
-
-    return definitionColumnConstraintAt(segment, index)
-  })
-
-  return definitionSql(
-    segment.slice(defaultIndex + 1, defaultEnd < 0 ? segment.length : defaultEnd),
-  )
-}
-
-/** Finds a column's own collation outside defaults and other expressions. */
-function definitionColumnCollation(segment: readonly DefinitionToken[]): string | null {
-  let depth = 0
-  for (let index = 1; index < segment.length; index++) {
-    const token = segment[index]
-
-    if (token.kind === 'symbol' && token.value === '(') depth++
-    if (token.kind === 'symbol' && token.value === ')') depth--
-
-    if (depth === 0 && definitionWord(token, 'COLLATE'))
-      return definitionIdentifier(segment[index + 1])
-  }
-
-  return null
-}
-
-/** Extracts one ordinary-table column's independently retained native facts. */
-function definitionColumnEvidence(
-  segment: readonly DefinitionToken[],
-): NativeColumnEvidence | null {
-  const { column } = definitionSegmentHead(segment)
-
-  if (column === null) return null
-
-  const firstConstraint = definitionTopLevelIndex(segment, 1, (index) =>
-    definitionColumnConstraintAt(segment, index),
-  )
-
-  const constraintStart = firstConstraint < 0 ? segment.length : firstConstraint
-  const type = definitionSql(segment.slice(1, constraintStart))
-  const notNull =
-    definitionTopLevelIndex(
-      segment,
-      constraintStart,
-      (index) =>
-        definitionWord(segment[index], 'NOT') &&
-        definitionWord(segment[index + 1], 'NULL'),
-    ) >= 0
-
-  const defaultSql = definitionColumnDefault(segment, constraintStart)
-  const generatedIndex = definitionTopLevelIndex(
-    segment,
-    constraintStart,
-    (index) => definitionWord(segment[index], 'AS') && segment[index + 1]?.value === '(',
-  )
-
-  let hidden: NativeColumnEvidence['hidden'] = 0
-
-  if (generatedIndex >= 0) {
-    const expressionEnd = definitionSegments(segment, generatedIndex + 1).end
-    hidden = definitionWord(segment[expressionEnd + 1], 'STORED') ? 3 : 2
-  }
-
-  return {
-    name: column,
-    type,
-    collation: definitionColumnCollation(segment) ?? 'BINARY',
-    notNull,
-    default: defaultSql,
-    hidden,
-  }
-}
-
-function definitionPrimaryKey(
-  segment: readonly DefinitionToken[],
-  index: number,
-  column: string | null,
-  collations: ReadonlyMap<string, string>,
-): NonNullable<NativeConstraintEvidence['primaryKey']> {
-  const terms =
-    column === null
-      ? definitionIndexTerms(segment, index + 2, collations)
-      : [
-          {
-            name: column,
-            coll: collations.get(asciiFoldSqliteIdentifier(column)) ?? 'BINARY',
-            desc: definitionWord(segment[index + 2], 'DESC'),
-          },
-        ]
-
-  const columns = terms.map((term) => term.name)
-  return {
-    columns,
-    terms,
-    rowidAlias:
-      column === null
-        ? columns.length === 1
-        : !definitionWord(segment[index + 2], 'DESC'),
-  }
-}
-
-function definitionUnique(
-  segment: readonly DefinitionToken[],
-  index: number,
-  column: string | null,
-  collations: ReadonlyMap<string, string>,
-): NativeIndexTerm[] {
-  if (column === null) return definitionIndexTerms(segment, index + 1, collations)
-
-  return [
-    {
-      name: column,
-      coll: collations.get(asciiFoldSqliteIdentifier(column)) ?? 'BINARY',
-      desc: false,
-    },
-  ]
-}
-
-function definitionForeignKey(
-  segment: readonly DefinitionToken[],
-  index: number,
-): { key: NativeConstraintEvidence['foreignKeys'][number]; end: number } {
-  const source = definitionColumns(segment, index + 2)
-  const end = definitionSegments(segment, index + 2).end
-
-  if (!definitionWord(segment[end + 1], 'REFERENCES'))
-    throw new SqliteTableMetadataError(
-      'SQLite native foreign key has no REFERENCES clause',
-    )
-
-  return { key: nativeForeignKey(segment, source, end + 1), end }
-}
-
-function decodeDefinitionSegment(
-  segment: readonly DefinitionToken[],
-  collations: ReadonlyMap<string, string>,
-): NativeConstraintEvidence {
-  const result: NativeConstraintEvidence = {
-    primaryKey: null,
-    keys: [],
-    foreignKeys: [],
-  }
-
-  const { start, column } = definitionSegmentHead(segment)
-  let depth = 0
-
-  for (let index = start; index < segment.length; index++) {
-    const token = segment[index]
-
-    if (token.kind === 'symbol' && token.value === '(') depth++
-    if (token.kind === 'symbol' && token.value === ')') depth--
-    if (depth !== 0 || token.kind !== 'word') continue
-
-    if (definitionWord(token, 'PRIMARY') && definitionWord(segment[index + 1], 'KEY')) {
-      result.primaryKey = definitionPrimaryKey(segment, index, column, collations)
-      result.keys.push({ origin: 'pk', terms: result.primaryKey.terms })
-      index++
-      continue
-    }
-
-    if (definitionWord(token, 'UNIQUE')) {
-      const terms = definitionUnique(segment, index, column, collations)
-      result.keys.push({ origin: 'u', terms })
-      continue
-    }
-
-    if (definitionWord(token, 'FOREIGN') && definitionWord(segment[index + 1], 'KEY')) {
-      const foreign = definitionForeignKey(segment, index)
-      result.foreignKeys.push(foreign.key)
-      index = foreign.end + 2
-      continue
-    }
-
-    if (definitionWord(token, 'REFERENCES') && column !== null)
-      result.foreignKeys.push(nativeForeignKey(segment, [column], index))
-  }
-
-  return result
-}
-
-/** Reads STRICT and WITHOUT ROWID from the suffix after the table body. */
-function definitionTableOptions(tokens: readonly DefinitionToken[], bodyEnd: number) {
-  const suffix = tokens.slice(bodyEnd + 1)
-
-  return {
-    strict: suffix.some((token) => definitionWord(token, 'STRICT')),
-    withoutRowid: suffix.some(
-      (token, index) =>
-        definitionWord(token, 'WITHOUT') && definitionWord(suffix[index + 1], 'ROWID'),
-    ),
-  }
-}
-
-/** Reads actual CREATE TABLE facts, excluding defaults and comments as syntax. */
-function nativeDefinitionEvidence(sql: string): NativeDefinitionEvidence {
-  const tokens = definitionTokens(sql)
-  const tableKeyword = tokens.findIndex((token) => definitionWord(token, 'TABLE'))
-
-  if (tableKeyword < 0)
-    throw new SqliteTableMetadataError('SQLite native definition has no TABLE clause')
-
-  const kind = tokens
-    .slice(0, tableKeyword)
-    .some((token) => definitionWord(token, 'VIRTUAL'))
-    ? 'virtual'
-    : 'table'
-
-  if (kind === 'virtual')
-    return {
-      kind,
-      strict: false,
-      withoutRowid: false,
-      columns: [],
-      primaryKey: null,
-      keys: [],
-      foreignKeys: [],
-    }
-
-  const body = tokens.findIndex((token) => token.kind === 'symbol' && token.value === '(')
-
-  if (body < 0)
-    throw new SqliteTableMetadataError('SQLite table definition has no column list')
-
-  const definition = definitionSegments(tokens, body)
-
-  const columns = definition.segments
-    .map((segment) => definitionColumnEvidence(segment))
-    .filter((column): column is NativeColumnEvidence => column !== null)
-
-  const collations = new Map(
-    columns.map((column) => [asciiFoldSqliteIdentifier(column.name), column.collation]),
-  )
-
-  const result: NativeDefinitionEvidence = {
-    kind,
-    ...definitionTableOptions(tokens, definition.end),
-    columns,
-    primaryKey: null,
-    keys: [],
-    foreignKeys: [],
-  }
-
-  for (const segment of definition.segments) {
-    const part = decodeDefinitionSegment(segment, collations)
-
-    if (part.primaryKey && result.primaryKey)
-      throw new SqliteTableMetadataError(
-        'SQLite native definition has multiple primary keys',
-      )
-
-    result.primaryKey ??= part.primaryKey
-    result.keys.push(...part.keys)
-    result.foreignKeys.push(...part.foreignKeys)
-  }
-
-  return result
 }
 
 /**
@@ -1645,45 +1035,6 @@ function createPrimaryKey(
   return { primaryKey, managed: pkSimple }
 }
 
-/** Recognizes one ascending column term whose effective native collation is BINARY. */
-function definitionIndexTermIsSimple(
-  term: readonly DefinitionToken[],
-  columnCollations: ReadonlyMap<string, string>,
-): boolean {
-  if (term.length === 0) return false
-
-  const head = term[0]
-
-  if (head.kind !== 'identifier' && head.kind !== 'word' && head.kind !== 'string')
-    return false
-
-  if (
-    head.kind === 'word' &&
-    !/^[A-Za-z_$\u0080-\uFFFF][A-Za-z0-9_$\u0080-\uFFFF]*$/.test(head.value)
-  )
-    return false
-
-  const nativeCollation = columnCollations.get(asciiFoldSqliteIdentifier(head.value))
-
-  if (nativeCollation === undefined) return false
-
-  let collation = nativeCollation
-
-  for (let index = 1; index < term.length; index++) {
-    if (definitionWord(term[index], 'ASC')) continue
-
-    if (definitionWord(term[index], 'COLLATE')) {
-      collation = definitionIdentifier(term[index + 1])
-      index++
-      continue
-    }
-
-    return false
-  }
-
-  return asciiFoldSqliteIdentifier(collation) === 'binary'
-}
-
 /** Cross-checks user-index simplicity and partiality against CREATE INDEX SQL. */
 function verifyNativeIndexSemantics(
   index: IndexListRow,
@@ -1691,29 +1042,14 @@ function verifyNativeIndexSemantics(
   observedSimple: boolean,
   columnCollations: ReadonlyMap<string, string>,
 ): void {
-  const tokens = definitionTokens(sql)
-  const on = tokens.findIndex((token) => definitionWord(token, 'ON'))
-  const open = tokens.findIndex(
-    (token, position) => position > on && token.kind === 'symbol' && token.value === '(',
-  )
+  const definition = parseSqliteIndexDefinition(sql, index.name)
 
-  if (on < 0 || open < 0)
-    throw new SqliteTableMetadataError(
-      `SQLite user index ${JSON.stringify(index.name)} has malformed native definition`,
-    )
-
-  const terms = definitionSegments(tokens, open)
-  const end = terms.end
-  const partial = tokens.slice(end + 1).some((token) => definitionWord(token, 'WHERE'))
-
-  if (partial !== (index.partial === 1))
+  if (definition.partial !== (index.partial === 1))
     throw new SqliteTableMetadataError(
       `SQLite user index ${JSON.stringify(index.name)} has inconsistent native partial-index evidence`,
     )
 
-  const simple =
-    !partial &&
-    terms.segments.every((term) => definitionIndexTermIsSimple(term, columnCollations))
+  const simple = !definition.partial && definition.hasSimpleTerms(columnCollations)
 
   if (simple !== observedSimple)
     throw new SqliteTableMetadataError(
@@ -2050,17 +1386,6 @@ function nativeTypeMatches(type: string, observed: string): boolean {
   return new RegExp(pattern + '$').test(asciiFoldSqliteIdentifier(observed))
 }
 
-/** Ignores insignificant whitespace and comments in equivalent SQLite defaults. */
-function nativeDefaultSignature(sql: string): string {
-  return definitionTokens(normalizeSqliteDefaultExpression(sql))
-    .map((token) =>
-      token.kind === 'word' || token.kind === 'identifier'
-        ? `${token.kind}:${asciiFoldSqliteIdentifier(token.value)}`
-        : `${token.kind}:${token.value}`,
-    )
-    .join('\0')
-}
-
 /** Cross-checks table_xinfo column facts against native column clauses. */
 function verifyNativeColumns(
   row: TableRow,
@@ -2102,10 +1427,10 @@ function verifyNativeColumns(
       )
 
     const nativeDefault =
-      column.default === null ? null : nativeDefaultSignature(column.default)
+      column.default === null ? null : getSqliteDefaultSignature(column.default)
 
     const observedDefault =
-      observed.dflt_value === null ? null : nativeDefaultSignature(observed.dflt_value)
+      observed.dflt_value === null ? null : getSqliteDefaultSignature(observed.dflt_value)
 
     if (nativeDefault !== observedDefault)
       throw new SqliteTableMetadataError(
@@ -2528,7 +1853,7 @@ function memoizedNativeProof(): NativeProof {
     let decision = cache.get(sql)
 
     if (!decision) {
-      decision = rememberMetadataDecision(() => nativeDefinitionEvidence(sql))
+      decision = rememberMetadataDecision(() => parseSqliteTableDefinition(sql))
       cache.set(sql, decision)
     }
 
@@ -2849,98 +2174,6 @@ function decodeTableIndexes(input: SqliteIndexDecoding) {
   return { uniqueConstraints, catalogIndexes, managed }
 }
 
-/**
- * Accumulates unquoted token characters for SQLite table-clause scanning.
- *
- * @returns Token accumulation controls that distinguish quoted text from SQL syntax.
- */
-function createSqlTokenCollector() {
-  let token = ''
-  const tokens: string[] = []
-  return {
-    tokens,
-    /** Adds one character to the current unquoted SQL token. */
-    append(character: string) {
-      token += character
-    },
-    /** Finishes the current SQL token without adding empty tokens. */
-    flush() {
-      if (token.length > 0) tokens.push(token.toUpperCase())
-
-      token = ''
-    },
-  }
-}
-
-/**
- * Collects unquoted SQL tokens while skipping quoted text and comments.
- *
- * @param sql - Native SQL text being scanned, compiled, or observed.
- *
- * @returns SQL tokens used to classify native clauses without interpreting quoted text as
- *   syntax.
- */
-function tokenizeSqliteSql(sql: string) {
-  let index = 0
-  const collector = createSqlTokenCollector()
-
-  while (index < sql.length) {
-    const character = sql[index]
-    const blockCommentEnd =
-      character === '/' && sql[index + 1] === '*' ? sql.indexOf('*/', index + 2) : null
-
-    if (blockCommentEnd === -1) {
-      throw new SqliteTableMetadataError(
-        'Malformed SQLite schema SQL: unterminated block comment',
-      )
-    }
-
-    if (character === '-' && sql[index + 1] === '-') {
-      const end = sql.indexOf('\n', index + 2)
-      index = end < 0 ? sql.length : end + 1
-      collector.flush()
-      continue
-    }
-
-    if (blockCommentEnd !== null) {
-      index = blockCommentEnd + 2
-      collector.flush()
-      continue
-    }
-
-    if (character === "'") {
-      collector.flush()
-      index = quotedSqlEnd(sql, index, "'", true, 'string')
-      continue
-    }
-
-    if (character === '"' || character === '`' || character === '[') {
-      collector.flush()
-      const close = character === '[' ? ']' : character
-      index = quotedSqlEnd(sql, index, close, close !== ']', 'quoted identifier')
-      continue
-    }
-
-    if (/[A-Za-z0-9_]/.test(character)) collector.append(character)
-    else collector.flush()
-
-    index++
-  }
-
-  collector.flush()
-  return collector.tokens
-}
-
-/** Tests for an unquoted SQL token outside strings and comments. */
-function hasSqlToken(sql: string, wanted: string): boolean {
-  return tokenizeSqliteSql(sql).includes(wanted)
-}
-
-/** Checks reservation-only definitions with the same native SQL scanner as table proof. */
-function containsNamedSqliteConstraint(sql: string): boolean {
-  return hasSqlToken(sql, 'CONSTRAINT')
-}
-
 /** Decodes table SQL facts and preserves unsupported clauses as opaque evidence. */
 function tableSqlEvidence(
   schema: SchemaRow | undefined,
@@ -3024,7 +2257,7 @@ function recoverRowidColumnFacts(
           nullable: present(false),
           generation: present({
             kind: 'rowidAlias',
-            autoIncrement: hasSqlToken(schema.sql ?? '', 'AUTOINCREMENT'),
+            autoIncrement: hasSqliteToken(schema.sql ?? '', 'AUTOINCREMENT'),
           }),
         }
       : column,
@@ -3278,7 +2511,7 @@ function preserveCheckConstraint(
   constraintName: CatalogNoEvidence | { readonly state: 'absent' },
   tableOpaque: OpaqueCatalogObject[],
 ): boolean {
-  if (createSql === null || !hasSqlToken(createSql, 'CHECK')) return false
+  if (createSql === null || !hasSqliteToken(createSql, 'CHECK')) return false
 
   tableOpaque.push({
     kind: 'constraint',
@@ -3512,10 +2745,8 @@ export type {
 }
 
 export {
-  SqliteTableMetadataError,
   serializeSqliteObservation,
   sortSqliteRows,
-  containsNamedSqliteConstraint,
   compareSqliteOpaque,
   proveSqliteTables,
 }
