@@ -70,7 +70,68 @@ import { MigrationError, QueryError, SchemaError } from '@/utils/error'
 const inferColumnType = (schema: AnySchema) =>
   sqliteSchema.inferColumnType(extractStorageFacts(schema))
 
-const registerSchemaCases5 = () => {
+function registerTransformedAndStructuredOutputs() {
+  it('should infer number storage for a nullable transformed output', () => {
+    expect(
+      inferColumnType(
+        pipe(
+          string(),
+          transform((value): number | null => (value === 'null' ? null : Number(value))),
+          nullable(number()),
+        ),
+      ),
+    ).toBe('REAL')
+  })
+
+  it('should reject JSON composites whose nested outputs lose identity', () => {
+    for (const schema of [
+      union([object({ at: date() }), object({ at: date() })]),
+      union([object({ id: bigint() }), object({ id: bigint() })]),
+    ]) {
+      expect(() => inferColumnType(schema)).toThrow(SchemaError)
+
+      expect(() => inferColumnType(schema)).toThrow(
+        /JSON composite output is not preserved.*paired parameter and result mappings/,
+      )
+    }
+  })
+
+  it('should infer JSON for recovered structured outputs', () => {
+    const converted = pipe(
+      object({ at: date() }),
+      object({ at: pipe(date(), toString()) }),
+    )
+
+    const projected = pipe(
+      object({ at: date(), label: string() }),
+      object({ label: string() }) as never,
+    )
+
+    expect(inferColumnType(union([converted, converted]))).toBe('JSON')
+
+    expect(inferColumnType(union([projected, projected]))).toBe('JSON')
+  })
+}
+
+function registerUnsafeJsonComposites() {
+  it('should reject unsafe nested outputs in JSON variants and intersections', () => {
+    for (const schema of [
+      variant('kind', [
+        object({ kind: literal('a'), at: date() }),
+        object({ kind: literal('b'), at: date() }),
+      ]),
+      intersect([object({ at: date() }), object({ label: string() })]),
+    ]) {
+      expect(() => inferColumnType(schema)).toThrow(SchemaError)
+
+      expect(() => inferColumnType(schema)).toThrow(
+        /JSON composite output is not preserved.*paired parameter and result mappings/,
+      )
+    }
+  })
+}
+
+function registerCompositeConstraints() {
   it('should infer compatible composite logical storage', () => {
     expect(inferColumnType(union([pipe(number(), integer()), number()]))).toBe('REAL')
 
@@ -117,7 +178,89 @@ const registerSchemaCases5 = () => {
   })
 }
 
-const registerSchemaCases9 = () => {
+function registerNestedNumericProofs() {
+  it('should preserve nested composite and enum proofs through later numeric schemas', () => {
+    expect(
+      inferColumnType(
+        pipe(
+          union([
+            union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
+            union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
+          ]),
+          number(),
+          integer(),
+        ),
+      ),
+    ).toBe('INTEGER')
+
+    expect(
+      inferColumnType(
+        pipe(
+          enumSchema({ large: 2147483648, small: 5 } as Record<string, number>),
+          number(),
+          integer(),
+          maxValue(10),
+        ),
+      ),
+    ).toBe('INTEGER')
+  })
+
+  it('should drop bigint composite choices excluded by a later bound', () => {
+    expect(
+      inferColumnType(
+        pipe(
+          union([literal<bigint>(2n ** 64n), literal<bigint>(5n)]),
+          bigint(),
+          maxValue(10n),
+        ),
+      ),
+    ).toBe('BIGINT')
+
+    expect(
+      inferColumnType(
+        pipe(
+          union([literal<bigint>(2n ** 64n), literal<bigint>(5n)]),
+          pipe(bigint(), maxValue(10n)),
+        ),
+      ),
+    ).toBe('BIGINT')
+  })
+}
+
+function registerNumericChoiceBounds() {
+  it('should retain finite numeric proofs and apply later choice narrowing', () => {
+    expect(
+      inferColumnType(pipe(picklist([2147483648] as number[]), number(), integer())),
+    ).toBe('INTEGER')
+
+    expect(
+      inferColumnType(
+        pipe(
+          picklist([Number.MAX_SAFE_INTEGER + 1, 5] as number[]),
+          number(),
+          safeInteger(),
+        ),
+      ),
+    ).toBe('INTEGER')
+
+    expect(
+      inferColumnType(
+        pipe(picklist([2147483648, 5] as number[]), number(), integer(), maxValue(10)),
+      ),
+    ).toBe('INTEGER')
+
+    expect(
+      inferColumnType(
+        pipe(
+          picklist([2147483648, 5] as number[]),
+          union([number(), number()]),
+          integer(),
+          maxValue(10),
+        ),
+      ),
+    ).toBe('INTEGER')
+  })
+
   it('should retain BIGINT for bounded and unbounded bigint composites', () => {
     for (const schema of [
       union([bigint(), bigint()]),
@@ -129,9 +272,7 @@ const registerSchemaCases9 = () => {
     ])
       expect(inferColumnType(schema)).toBe('BIGINT')
   })
-}
 
-const registerSchemaCases10 = () => {
   it('should use outer integer bounds for numeric composite storage', () => {
     expect(
       inferColumnType(
@@ -141,7 +282,7 @@ const registerSchemaCases10 = () => {
   })
 }
 
-const registerSchemaCases11 = () => {
+function registerCompositeOutputsAndTemporalTypes() {
   it('should infer JSON variants and object intersections', () => {
     const schema = variant('kind', [
       object({ kind: literal('a'), value: string() }),
@@ -180,9 +321,7 @@ const registerSchemaCases11 = () => {
       ),
     ).toBe('INTEGER')
   })
-}
 
-const registerSchemaCases12 = () => {
   it.each([
     isoDate(),
     isoTime(),
@@ -197,7 +336,7 @@ const registerSchemaCases12 = () => {
   })
 }
 
-const registerSchemaCases13 = () => {
+function registerLogicalTypesAndChoices() {
   it('should infer distinct logical declared types while comparing their affinities stably', () => {
     expect(inferColumnType(string())).toBe('TEXT')
 
@@ -255,9 +394,31 @@ const registerSchemaCases13 = () => {
       )
     }
   })
+
+  it('should recover choice inference from a later supported schema', () => {
+    expect(inferColumnType(pipe(string(), transform(Number), picklist([1, 2])))).toBe(
+      'INTEGER',
+    )
+  })
 }
 
-const registerSchemaCases16 = () => {
+function registerTransformedAndNumericChoices() {
+  it('should infer physical types from supported transformed outputs', () => {
+    expect(inferColumnType(pipe(string(), toBoolean()))).toBe('BOOLEAN')
+
+    expect(inferColumnType(pipe(string(), parseBoolean()))).toBe('BOOLEAN')
+
+    expect(inferColumnType(pipe(string(), toDate()))).toBe('DATETIME')
+
+    expect(inferColumnType(pipe(number(), toString()))).toBe('TEXT')
+
+    expect(
+      inferColumnType(pipe(string(), parseJson(), object({ value: number() }))),
+    ).toBe('JSON')
+
+    expect(() => inferColumnType(pipe(string(), parseJson()))).toThrow(/physicalType/)
+  })
+
   it.each([
     ['optional', optional(picklist([1, 2]))],
     ['exactOptional', exactOptional(picklist([1, 2]))],
@@ -271,9 +432,7 @@ const registerSchemaCases16 = () => {
   ])('should infer numeric choice storage through %s wrappers', (_name, schema) => {
     expect(inferColumnType(schema)).toBe('INTEGER')
   })
-}
 
-const registerSchemaCases17 = () => {
   it.each([
     ['NaN', picklist([0, Number.NaN])],
     ['positive infinity', picklist([0, Number.POSITIVE_INFINITY])],
@@ -299,7 +458,7 @@ const registerSchemaCases17 = () => {
   })
 }
 
-const registerSchemaCases18 = () => {
+function registerLiteralBounds() {
   it('should accept signed 64-bit bigint boundaries and reject their invalid neighbors', () => {
     const min = -9223372036854775808n
     const max = 9223372036854775807n
@@ -310,9 +469,7 @@ const registerSchemaCases18 = () => {
 
     expect(() => inferColumnType(picklist([0n, max + 1n]))).toThrow(SchemaError)
   })
-}
 
-const registerSchemaCases19 = () => {
   it('should accept finite safe number literals and reject non-finite values consistently', () => {
     expect(inferColumnType(literal(Number.MIN_SAFE_INTEGER))).toBe('INTEGER')
 
@@ -322,7 +479,7 @@ const registerSchemaCases19 = () => {
   })
 }
 
-const registerSchemaCases20 = () => {
+function registerTextFormatValidation() {
   it.each([uuid(), ip(), ipv4(), ipv6(), mac48(), mac(), mac64(), decimal()])(
     'should keep $type format validation on TEXT storage',
     (format) => {
@@ -343,6 +500,7 @@ const registerSchemaCases20 = () => {
   )
 
   const nativeTargets = [uuid(), ip(), mac48(), mac64(), decimal()] as const
+
   const conflicts = nativeTargets.flatMap((first, index) =>
     nativeTargets.slice(index + 1).map((second) => ({ first, second })),
   )
@@ -358,270 +516,27 @@ const registerSchemaCases20 = () => {
   )
 }
 
-function registerSchemaGroup1() {
-  it('should infer number storage for a nullable transformed output', () => {
-    expect(
-      inferColumnType(
-        pipe(
-          string(),
-          transform((value): number | null => (value === 'null' ? null : Number(value))),
-          nullable(number()),
-        ),
-      ),
-    ).toBe('REAL')
-  })
-}
-
-function registerSchemaGroup2() {
-  it('should reject JSON composites whose nested outputs lose identity', () => {
-    for (const schema of [
-      union([object({ at: date() }), object({ at: date() })]),
-      union([object({ id: bigint() }), object({ id: bigint() })]),
-    ]) {
-      expect(() => inferColumnType(schema)).toThrow(SchemaError)
-
-      expect(() => inferColumnType(schema)).toThrow(
-        /JSON composite output is not preserved.*paired parameter and result mappings/,
-      )
-    }
-  })
-}
-
-function registerSchemaGroup3() {
-  it('should infer JSON for recovered structured outputs', () => {
-    const converted = pipe(
-      object({ at: date() }),
-      object({ at: pipe(date(), toString()) }),
-    )
-
-    const projected = pipe(
-      object({ at: date(), label: string() }),
-      object({ label: string() }) as never,
-    )
-
-    expect(inferColumnType(union([converted, converted]))).toBe('JSON')
-
-    expect(inferColumnType(union([projected, projected]))).toBe('JSON')
-  })
-}
-
-function registerSchemaGroup4() {
-  it('should reject unsafe nested outputs in JSON variants and intersections', () => {
-    for (const schema of [
-      variant('kind', [
-        object({ kind: literal('a'), at: date() }),
-        object({ kind: literal('b'), at: date() }),
-      ]),
-      intersect([object({ at: date() }), object({ label: string() })]),
-    ]) {
-      expect(() => inferColumnType(schema)).toThrow(SchemaError)
-
-      expect(() => inferColumnType(schema)).toThrow(
-        /JSON composite output is not preserved.*paired parameter and result mappings/,
-      )
-    }
-  })
-}
-
-function registerSchemaGroup5() {
-  describe('SQLite schema', () => {
-    registerSchemaCases5()
-  })
-}
-
-function registerSchemaGroup6() {
-  it('should preserve nested composite and enum proofs through later numeric schemas', () => {
-    expect(
-      inferColumnType(
-        pipe(
-          union([
-            union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
-            union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
-          ]),
-          number(),
-          integer(),
-        ),
-      ),
-    ).toBe('INTEGER')
-
-    expect(
-      inferColumnType(
-        pipe(
-          enumSchema({ large: 2147483648, small: 5 } as Record<string, number>),
-          number(),
-          integer(),
-          maxValue(10),
-        ),
-      ),
-    ).toBe('INTEGER')
-  })
-}
-
-function registerSchemaGroup7() {
-  it('should drop bigint composite choices excluded by a later bound', () => {
-    expect(
-      inferColumnType(
-        pipe(
-          union([literal<bigint>(2n ** 64n), literal<bigint>(5n)]),
-          bigint(),
-          maxValue(10n),
-        ),
-      ),
-    ).toBe('BIGINT')
-
-    expect(
-      inferColumnType(
-        pipe(
-          union([literal<bigint>(2n ** 64n), literal<bigint>(5n)]),
-          pipe(bigint(), maxValue(10n)),
-        ),
-      ),
-    ).toBe('BIGINT')
-  })
-}
-
-function registerSchemaGroup8() {
-  it('should retain finite numeric proofs and apply later choice narrowing', () => {
-    expect(
-      inferColumnType(pipe(picklist([2147483648] as number[]), number(), integer())),
-    ).toBe('INTEGER')
-
-    expect(
-      inferColumnType(
-        pipe(
-          picklist([Number.MAX_SAFE_INTEGER + 1, 5] as number[]),
-          number(),
-          safeInteger(),
-        ),
-      ),
-    ).toBe('INTEGER')
-
-    expect(
-      inferColumnType(
-        pipe(picklist([2147483648, 5] as number[]), number(), integer(), maxValue(10)),
-      ),
-    ).toBe('INTEGER')
-
-    expect(
-      inferColumnType(
-        pipe(
-          picklist([2147483648, 5] as number[]),
-          union([number(), number()]),
-          integer(),
-          maxValue(10),
-        ),
-      ),
-    ).toBe('INTEGER')
-  })
-}
-
-function registerSchemaGroup9() {
-  describe('SQLite bigint composite schema', () => {
-    registerSchemaCases9()
-  })
-}
-
-function registerSchemaGroup10() {
-  describe('SQLite schema', () => {
-    registerSchemaCases10()
-  })
-}
-
-function registerSchemaGroup11() {
-  describe('SQLite schema', () => {
-    registerSchemaCases11()
-  })
-}
-
-function registerSchemaGroup12() {
-  describe('SQLite schema', () => {
-    registerSchemaCases12()
-  })
-}
-
-function registerSchemaGroup13() {
-  describe('SQLite schema', () => {
-    registerSchemaCases13()
-  })
-}
-
-function registerSchemaGroup14() {
-  it('should recover choice inference from a later supported schema', () => {
-    expect(inferColumnType(pipe(string(), transform(Number), picklist([1, 2])))).toBe(
-      'INTEGER',
-    )
-  })
-}
-
-function registerSchemaGroup15() {
-  it('should infer physical types from supported transformed outputs', () => {
-    expect(inferColumnType(pipe(string(), toBoolean()))).toBe('BOOLEAN')
-
-    expect(inferColumnType(pipe(string(), parseBoolean()))).toBe('BOOLEAN')
-
-    expect(inferColumnType(pipe(string(), toDate()))).toBe('DATETIME')
-
-    expect(inferColumnType(pipe(number(), toString()))).toBe('TEXT')
-
-    expect(
-      inferColumnType(pipe(string(), parseJson(), object({ value: number() }))),
-    ).toBe('JSON')
-
-    expect(() => inferColumnType(pipe(string(), parseJson()))).toThrow(/physicalType/)
-  })
-}
-
-function registerSchemaGroup16() {
-  describe('SQLite schema', () => {
-    registerSchemaCases16()
-  })
-}
-
-function registerSchemaGroup17() {
-  describe('SQLite schema', () => {
-    registerSchemaCases17()
-  })
-}
-
-function registerSchemaGroup18() {
-  describe('SQLite schema', () => {
-    registerSchemaCases18()
-  })
-}
-
-function registerSchemaGroup19() {
-  describe('SQLite schema', () => {
-    registerSchemaCases19()
-  })
-}
-
-function registerSchemaGroup20() {
-  describe('SQLite schema', () => {
-    registerSchemaCases20()
-  })
-}
-
 describe('SQLite schema', () => {
-  registerSchemaGroup1()
-  registerSchemaGroup2()
-  registerSchemaGroup3()
-  registerSchemaGroup4()
-  registerSchemaGroup5()
-  registerSchemaGroup6()
-  registerSchemaGroup7()
-  registerSchemaGroup8()
-  registerSchemaGroup9()
-  registerSchemaGroup10()
-  registerSchemaGroup11()
-  registerSchemaGroup12()
-  registerSchemaGroup13()
-  registerSchemaGroup14()
-  registerSchemaGroup15()
-  registerSchemaGroup16()
-  registerSchemaGroup17()
-  registerSchemaGroup18()
-  registerSchemaGroup19()
-  registerSchemaGroup20()
+  describe('transformed outputs and JSON composites', () => {
+    registerTransformedAndStructuredOutputs()
+    registerUnsafeJsonComposites()
+    registerCompositeConstraints()
+  })
+
+  describe('numeric composite storage', () => {
+    registerNestedNumericProofs()
+    registerNumericChoiceBounds()
+  })
+
+  registerCompositeOutputsAndTemporalTypes()
+
+  describe('logical types, choices and literals', () => {
+    registerLogicalTypesAndChoices()
+    registerTransformedAndNumericChoices()
+    registerLiteralBounds()
+  })
+
+  registerTextFormatValidation()
 })
 
 function facts(overrides: Partial<StorageFacts>): StorageFacts {

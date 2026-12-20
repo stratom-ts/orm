@@ -41,7 +41,7 @@ async function assertStatelessSqlAvoidsCleanup(
   }
 }
 
-const registerSqlClassificationCases1 = () => {
+function registerStatefulSql() {
   it('should lexically classify stateful SQL without matching inert quoted text', async () => {
     const connector = createPostgresNativeConnector()
     const provider = createDb0PostgresOperationSessionProvider(connector)
@@ -92,7 +92,7 @@ const registerSqlClassificationCases1 = () => {
   })
 }
 
-const registerSqlClassificationCases2 = () => {
+function registerParameterRewriting() {
   it('should rewrite only executable PostgreSQL parameters in the test adapter', async () => {
     const prepared: string[] = []
     const binds: unknown[][] = []
@@ -139,7 +139,7 @@ const registerSqlClassificationCases2 = () => {
   })
 }
 
-const registerSqlClassificationCases3 = () => {
+function registerStringLiteralsAndResultQueries() {
   it('should distinguish standard strings from PostgreSQL escape strings', () => {
     const standard = scanPostgresSql(String.raw`select 'a\' || $1`)
     const escaped = scanPostgresSql(String.raw`select E'a\'' || $1`)
@@ -149,9 +149,7 @@ const registerSqlClassificationCases3 = () => {
     expect(escaped.malformed).toBe(false)
     expect(escaped.parameters.map((parameter) => parameter.index)).toEqual([0])
   })
-}
 
-const registerSqlClassificationCases4 = () => {
   it('should use row execution for commented and parenthesized result queries', async () => {
     let allCalls = 0
     let runCalls = 0
@@ -195,33 +193,8 @@ const registerSqlClassificationCases4 = () => {
   })
 }
 
-function registerSqlClassificationGroup1() {
-  describe('PostgreSQL SQL classification', () => {
-    registerSqlClassificationCases1()
-  })
-}
-
-function registerSqlClassificationGroup2() {
-  describe('PostgreSQL SQL classification', () => {
-    registerSqlClassificationCases2()
-  })
-}
-
-function registerSqlClassificationGroup3() {
-  describe('PostgreSQL SQL classification', () => {
-    registerSqlClassificationCases3()
-  })
-}
-
-function registerSqlClassificationGroup4() {
-  describe('PostgreSQL SQL classification', () => {
-    registerSqlClassificationCases4()
-  })
-}
-
 describe('PostgreSQL sql classification', () => {
-  registerSqlClassificationGroup1()
-  registerSqlClassificationGroup2()
-  registerSqlClassificationGroup3()
-  registerSqlClassificationGroup4()
+  registerStatefulSql()
+  registerParameterRewriting()
+  registerStringLiteralsAndResultQueries()
 })

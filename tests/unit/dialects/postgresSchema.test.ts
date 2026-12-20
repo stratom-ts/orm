@@ -203,7 +203,108 @@ function registerStorageFactMapping() {
   })
 }
 
-const registerSchemaCases6 = () => {
+function registerNullableTransformedOutputs() {
+  it('should infer number storage for a nullable transformed output', () => {
+    expect(
+      inferColumnType(
+        pipe(
+          string(),
+          transform((value): number | null => (value === 'null' ? null : Number(value))),
+          nullable(number()),
+        ),
+      ),
+    ).toBe('double precision')
+  })
+}
+
+function registerBigintWidthProofs() {
+  it('should retain bigint width from finite and composite proofs through later numeric schemas', () => {
+    const schemas = [
+      pipe(
+        union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
+        number(),
+        integer(),
+      ),
+      pipe(literal<number>(2147483648), number(), integer()),
+      pipe(picklist([2147483648] as number[]), number(), integer()),
+      pipe(picklist([2147483648, 5] as number[]), number(), integer(), maxValue(10)),
+      pipe(
+        union([literal<number>(2147483648), literal<number>(5)]),
+        number(),
+        integer(),
+        maxValue(10),
+      ),
+      pipe(
+        picklist([2147483648, 5] as number[]),
+        union([number(), number()]),
+        integer(),
+        maxValue(10),
+      ),
+      pipe(
+        enumSchema({ large: 2147483648, small: 5 } as Record<string, number>),
+        number(),
+        integer(),
+        maxValue(10),
+      ),
+    ]
+
+    expect(schemas.slice(0, 3).map((schema) => inferColumnType(schema))).toEqual([
+      'bigint',
+      'bigint',
+      'bigint',
+    ])
+
+    expect(schemas.slice(3).map((schema) => inferColumnType(schema))).toEqual([
+      'smallint',
+      'integer',
+      'smallint',
+      'smallint',
+    ])
+  })
+}
+
+function registerNestedNumericBounds() {
+  it('should narrow finite bigint branches with later numeric bounds', () => {
+    const branches = [literal<bigint>(2n ** 64n), literal<bigint>(5n)]
+    const bounded = pipe(union(branches), bigint(), maxValue(10n))
+    const nestedBounded = pipe(union(branches), pipe(bigint(), maxValue(10n)))
+
+    expect([bounded, nestedBounded].map((schema) => inferColumnType(schema))).toEqual([
+      'bigint',
+      'bigint',
+    ])
+  })
+
+  it('should retain nested safe-integer branch proofs through later numeric schemas', () => {
+    const schema = pipe(
+      union([
+        union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
+        union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
+      ]),
+      number(),
+      integer(),
+    )
+
+    expect(inferColumnType(schema)).toBe('bigint')
+  })
+}
+
+function registerStructuredAndCompositeOutputs() {
+  it('should infer jsonb for recovered structured outputs', () => {
+    const converted = pipe(
+      object({ at: date() }),
+      object({ at: pipe(date(), toString()) }),
+    )
+
+    const projected = pipe(
+      object({ at: date(), label: string() }),
+      object({ label: string() }) as never,
+    )
+
+    expect(inferColumnType(union([converted, converted]))).toBe('jsonb')
+    expect(inferColumnType(union([projected, projected]))).toBe('jsonb')
+  })
+
   it('should widen compatible composite storage and retain nullability independently', () => {
     expect(
       inferColumnType(
@@ -232,7 +333,7 @@ const registerSchemaCases6 = () => {
   })
 }
 
-const registerSchemaCases7 = () => {
+function registerNumericWidening() {
   it('should widen safe numeric branches without losing precision', () => {
     expect(inferColumnType(union([pipe(number(), safeInteger()), number()]))).toBe(
       'double precision',
@@ -276,7 +377,7 @@ const registerSchemaCases7 = () => {
   })
 }
 
-const registerSchemaCases8 = () => {
+function registerBigintBranchBounds() {
   it('should apply outer bigint bounds through compatible nested branches', () => {
     const min = -(2n ** 63n)
     const max = 2n ** 63n - 1n
@@ -310,9 +411,7 @@ const registerSchemaCases8 = () => {
       expect(safeParse(schema, max)).toMatchObject({ success: true, output: max })
     }
   })
-}
 
-const registerSchemaCases9 = () => {
   it('should retain numeric when effective bigint branch bounds do not prove int64 storage', () => {
     const min = -(2n ** 63n)
     const max = 2n ** 63n - 1n
@@ -329,7 +428,7 @@ const registerSchemaCases9 = () => {
   })
 }
 
-const registerSchemaCases10 = () => {
+function registerIncompatibleBigintBranches() {
   it('should reject incompatible or unresolved composite output despite outer bigint bounds', () => {
     const schemas = [
       pipe(union([bigint(), number()]), minValue(0n), maxValue(100n)),
@@ -345,7 +444,7 @@ const registerSchemaCases10 = () => {
   })
 }
 
-const registerSchemaCases11 = () => {
+function registerNumericBranchConstraints() {
   it('should apply outer numeric constraints to compatible branches', () => {
     expect(
       inferColumnType(
@@ -389,7 +488,7 @@ const registerSchemaCases11 = () => {
   })
 }
 
-const registerSchemaCases12 = () => {
+function registerJsonAndOutputIdentity() {
   it('should infer JSON variants and object intersections', () => {
     const schema = variant('kind', [
       object({ kind: literal('a'), value: string() }),
@@ -450,7 +549,7 @@ const registerSchemaCases12 = () => {
   })
 }
 
-const registerSchemaCases13 = () => {
+function registerWrappedAndTransformedTypes() {
   it.each([
     [isoDate(), 'date'],
     [isoTime(), 'time'],
@@ -501,7 +600,7 @@ const registerSchemaCases13 = () => {
   })
 }
 
-const registerSchemaCases14 = () => {
+function registerUuidStorage() {
   it('should infer UUID through wrappers and nested pipes before length storage', () => {
     const schemas = [
       pipe(string(), uuid()),
@@ -539,7 +638,7 @@ const registerSchemaCases14 = () => {
   })
 }
 
-const registerSchemaCases15 = () => {
+function registerStringLengths() {
   it('should return text for string schema without constraints', () => {
     expect(inferColumnType(string())).toBe('text')
   })
@@ -575,7 +674,7 @@ const registerSchemaCases15 = () => {
   })
 }
 
-const registerSchemaCases16 = () => {
+function registerNumericRanges() {
   it('should return double precision for a plain number (JS numbers are doubles)', () => {
     expect(inferColumnType(number())).toBe('double precision')
   })
@@ -618,7 +717,7 @@ const registerSchemaCases16 = () => {
   })
 }
 
-const registerSchemaCases17 = () => {
+function registerLiteralTypes() {
   it('should return text for string literal', () => {
     expect(inferColumnType(literal('active'))).toBe('text')
   })
@@ -636,7 +735,7 @@ const registerSchemaCases17 = () => {
   })
 }
 
-const registerSchemaCases18 = () => {
+function registerChoiceFamilies() {
   it('should infer homogeneous choice families from their output values', () => {
     expect(inferColumnType(enumSchema({ first: 'first', second: 'second' }))).toBe('text')
 
@@ -681,7 +780,7 @@ const registerSchemaCases18 = () => {
   })
 }
 
-const registerSchemaCases19 = () => {
+function registerChoiceValidation() {
   it.each([
     ['NaN', picklist([0, Number.NaN])],
     ['positive infinity', picklist([0, Number.POSITIVE_INFINITY])],
@@ -739,7 +838,7 @@ const registerSchemaCases19 = () => {
   })
 }
 
-const registerSchemaCases20 = () => {
+function registerScalarAndStructuredTypes() {
   it('should return timestamptz for date schema', () => {
     expect(inferColumnType(date())).toBe('timestamptz')
   })
@@ -785,7 +884,7 @@ const registerSchemaCases20 = () => {
   })
 }
 
-const registerSchemaCases21 = () => {
+function registerNativeFormatsAndRepeatedSchemas() {
   const formats = [
     [uuid(), 'uuid'],
     [ip(), 'inet'],
@@ -842,8 +941,9 @@ const registerSchemaCases21 = () => {
   })
 }
 
-const registerSchemaCases22 = () => {
+function registerFormatConflictsAndNormalization() {
   const nativeTargets = [uuid(), ip(), mac48(), mac64(), decimal()] as const
+
   const conflicts = nativeTargets.flatMap((first, index) =>
     nativeTargets.slice(index + 1).map((second) => ({ first, second })),
   )
@@ -900,237 +1000,43 @@ const registerSchemaCases22 = () => {
   })
 }
 
-function registerSchemaGroup1() {
-  it('should infer number storage for a nullable transformed output', () => {
-    expect(
-      inferColumnType(
-        pipe(
-          string(),
-          transform((value): number | null => (value === 'null' ? null : Number(value))),
-          nullable(number()),
-        ),
-      ),
-    ).toBe('double precision')
-  })
-}
-
-function registerSchemaGroup2() {
-  it('should retain bigint width from finite and composite proofs through later numeric schemas', () => {
-    const schemas = [
-      pipe(
-        union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
-        number(),
-        integer(),
-      ),
-      pipe(literal<number>(2147483648), number(), integer()),
-      pipe(picklist([2147483648] as number[]), number(), integer()),
-      pipe(picklist([2147483648, 5] as number[]), number(), integer(), maxValue(10)),
-      pipe(
-        union([literal<number>(2147483648), literal<number>(5)]),
-        number(),
-        integer(),
-        maxValue(10),
-      ),
-      pipe(
-        picklist([2147483648, 5] as number[]),
-        union([number(), number()]),
-        integer(),
-        maxValue(10),
-      ),
-      pipe(
-        enumSchema({ large: 2147483648, small: 5 } as Record<string, number>),
-        number(),
-        integer(),
-        maxValue(10),
-      ),
-    ]
-
-    expect(schemas.slice(0, 3).map((schema) => inferColumnType(schema))).toEqual([
-      'bigint',
-      'bigint',
-      'bigint',
-    ])
-
-    expect(schemas.slice(3).map((schema) => inferColumnType(schema))).toEqual([
-      'smallint',
-      'integer',
-      'smallint',
-      'smallint',
-    ])
-  })
-}
-
-function registerSchemaGroup3() {
-  it('should narrow finite bigint branches with later numeric bounds', () => {
-    const branches = [literal<bigint>(2n ** 64n), literal<bigint>(5n)]
-    const bounded = pipe(union(branches), bigint(), maxValue(10n))
-    const nestedBounded = pipe(union(branches), pipe(bigint(), maxValue(10n)))
-
-    expect([bounded, nestedBounded].map((schema) => inferColumnType(schema))).toEqual([
-      'bigint',
-      'bigint',
-    ])
-  })
-}
-
-function registerSchemaGroup4() {
-  it('should retain nested safe-integer branch proofs through later numeric schemas', () => {
-    const schema = pipe(
-      union([
-        union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
-        union([pipe(number(), safeInteger()), pipe(number(), safeInteger())]),
-      ]),
-      number(),
-      integer(),
-    )
-
-    expect(inferColumnType(schema)).toBe('bigint')
-  })
-}
-
-function registerSchemaGroup5() {
-  it('should infer jsonb for recovered structured outputs', () => {
-    const converted = pipe(
-      object({ at: date() }),
-      object({ at: pipe(date(), toString()) }),
-    )
-
-    const projected = pipe(
-      object({ at: date(), label: string() }),
-      object({ label: string() }) as never,
-    )
-
-    expect(inferColumnType(union([converted, converted]))).toBe('jsonb')
-    expect(inferColumnType(union([projected, projected]))).toBe('jsonb')
-  })
-}
-
-function registerSchemaGroup6() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases6()
-  })
-}
-
-function registerSchemaGroup7() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases7()
-  })
-}
-
-function registerSchemaGroup8() {
-  describe('PostgreSQL bigint composite schema', () => {
-    registerSchemaCases8()
-  })
-}
-
-function registerSchemaGroup9() {
-  describe('PostgreSQL bigint composite schema', () => {
-    registerSchemaCases9()
-  })
-}
-
-function registerSchemaGroup10() {
-  describe('PostgreSQL bigint composite schema', () => {
-    registerSchemaCases10()
-  })
-}
-
-function registerSchemaGroup11() {
-  describe('PostgreSQL numeric composite schema', () => {
-    registerSchemaCases11()
-  })
-}
-
-function registerSchemaGroup12() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases12()
-  })
-}
-
-function registerSchemaGroup13() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases13()
-  })
-}
-
-function registerSchemaGroup14() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases14()
-  })
-}
-
-function registerSchemaGroup15() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases15()
-  })
-}
-
-function registerSchemaGroup16() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases16()
-  })
-}
-
-function registerSchemaGroup17() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases17()
-  })
-}
-
-function registerSchemaGroup18() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases18()
-  })
-}
-
-function registerSchemaGroup19() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases19()
-  })
-}
-
-function registerSchemaGroup20() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases20()
-  })
-}
-
-function registerSchemaGroup21() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases21()
-  })
-}
-
-function registerSchemaGroup22() {
-  describe('PostgreSQL schema', () => {
-    registerSchemaCases22()
-  })
-}
-
 describe('PostgreSQL schema', () => {
   registerFiniteFactInference()
   registerCompositeFactInference()
   registerStorageFactMapping()
-  registerSchemaGroup1()
-  registerSchemaGroup2()
-  registerSchemaGroup3()
-  registerSchemaGroup4()
-  registerSchemaGroup5()
-  registerSchemaGroup6()
-  registerSchemaGroup7()
-  registerSchemaGroup8()
-  registerSchemaGroup9()
-  registerSchemaGroup10()
-  registerSchemaGroup11()
-  registerSchemaGroup12()
-  registerSchemaGroup13()
-  registerSchemaGroup14()
-  registerSchemaGroup15()
-  registerSchemaGroup16()
-  registerSchemaGroup17()
-  registerSchemaGroup18()
-  registerSchemaGroup19()
-  registerSchemaGroup20()
-  registerSchemaGroup21()
-  registerSchemaGroup22()
+
+  describe('transformed and constrained outputs', () => {
+    registerNullableTransformedOutputs()
+    registerBigintWidthProofs()
+    registerNestedNumericBounds()
+    registerStructuredAndCompositeOutputs()
+  })
+
+  describe('composite storage', () => {
+    registerNumericWidening()
+    registerBigintBranchBounds()
+    registerIncompatibleBigintBranches()
+    registerNumericBranchConstraints()
+    registerJsonAndOutputIdentity()
+  })
+
+  describe('physical type inference', () => {
+    registerWrappedAndTransformedTypes()
+    registerUuidStorage()
+    registerStringLengths()
+    registerNumericRanges()
+    registerLiteralTypes()
+  })
+
+  describe('choice storage', () => {
+    registerChoiceFamilies()
+    registerChoiceValidation()
+  })
+
+  registerScalarAndStructuredTypes()
+
+  describe('native formats and normalization', () => {
+    registerNativeFormatsAndRepeatedSchemas()
+    registerFormatConflictsAndNormalization()
+  })
 })

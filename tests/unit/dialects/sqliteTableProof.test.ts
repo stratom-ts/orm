@@ -147,7 +147,16 @@ function registerMalformedIndexSchemaOwnershipChecks() {
   )
 }
 
-function registerTableProofGroup1() {
+const member = (name: string, desc = 0): IndexInfoRow => ({
+  seqno: 0,
+  cid: 1,
+  name,
+  desc,
+  coll: 'BINARY',
+  key: 1,
+})
+
+function registerRowidAndColumnEvidence() {
   it('should prove an ordinary rowid table, native SQL and valid empty member inventories', () => {
     const { result, relation, facts } = provedTable(fixture())
     expect(result.errors.size).toBe(0)
@@ -174,9 +183,7 @@ function registerTableProofGroup1() {
     expect(facts.indexes).toEqual({ items: [], coverage: { state: 'complete' } })
     expect(facts.foreignKeys).toEqual({ items: [], coverage: { state: 'complete' } })
   })
-}
 
-function registerTableProofGroup2() {
   it('should keep columns and proven rowid facts beside a damaged user index member', () => {
     const input = fixture()
     const index: IndexListRow = {
@@ -205,7 +212,7 @@ function registerTableProofGroup2() {
   })
 }
 
-function registerTableProofGroup3() {
+function registerIncompleteEvidence() {
   it('should withhold possible rowid facts when index inventory is malformed or missing', () => {
     for (const indexes of [
       [{ seq: 1, name: 'bad', origin: 'u', unique: 1, partial: 0 }],
@@ -225,9 +232,7 @@ function registerTableProofGroup3() {
       })
     }
   })
-}
 
-function registerTableProofGroup4() {
   it('should recover options and columns independently under contradictions', () => {
     const columnsBad = fixture()
     columnsBad.scopeRows = [table('t', 2)]
@@ -246,7 +251,7 @@ function registerTableProofGroup4() {
   })
 }
 
-function registerTableProofGroup5() {
+function registerRelationKinds() {
   it('should keep view, virtual and shadow classifications in local proof', () => {
     const input = fixture()
     const view = { ...table('v'), type: 'view' }
@@ -302,7 +307,7 @@ function registerTableProofGroup5() {
   })
 }
 
-function registerTableProofGroup6() {
+function registerInvalidParentRecovery() {
   it('should apply the original single-pass invalid-parent downgrade and retain outside-scope failures', () => {
     const input = fixture()
     const child = table('child', 2)
@@ -342,7 +347,7 @@ function registerTableProofGroup6() {
   })
 }
 
-function registerTableProofGroup7() {
+function registerObservationImmutability() {
   it.each(['healthy', 'damaged'])(
     'should preserve input observations and failure collections with %s evidence',
     (state) => {
@@ -361,7 +366,7 @@ function registerTableProofGroup7() {
   )
 }
 
-function registerTableProofGroup8() {
+function registerProofDefects() {
   it('should rethrow unrelated errors, invariant errors and primitive defects by identity', () => {
     for (const defect of [
       new Error('defect'),
@@ -391,16 +396,7 @@ function registerTableProofGroup8() {
   })
 }
 
-const member = (name: string, desc = 0): IndexInfoRow => ({
-  seqno: 0,
-  cid: 1,
-  name,
-  desc,
-  coll: 'BINARY',
-  key: 1,
-})
-
-function registerTableProofGroup9() {
+function registerIndexSemantics() {
   it('should prove UNIQUE and rich user-index semantics from native and member evidence', () => {
     const input = fixture()
     input.scopeRows = [table('t', 2)]
@@ -448,7 +444,7 @@ function registerTableProofGroup9() {
   })
 }
 
-function registerTableProofGroup10() {
+function registerFailurePrecedence() {
   it('should keep the first reason when independent observations are damaged', () => {
     const input = fixture()
     input.scopeRows = [{ ...input.scopeRows[0], strict: 1 }]
@@ -464,9 +460,7 @@ function registerTableProofGroup10() {
     expect(facts.columns.coverage.state).toBe('unknown')
     expect(facts.options.coverage.state).toBe('unknown')
   })
-}
 
-function registerTableProofGroup11() {
   it('should keep the same first failing index under reversed decoded inventories', () => {
     const input = fixture()
     const indexes: IndexListRow[] = [
@@ -484,7 +478,7 @@ function registerTableProofGroup11() {
   })
 }
 
-function registerTableProofGroup12() {
+function registerOrderedParentRecovery() {
   it('should keep the single ordered invalid-parent pass under reversed scope rows', () => {
     const input = fixture()
     const rows = [table('a', 2), table('b', 2), table('c')]
@@ -539,7 +533,7 @@ function registerTableProofGroup12() {
   })
 }
 
-function registerTableProofGroup13() {
+function registerRelationCanonicalization() {
   it('should canonicalize relation facts after the ordered parent recovery pass', () => {
     const input = fixture()
     const other = table('a')
@@ -571,7 +565,7 @@ function registerTableProofGroup13() {
   })
 }
 
-function registerTableProofGroup14() {
+function registerWithoutRowidKeys() {
   it('should prove a backed WITHOUT ROWID primary key', () => {
     const input = fixture()
     input.scopeRows = [{ ...table('wr'), wr: 1 }]
@@ -611,7 +605,7 @@ function registerTableProofGroup14() {
   })
 }
 
-function registerTableProofGroup15() {
+function registerStrictTables() {
   it('should keep a proven STRICT table unmanaged with retained options', () => {
     const input = fixture()
     input.scopeRows = [{ ...table('strict_t'), strict: 1 }]
@@ -638,7 +632,7 @@ function registerTableProofGroup15() {
   })
 }
 
-function registerTableProofGroup16() {
+function registerForeignKeyTargets() {
   it.each([
     { title: 'explicit', target: 'id', suffix: '(id)' },
     { title: 'implicit', target: null, suffix: '' },
@@ -687,7 +681,7 @@ function registerTableProofGroup16() {
   )
 }
 
-function registerTableProofGroup17() {
+function registerOpaqueClauses() {
   it('should retain unsupported table clauses as opaque native evidence', () => {
     const input = fixture()
     input.scopeRows = [table('t', 2)]
@@ -709,7 +703,7 @@ function registerTableProofGroup17() {
   })
 }
 
-function registerTableProofGroup18() {
+function registerIndexRecoveryOrder() {
   it('should keep index failure precedence and column recovery under reversed member arrays', () => {
     const input = fixture()
     input.scopeRows = [table('t', 2)]
@@ -766,22 +760,32 @@ function registerTableProofGroup18() {
 describe('SQLite table proof', () => {
   registerIndexSchemaOwnershipChecks()
   registerMalformedIndexSchemaOwnershipChecks()
-  registerTableProofGroup1()
-  registerTableProofGroup2()
-  registerTableProofGroup3()
-  registerTableProofGroup4()
-  registerTableProofGroup5()
-  registerTableProofGroup6()
-  registerTableProofGroup7()
-  registerTableProofGroup8()
-  registerTableProofGroup9()
-  registerTableProofGroup10()
-  registerTableProofGroup11()
-  registerTableProofGroup12()
-  registerTableProofGroup13()
-  registerTableProofGroup14()
-  registerTableProofGroup15()
-  registerTableProofGroup16()
-  registerTableProofGroup17()
-  registerTableProofGroup18()
+
+  describe('table classification and rowid evidence', () => {
+    registerRowidAndColumnEvidence()
+    registerIncompleteEvidence()
+    registerRelationKinds()
+  })
+
+  describe('proof recovery and defects', () => {
+    registerInvalidParentRecovery()
+    registerObservationImmutability()
+    registerProofDefects()
+  })
+
+  describe('index and parent evidence ordering', () => {
+    registerIndexSemantics()
+    registerFailurePrecedence()
+    registerOrderedParentRecovery()
+    registerRelationCanonicalization()
+  })
+
+  describe('table options and foreign keys', () => {
+    registerWithoutRowidKeys()
+    registerStrictTables()
+    registerForeignKeyTargets()
+    registerOpaqueClauses()
+  })
+
+  registerIndexRecoveryOrder()
 })

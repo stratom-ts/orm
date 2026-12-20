@@ -136,7 +136,65 @@ function assertSqliteJoin() {
   })
 }
 
-const registerQueryCases3 = () => {
+function registerWildcardCollisions() {
+  it('should reject registered wildcard joins whose output names collide', () => {
+    const resolved = sqliteDialect.query.resolve([Records, Events])
+    expect(() =>
+      resolved.compile({
+        kind: 'select',
+        relation: records,
+        selection: [{ kind: 'all' }],
+        joins: [
+          {
+            type: 'left',
+            relation: events,
+            on: {
+              kind: 'cmp',
+              relation: records,
+              column: 'id',
+              op: 'eq',
+              right: { relation: events, column: 'recordId' },
+            },
+          },
+        ],
+      }),
+    ).toThrow('Query output columns are ambiguous')
+  })
+}
+
+function registerScopedWildcards() {
+  it('should expand a relation-scoped wildcard join using authored names and preserve output aliases', () => {
+    const resolved = sqliteDialect.query.resolve([Records, Events])
+    expect(
+      resolved.compile({
+        kind: 'select',
+        relation: records,
+        selection: [
+          { kind: 'all', relation: records },
+          { kind: 'column', relation: events, column: 'id', alias: 'eventId' },
+        ],
+        joins: [
+          {
+            type: 'left',
+            relation: events,
+            on: {
+              kind: 'cmp',
+              relation: records,
+              column: 'id',
+              op: 'eq',
+              right: { relation: events, column: 'recordId' },
+            },
+          },
+        ],
+      }),
+    ).toEqual({
+      sql: 'select "main.records"."id" as "id", "main.records"."label" as "label", "main.events"."id" as "eventId" from "main"."records" as "main.records" left join "main"."events" as "main.events" on "main.records"."id" = "main.events"."recordId"',
+      params: [],
+    })
+  })
+}
+
+function registerRelationAndColumnLookup() {
   it('should share main-defaulted ASCII-insensitive relation and exact application lookup with compilation', () => {
     const resolved = sqliteDialect.query.resolve([Records, Events], {
       registrationDefault: main,
@@ -169,7 +227,7 @@ const registerQueryCases3 = () => {
   })
 }
 
-const registerQueryCases4 = () => {
+function registerJoinsAndWrites() {
   it('should compile supported joins and write forms with anonymous placeholders', () => {
     assertSqliteJoin()
 
@@ -207,7 +265,7 @@ const registerQueryCases4 = () => {
   })
 }
 
-const registerQueryCases5 = () => {
+function registerUnsupportedForms() {
   it('should reject unsupported SQLite 3.37 forms synchronously', () => {
     assertUnsupportedSqliteJoinAndDateFunctions()
 
@@ -254,7 +312,7 @@ const registerQueryCases5 = () => {
   })
 }
 
-const registerQueryCases6 = () => {
+function registerEmptyPredicateGroups() {
   it('should require an explicit full-table opt-in for empty boolean predicate groups', () => {
     /** Starts an update operation for a registered table handle. */
     const update = () =>
@@ -282,7 +340,7 @@ const registerQueryCases6 = () => {
   })
 }
 
-const registerQueryCases7 = () => {
+function registerUnfilteredWrites() {
   it('should require allowAll for writes without a predicate', () => {
     /** Compiles an unrestricted update to exercise write-safety rejection. */
     const blockedUpdate = () =>
@@ -323,100 +381,18 @@ const registerQueryCases7 = () => {
   })
 }
 
-function registerQueryGroup1() {
-  it('should reject registered wildcard joins whose output names collide', () => {
-    const resolved = sqliteDialect.query.resolve([Records, Events])
-    expect(() =>
-      resolved.compile({
-        kind: 'select',
-        relation: records,
-        selection: [{ kind: 'all' }],
-        joins: [
-          {
-            type: 'left',
-            relation: events,
-            on: {
-              kind: 'cmp',
-              relation: records,
-              column: 'id',
-              op: 'eq',
-              right: { relation: events, column: 'recordId' },
-            },
-          },
-        ],
-      }),
-    ).toThrow('Query output columns are ambiguous')
-  })
-}
-
-function registerQueryGroup2() {
-  it('should expand a relation-scoped wildcard join using authored names and preserve output aliases', () => {
-    const resolved = sqliteDialect.query.resolve([Records, Events])
-    expect(
-      resolved.compile({
-        kind: 'select',
-        relation: records,
-        selection: [
-          { kind: 'all', relation: records },
-          { kind: 'column', relation: events, column: 'id', alias: 'eventId' },
-        ],
-        joins: [
-          {
-            type: 'left',
-            relation: events,
-            on: {
-              kind: 'cmp',
-              relation: records,
-              column: 'id',
-              op: 'eq',
-              right: { relation: events, column: 'recordId' },
-            },
-          },
-        ],
-      }),
-    ).toEqual({
-      sql: 'select "main.records"."id" as "id", "main.records"."label" as "label", "main.events"."id" as "eventId" from "main"."records" as "main.records" left join "main"."events" as "main.events" on "main.records"."id" = "main.events"."recordId"',
-      params: [],
-    })
-  })
-}
-
-function registerQueryGroup3() {
-  describe('SQLite query', () => {
-    registerQueryCases3()
-  })
-}
-
-function registerQueryGroup4() {
-  describe('SQLite query', () => {
-    registerQueryCases4()
-  })
-}
-
-function registerQueryGroup5() {
-  describe('SQLite query', () => {
-    registerQueryCases5()
-  })
-}
-
-function registerQueryGroup6() {
-  describe('SQLite query', () => {
-    registerQueryCases6()
-  })
-}
-
-function registerQueryGroup7() {
-  describe('SQLite query', () => {
-    registerQueryCases7()
-  })
-}
-
 describe('SQLite query', () => {
-  registerQueryGroup1()
-  registerQueryGroup2()
-  registerQueryGroup3()
-  registerQueryGroup4()
-  registerQueryGroup5()
-  registerQueryGroup6()
-  registerQueryGroup7()
+  describe('projection and name resolution', () => {
+    registerWildcardCollisions()
+    registerScopedWildcards()
+    registerRelationAndColumnLookup()
+  })
+
+  registerJoinsAndWrites()
+  registerUnsupportedForms()
+
+  describe('write safeguards', () => {
+    registerEmptyPredicateGroups()
+    registerUnfilteredWrites()
+  })
 })

@@ -43,7 +43,7 @@ function assertCompilesConstructiveDescriptiveSteps() {
   )
 }
 
-const registerMigrationCompilationCases1 = () => {
+describe('PostgreSQL migration compilation', () => {
   it('should compile constructive descriptive steps', () => {
     assertCompilesConstructiveDescriptiveSteps()
 
@@ -64,9 +64,7 @@ const registerMigrationCompilationCases1 = () => {
     expect(foreignKey).toContain('references "public"."users" ("id")')
     expect(foreignKey.toLowerCase()).toContain('on delete cascade on update restrict')
   })
-}
 
-const registerMigrationCompilationCases2 = () => {
   it('should compile destructive descriptive steps', () => {
     expect(
       compilePostgresDdl({
@@ -94,21 +92,4 @@ const registerMigrationCompilationCases2 = () => {
       }).sql,
     ).toContain('drop table "public"."orphan"')
   })
-}
-
-function registerMigrationCompilationGroup1() {
-  describe('PostgreSQL migration compilation', () => {
-    registerMigrationCompilationCases1()
-  })
-}
-
-function registerMigrationCompilationGroup2() {
-  describe('PostgreSQL migration compilation', () => {
-    registerMigrationCompilationCases2()
-  })
-}
-
-describe('PostgreSQL migration compilation', () => {
-  registerMigrationCompilationGroup1()
-  registerMigrationCompilationGroup2()
 })

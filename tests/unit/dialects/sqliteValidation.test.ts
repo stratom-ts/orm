@@ -6,7 +6,7 @@ import {
 } from '@/dialects/sqlite/defaultExpression'
 import { assertSafeSqliteDefaultExpression } from '@/dialects/sqlite/validate'
 
-function registerValidationGroup1() {
+function registerNativeLiterals() {
   it.each([
     'false',
     'TRUE',
@@ -24,7 +24,7 @@ function registerValidationGroup1() {
   })
 }
 
-function registerValidationGroup2() {
+function registerInvalidDefaults() {
   it.each([
     'abs()',
     'abs(1,2)',
@@ -68,7 +68,7 @@ function registerValidationGroup2() {
   })
 }
 
-function registerValidationGroup3() {
+function registerConstantExpressionsAndLimits() {
   it.each([
     '(false)',
     "lower(trim(' A '))",
@@ -89,16 +89,12 @@ function registerValidationGroup3() {
   ])('should accept the supported constant expression %s', (value) => {
     expect(assertSafeSqliteDefaultExpression(value)).toBe(value)
   })
-}
 
-function registerValidationGroup4() {
   it('should fail closed on nesting beyond the supported expression bound', () => {
     const value = `${'('.repeat(30)}1${')'.repeat(30)}`
     expect(() => assertSafeSqliteDefaultExpression(value)).toThrow(/Unsafe SQLite/)
   })
-}
 
-function registerValidationGroup5() {
   it.each([
     { value: `+${Array.from({ length: 128 }, () => '1').join('+')}`, accepted: true },
     { value: Array.from({ length: 129 }, () => '1').join('+'), accepted: false },
@@ -111,9 +107,7 @@ function registerValidationGroup5() {
 }
 
 describe('SQLite validation', () => {
-  registerValidationGroup1()
-  registerValidationGroup2()
-  registerValidationGroup3()
-  registerValidationGroup4()
-  registerValidationGroup5()
+  registerNativeLiterals()
+  registerInvalidDefaults()
+  registerConstantExpressionsAndLimits()
 })

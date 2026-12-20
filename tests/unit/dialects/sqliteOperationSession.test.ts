@@ -42,7 +42,7 @@ const commandCases: readonly {
   },
 ]
 
-function registerOperationSessionGroup1() {
+describe('SQLite operation session', () => {
   it.each(invalidConnectorCases)(
     'should reject exact connector shape mismatch: $label',
     ({ override, ...scenario }) => {
@@ -61,18 +61,11 @@ function registerOperationSessionGroup1() {
       )
     },
   )
-}
 
-function registerOperationSessionGroup2() {
   it.each(commandCases)(
     'should compile the exact $label operation command',
     ({ command, sql }) => {
       expect(compileSqliteOperationCommand(command)).toEqual({ sql, params: [] })
     },
   )
-}
-
-describe('SQLite operation session', () => {
-  registerOperationSessionGroup1()
-  registerOperationSessionGroup2()
 })

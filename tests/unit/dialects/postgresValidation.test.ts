@@ -45,7 +45,7 @@ function literalDefault(value: string | number | boolean | null) {
 
 const compile = compilePostgresDdl
 
-const registerValidationCases1 = () => {
+function registerTypeValidation() {
   it('should tag unsafe types, unsupported types, and non-finite defaults as schema errors', () => {
     expect(() => assertSafePostgresDataType('text; drop table users')).toThrow(
       SchemaError,
@@ -55,9 +55,7 @@ const registerValidationCases1 = () => {
 
     expect(() => formatPostgresLiteral(Number.POSITIVE_INFINITY)).toThrow(SchemaError)
   })
-}
 
-const registerValidationCases2 = () => {
   it('should accept common types and normalize casing', () => {
     const sql = compile(
       createTable(
@@ -101,7 +99,7 @@ const registerValidationCases2 = () => {
   })
 }
 
-const registerValidationCases3 = () => {
+function registerAlterAndAddColumnTypes() {
   it('should reject via alter_column_type path', () => {
     expect(() =>
       compile({
@@ -138,7 +136,7 @@ const registerValidationCases3 = () => {
   })
 }
 
-const registerValidationCases4 = () => {
+function registerDefaultExpressions() {
   it('should emit now() unquoted in default', () => {
     const sql = compile(
       createTable(
@@ -194,7 +192,7 @@ const registerValidationCases4 = () => {
   })
 }
 
-const registerValidationCases5 = () => {
+function registerLiteralDefaults() {
   it('should emit null, true, false as SQL literals', () => {
     const sql = compile(
       createTable(
@@ -245,7 +243,7 @@ const registerValidationCases5 = () => {
   })
 }
 
-const registerValidationCases6 = () => {
+function registerDefaultQuoting() {
   it('should preserve pre-normalized database defaults during compilation', () => {
     const sql = compile(
       createTable(
@@ -274,9 +272,7 @@ const registerValidationCases6 = () => {
 
     expect(sql).toContain("default 'drop table users'")
   })
-}
 
-const registerValidationCases7 = () => {
   it('should quote strings that look like injection attempts', () => {
     const sql = compile(
       createTable(
@@ -291,54 +287,15 @@ const registerValidationCases7 = () => {
   })
 }
 
-function registerValidationGroup1() {
-  describe('PostgreSQL SQL safety', () => {
-    registerValidationCases1()
-  })
-}
-
-function registerValidationGroup2() {
-  describe('PostgreSQL SQL safety', () => {
-    registerValidationCases2()
-  })
-}
-
-function registerValidationGroup3() {
-  describe('PostgreSQL SQL safety', () => {
-    registerValidationCases3()
-  })
-}
-
-function registerValidationGroup4() {
-  describe('PostgreSQL SQL safety', () => {
-    registerValidationCases4()
-  })
-}
-
-function registerValidationGroup5() {
-  describe('PostgreSQL SQL safety', () => {
-    registerValidationCases5()
-  })
-}
-
-function registerValidationGroup6() {
-  describe('PostgreSQL SQL safety', () => {
-    registerValidationCases6()
-  })
-}
-
-function registerValidationGroup7() {
-  describe('PostgreSQL SQL safety', () => {
-    registerValidationCases7()
-  })
-}
-
 describe('PostgreSQL validation', () => {
-  registerValidationGroup1()
-  registerValidationGroup2()
-  registerValidationGroup3()
-  registerValidationGroup4()
-  registerValidationGroup5()
-  registerValidationGroup6()
-  registerValidationGroup7()
+  describe('SQL type safety', () => {
+    registerTypeValidation()
+    registerAlterAndAddColumnTypes()
+  })
+
+  describe('SQL default safety', () => {
+    registerDefaultExpressions()
+    registerLiteralDefaults()
+    registerDefaultQuoting()
+  })
 })

@@ -5,7 +5,7 @@ import { assertSqliteDefaultCompatibility } from '@/dialects/sqlite/defaultCompa
 import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
 import type { AnySchema } from '@/types/schema'
 
-function registerDefaultCompatibilityGroup1() {
+describe('SQLite default compatibility', () => {
   it('should preserve defects from SQLite result mapping during default validation', async () => {
     const defect = new TypeError('mapping failed')
     const mapping = await import('@/dialects/sqlite/mapping')
@@ -59,8 +59,4 @@ function registerDefaultCompatibilityGroup1() {
       ),
     ).toThrow('incompatible')
   })
-}
-
-describe('SQLite default compatibility', () => {
-  registerDefaultCompatibilityGroup1()
 })

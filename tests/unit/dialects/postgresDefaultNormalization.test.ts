@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { normalizePostgresDefaultExpression } from '@/dialects/postgres/normalize'
 
-const registerDefaultNormalizationCases1 = () => {
+describe('PostgreSQL default normalization', () => {
   it.each([
     'current_timestamp',
     'CURRENT_TIMESTAMP',
@@ -35,14 +35,4 @@ const registerDefaultNormalizationCases1 = () => {
       expect(normalizePostgresDefaultExpression(expression)).toBe(expected)
     },
   )
-}
-
-function registerDefaultNormalizationGroup1() {
-  describe('PostgreSQL default-expression normalization', () => {
-    registerDefaultNormalizationCases1()
-  })
-}
-
-describe('PostgreSQL default normalization', () => {
-  registerDefaultNormalizationGroup1()
 })

@@ -23,7 +23,7 @@ import { SchemaError } from '@/utils/error'
 
 import { customConnector } from '../helpers/operationSessionFixtures'
 
-function registerPhysicalValueTypesGroup1() {
+function registerClientStorageValidation() {
   it.each<[string, AnySchema, string]>([
     ['number/TEXT', number(), 'TEXT'],
     ['boolean/TEXT', boolean(), 'TEXT'],
@@ -69,7 +69,7 @@ function registerPhysicalValueTypesGroup1() {
   )
 }
 
-function registerPhysicalValueTypesGroup2() {
+function registerUnpairedOverrides() {
   it.each(['column parameter', 'column result', 'client parameter', 'client result'])(
     'should reject an unsupported mapping with only a %s override',
     (direction) => {
@@ -102,7 +102,7 @@ function registerPhysicalValueTypesGroup2() {
   )
 }
 
-function registerPhysicalValueTypesGroup3() {
+function registerIncompatibleReferences() {
   it('should reject a reference override whose affinity cannot preserve its target logical strings', () => {
     const Parents = defineTable(
       'parents',
@@ -128,9 +128,7 @@ function registerPhysicalValueTypesGroup3() {
       }),
     ).toThrow(SchemaError)
   })
-}
 
-function registerPhysicalValueTypesGroup4() {
   it.each([false, true])(
     'should reject local reference transformations before SQL (nullable: %s)',
     (allowNull) => {
@@ -160,7 +158,7 @@ function registerPhysicalValueTypesGroup4() {
   )
 }
 
-function registerPhysicalValueTypesGroup5() {
+function registerTemporalReferenceStorage() {
   it('should inherit SQLite TEXT and DATETIME representations for matching temporal references', () => {
     const Parent = defineTable(
       'temporal_parent',
@@ -190,7 +188,7 @@ function registerPhysicalValueTypesGroup5() {
   })
 }
 
-function registerPhysicalValueTypesGroup6() {
+function registerTemporalReferenceHooks() {
   it('should require paired hooks for a SQLite ISO-string-to-Date reference', () => {
     const Parent = defineTable(
       'temporal_parent',
@@ -226,10 +224,9 @@ function registerPhysicalValueTypesGroup6() {
 }
 
 describe('SQLite physical value types', () => {
-  registerPhysicalValueTypesGroup1()
-  registerPhysicalValueTypesGroup2()
-  registerPhysicalValueTypesGroup3()
-  registerPhysicalValueTypesGroup4()
-  registerPhysicalValueTypesGroup5()
-  registerPhysicalValueTypesGroup6()
+  registerClientStorageValidation()
+  registerUnpairedOverrides()
+  registerIncompatibleReferences()
+  registerTemporalReferenceStorage()
+  registerTemporalReferenceHooks()
 })

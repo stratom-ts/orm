@@ -143,7 +143,79 @@ function assertSqliteIdentityGeneration(
   })
 }
 
-const registerDesiredSchemaCases3 = () => {
+it('should check transformed literal numeric output with an explicit physical type', () => {
+  const Records = defineTable(
+    'literal_records',
+    {
+      value: pipe(
+        literal('1'),
+        toNumber(),
+        minValue(Infinity),
+        column({ physicalType: { sqlite: 'INTEGER' } }),
+      ),
+    },
+    { primaryKey: 'value' },
+  )
+
+  expect(() => lowerDesiredSchema([Records], identities(), sqliteSchema)).toThrow(
+    'non-finite number bounds',
+  )
+})
+
+function registerCompositeAndTransformedOutputs() {
+  it('should keep unsafe JSON composite inference as the MigrationError cause', () => {
+    const Unsafe = defineTable(
+      'sqlite_unsafe_json_composite',
+      {
+        id: string(),
+        value: union([object({ id: bigint() }), object({ id: bigint() })]),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const result = attemptSync(() =>
+      lowerDesiredSchema([Unsafe], identities(), sqliteSchema),
+    )
+
+    expect(result.ok).toBe(false)
+
+    if (result.ok) throw new Error('Expected unsafe JSON composite lowering to fail')
+
+    if (!(result.error instanceof MigrationError))
+      throw new Error('Expected MigrationError')
+
+    expect(result.error.cause).toBeInstanceOf(SchemaError)
+
+    expect((result.error.cause as SchemaError).message).toContain(
+      'JSON composite output is not preserved',
+    )
+  })
+
+  it('should lower a nullable transformed output to nullable number storage', () => {
+    const Transformed = defineTable(
+      'nullable_output',
+      {
+        id: string(),
+        value: pipe(
+          string(),
+          transform((value): number | null => (value === 'null' ? null : Number(value))),
+          nullable(number()),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    const tables = lowerDesiredSchema([Transformed], identities(), sqliteSchema).tables
+    expect(
+      tables[0].columns.find((column) => column.identifier.spelling === 'value'),
+    ).toMatchObject({
+      dataType: 'REAL',
+      notNull: false,
+    })
+  })
+}
+
+function registerCompositeReferenceStorage() {
   it('should lower composite nullability, selected override, and inherited reference storage', () => {
     const Parent = defineTable(
       'composite_parent',
@@ -186,7 +258,7 @@ const registerDesiredSchemaCases3 = () => {
   })
 }
 
-const registerDesiredSchemaCases4 = () => {
+function registerUuidStorage() {
   it('should retain TEXT for UUID validation, wrappers, references, and PostgreSQL-only overrides', () => {
     const Parent = defineTable(
       'uuid_parent',
@@ -217,26 +289,7 @@ const registerDesiredSchemaCases4 = () => {
   })
 }
 
-it('should check transformed literal numeric output with an explicit physical type', () => {
-  const Records = defineTable(
-    'literal_records',
-    {
-      value: pipe(
-        literal('1'),
-        toNumber(),
-        minValue(Infinity),
-        column({ physicalType: { sqlite: 'INTEGER' } }),
-      ),
-    },
-    { primaryKey: 'value' },
-  )
-
-  expect(() => lowerDesiredSchema([Records], identities(), sqliteSchema)).toThrow(
-    'non-finite number bounds',
-  )
-})
-
-const registerDesiredSchemaCases5 = () => {
+function registerLiteralBounds() {
   it.each([
     ['NaN', Number.NaN],
     ['positive infinity', Number.POSITIVE_INFINITY],
@@ -277,7 +330,7 @@ const registerDesiredSchemaCases5 = () => {
   })
 }
 
-const registerDesiredSchemaCases6 = () => {
+function registerIdentityGeneration() {
   it('should preserve explicit type spellings and use by-default identity as legal AUTOINCREMENT intent', () => {
     const Parent = defineTable(
       'parents',
@@ -319,7 +372,7 @@ const registerDesiredSchemaCases6 = () => {
   })
 }
 
-const registerDesiredSchemaCases7 = () => {
+function registerInvalidIdentityAndNamespace() {
   it('should reject non-rowid identity and aliases outside main', () => {
     const NotRowid = defineTable(
       'not_rowid',
@@ -357,7 +410,7 @@ const registerDesiredSchemaCases7 = () => {
   })
 }
 
-const registerDesiredSchemaCases8 = () => {
+function registerDefaultExpressions() {
   it('should lower literals and SQLite defaults without accepting unsafe expressions', () => {
     const Defaults = createDefaultsTable()
     const table = lowerDesiredSchema([Defaults], identities(), sqliteSchema).tables[0]
@@ -388,104 +441,12 @@ const registerDesiredSchemaCases8 = () => {
   })
 }
 
-function registerDesiredSchemaGroup1() {
-  it('should keep unsafe JSON composite inference as the MigrationError cause', () => {
-    const Unsafe = defineTable(
-      'sqlite_unsafe_json_composite',
-      {
-        id: string(),
-        value: union([object({ id: bigint() }), object({ id: bigint() })]),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const result = attemptSync(() =>
-      lowerDesiredSchema([Unsafe], identities(), sqliteSchema),
-    )
-
-    expect(result.ok).toBe(false)
-
-    if (result.ok) throw new Error('Expected unsafe JSON composite lowering to fail')
-
-    if (!(result.error instanceof MigrationError))
-      throw new Error('Expected MigrationError')
-
-    expect(result.error.cause).toBeInstanceOf(SchemaError)
-
-    expect((result.error.cause as SchemaError).message).toContain(
-      'JSON composite output is not preserved',
-    )
-  })
-}
-
-function registerDesiredSchemaGroup2() {
-  it('should lower a nullable transformed output to nullable number storage', () => {
-    const Transformed = defineTable(
-      'nullable_output',
-      {
-        id: string(),
-        value: pipe(
-          string(),
-          transform((value): number | null => (value === 'null' ? null : Number(value))),
-          nullable(number()),
-        ),
-      },
-      { primaryKey: 'id' },
-    )
-
-    const tables = lowerDesiredSchema([Transformed], identities(), sqliteSchema).tables
-    expect(
-      tables[0].columns.find((column) => column.identifier.spelling === 'value'),
-    ).toMatchObject({
-      dataType: 'REAL',
-      notNull: false,
-    })
-  })
-}
-
-function registerDesiredSchemaGroup3() {
-  describe('SQLite desired schema', () => {
-    registerDesiredSchemaCases3()
-  })
-}
-
-function registerDesiredSchemaGroup4() {
-  describe('SQLite desired schema', () => {
-    registerDesiredSchemaCases4()
-  })
-}
-
-function registerDesiredSchemaGroup5() {
-  describe('SQLite desired schema', () => {
-    registerDesiredSchemaCases5()
-  })
-}
-
-function registerDesiredSchemaGroup6() {
-  describe('SQLite desired schema', () => {
-    registerDesiredSchemaCases6()
-  })
-}
-
-function registerDesiredSchemaGroup7() {
-  describe('SQLite desired schema', () => {
-    registerDesiredSchemaCases7()
-  })
-}
-
-function registerDesiredSchemaGroup8() {
-  describe('SQLite desired schema', () => {
-    registerDesiredSchemaCases8()
-  })
-}
-
 describe('SQLite desired schema', () => {
-  registerDesiredSchemaGroup1()
-  registerDesiredSchemaGroup2()
-  registerDesiredSchemaGroup3()
-  registerDesiredSchemaGroup4()
-  registerDesiredSchemaGroup5()
-  registerDesiredSchemaGroup6()
-  registerDesiredSchemaGroup7()
-  registerDesiredSchemaGroup8()
+  registerCompositeAndTransformedOutputs()
+  registerCompositeReferenceStorage()
+  registerUuidStorage()
+  registerLiteralBounds()
+  registerIdentityGeneration()
+  registerInvalidIdentityAndNamespace()
+  registerDefaultExpressions()
 })
