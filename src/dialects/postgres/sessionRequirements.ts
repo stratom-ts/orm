@@ -4,6 +4,11 @@ import type { CompiledQuery } from '../types'
 
 import type { PostgresQueryRelation } from './compile'
 
+/**
+ * An explicit database must match the connected database. When only one reference
+ * to a relation specifies a database or schema, the session must supply that same
+ * value for the unqualified reference.
+ */
 export type SessionRequirement = Readonly<{ database?: string; schema?: string }>
 export type SessionRequirements = Map<string, SessionRequirement>
 

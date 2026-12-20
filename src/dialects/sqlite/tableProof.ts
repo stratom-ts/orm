@@ -1955,18 +1955,9 @@ function nativeRowidAlias(
 }
 
 /**
- * Builds ordered table facts from decoded columns, keys, indexes, and opaque objects.
- *
- * @param decodedColumns - Portable columns accumulated in native ordinal order.
- * @param pk - Primary-key definition used to build the native fixture.
- * @param uniqueConstraints - Decoded unique constraints included in the table evidence.
- * @param fks - Decoded foreign keys included in the table evidence.
- * @param catalogIndexes - Decoded portable indexes included in the table evidence.
- * @param options - Configuration and dependencies for this operation.
- * @param tableOpaque - Mutable opaque evidence attached to the current table.
- * @param identities - Canonical identity operations for the resolved namespace context.
- *
- * @returns Ordered table facts from decoded columns, keys, indexes, and opaque objects.
+ * Orders decoded table members in place for deterministic catalog evidence.
+ * Columns follow native position and foreign keys use canonical relation identity.
+ * The primary key retains the evidence established during table proof.
  */
 function assembleCatalogTable(
   decodedColumns: CatalogColumn[],

@@ -226,9 +226,6 @@ class SelectPreparation {
   /**
    * Loads authored context and builds the visible relation occurrences for one select.
    *
-   * @example
-   *   const select = new SelectPreparation(statement, node, enclosing, context)
-   *
    * @param statement - Shared owner identity and alias allocator for the complete
    *   statement.
    * @param node - Select AST with application column names.
@@ -267,9 +264,6 @@ class SelectPreparation {
   /**
    * Resolves an application column against the relations visible at this query position.
    *
-   * @example
-   *   select.resolve({ column: 'id' }, select.scope)
-   *
    * @param ref - Authored column reference to validate.
    * @param available - Visible relation occurrences, restricted for join predicates when
    *   needed.
@@ -294,9 +288,6 @@ class SelectPreparation {
   /**
    * Binds an application column to its resolved relation occurrence.
    *
-   * @example
-   *   select.column({ column: 'id' })
-   *
    * @param ref - Authored column reference to bind.
    * @param available - Relation occurrences visible at this query position.
    *
@@ -312,9 +303,6 @@ class SelectPreparation {
   /**
    * Resolves a nested builder while enforcing client ownership and projection
    * requirements.
-   *
-   * @example
-   *   select.inner(placeholder, true, select.scope)
    *
    * @param placeholder - Nested AST placeholder associated with a select builder.
    * @param single - Require one projected value for scalar and IN subqueries.
@@ -345,9 +333,6 @@ class SelectPreparation {
   /**
    * Resolves a correlated column in the nearest matching enclosing scope.
    *
-   * @example
-   *   select.outer({ column: 'id', relation: usersRelation })
-   *
    * @param ref - Outer column reference with its authored relation identity.
    *
    * @returns A column expression bound to the enclosing relation occurrence.
@@ -375,9 +360,6 @@ class SelectPreparation {
   /**
    * Resolves expression columns, correlations, and nested scalar queries.
    *
-   * @example
-   *   select.expression(scalarExpression, select.scope)
-   *
    * @param expr - Authored expression to bind to query scopes.
    * @param available - Relations visible to this expression and its nested queries.
    *
@@ -400,9 +382,6 @@ class SelectPreparation {
   }
   /**
    * Resolves expression comparisons and maps a non-NULL literal through its left source.
-   *
-   * @example
-   *   select.comparison(comparisonAst, select.scope)
    *
    * @param pred - Expression comparison whose parameter value is still authored.
    * @param available - Relations visible to both sides of the comparison.
@@ -435,9 +414,6 @@ class SelectPreparation {
   }
   /**
    * Resolves predicate scopes and maps authored column parameters once.
-   *
-   * @example
-   *   select.predicate(whereAst, select.scope)
    *
    * @param pred - Authored predicate, including nested queries and boolean composition.
    * @param available - Relations visible here, restricted to preceding joins for ON
@@ -495,9 +471,6 @@ class SelectPreparation {
    * Resolves a selected source while leaving wildcard expansion to projection
    * preparation.
    *
-   * @example
-   *   select.selectionItem({ kind: 'all' })
-   *
    * @param item - Authored wildcard, column, or expression selection.
    *
    * @returns The item bound to resolved query scopes.
@@ -522,9 +495,6 @@ class SelectPreparation {
   }
   /**
    * Resolves the select clauses and prepares one shared output projection.
-   *
-   * @example
-   *   select.prepare('single')
    *
    * @param use - Rows require unique names, single requires one output, and discarded
    *   permits duplicates.
@@ -668,17 +638,11 @@ class StatementPreparation {
   /**
    * Starts statement-wide relation aliases for one client scope.
    *
-   * @example
-   *   const statement = new StatementPreparation(executor)
-   *
    * @param owner - Executor identity that every nested select must share.
    */
   constructor(readonly owner: object) {}
   /**
    * Assigns a unique SQL occurrence alias and records its source handle.
-   *
-   * @example
-   *   statement.relation(users)
    *
    * @param handle - Table occurrence that needs an alias within this statement.
    *
@@ -695,9 +659,6 @@ class StatementPreparation {
   }
   /**
    * Prepares one select with statement-wide aliases and its visible enclosing scopes.
-   *
-   * @example
-   *   statement.prepare(node, [], 'rows')
    *
    * @param node - Select AST with application column names.
    * @param enclosing - Nearest enclosing scope first, used to resolve outer references.

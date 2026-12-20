@@ -163,7 +163,10 @@ function reserveCatalogKeys(
   }
 }
 
-/** Reserves observed relation and constraint names before desired names are generated. */
+/**
+ * Reserves observed relation, index and constraint names in canonical relation order.
+ * Tracking represented names prevents a second reservation for the same catalog object.
+ */
 function reservePlanningCatalogNames(
   planningCatalog: PlanningCatalog,
   sortedCatalogTables: readonly CatalogTable[],

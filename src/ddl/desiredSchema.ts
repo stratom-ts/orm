@@ -159,7 +159,7 @@ function validateLazyReference(
 /**
  * Checks candidate keys and reference targets across the registered schema graph.
  *
- * @param tables - Observed table definitions used to build fixture catalog evidence.
+ * @param tables - Authored tables registered for this desired schema.
  * @param identities - Canonical identity operations for the resolved namespace context.
  * @param registry - Identity registry used to resolve registered table handles.
  */
@@ -468,7 +468,7 @@ function registerDesiredSchema(
  * Lowers the validated desired schema through the selected dialect.
  *
  * @example
- *   const lowered = lowerDesiredSchema([Users], identities, dialect)
+ *   const lowered = lowerDesiredSchema([Users], identities, planning.schema)
  *
  * @param handles - Desired table handles to lower.
  * @param identities - Identity module used to resolve and validate relations.

@@ -230,13 +230,7 @@ function resolveRelationAlias(
   throw new QueryError({ message: `relation reference "${resolved.table}" is ambiguous` })
 }
 
-/**
- * Maps a portable comparison operator to its SQL spelling.
- *
- * @param op - SQL operator used by the fixture expression.
- *
- * @returns The SQL comparison fragment with parameters added in emitted order.
- */
+/** Maps a portable comparison operator to its SQLite spelling. */
 function comparisonSql(op: ComparisonOp): string {
   switch (op) {
     case 'eq':

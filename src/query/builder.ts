@@ -252,12 +252,11 @@ type SelectBuilder<
   /**
    * Adds a filter and combines it with any existing predicate using AND.
    *
-   * @param column - Authored or observed column metadata used for storage comparison.
-   * @param op - SQL operator used by the fixture expression.
-   * @param value - Runtime value to validate, normalize, or map.
+   * @param column - Column reference or name to filter on.
+   * @param op - Comparison operator (eq, neq, gt, gte, lt, lte).
+   * @param value - Value to compare against the column.
    *
-   * @returns A fresh builder with the new predicate combined with any existing filter
-   *   using AND.
+   * @returns A fresh builder with the combined predicate.
    */
   where<TCol extends ColumnRef | string>(
     column: TCol,
@@ -759,12 +758,11 @@ type QueryBuilder<THandle extends ReadSource = TableHandle> = SetOperations<
   /**
    * Adds a filter and combines it with any existing predicate using AND.
    *
-   * @param column - Authored or observed column metadata used for storage comparison.
-   * @param op - SQL operator used by the fixture expression.
-   * @param value - Runtime value to validate, normalize, or map.
+   * @param column - Column reference or name to filter on.
+   * @param op - Comparison operator (eq, neq, gt, gte, lt, lte).
+   * @param value - Value to compare against the column.
    *
-   * @returns A fresh builder with the new predicate combined with any existing filter
-   *   using AND.
+   * @returns A fresh builder with the combined predicate.
    */
   where<TCol extends ColumnRef | string>(
     column: TCol,

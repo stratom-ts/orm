@@ -140,7 +140,7 @@ type InsertValuesBuilder<THandle extends TableHandle = TableHandle> = {
   /**
    * Supplies insert rows for schema validation and SQL compilation.
    *
-   * @param row - Current native catalog row, insert row, or result object.
+   * @param row - One insert row or a non-empty array of insert rows.
    *
    * @returns An insert builder containing the validated and mapped rows.
    *
@@ -159,7 +159,7 @@ type UpdateSetBuilder<THandle extends TableHandle = TableHandle> = {
   /**
    * Supplies the column patch for schema validation and update compilation.
    *
-   * @param patch - Column updates or builder state changes applied to a fresh builder.
+   * @param patch - A non-empty patch of writable columns and their new values.
    *
    * @returns An update builder containing the validated and mapped column patch.
    *
@@ -173,12 +173,11 @@ type UpdateBuilder<THandle extends TableHandle = TableHandle, TResult = NoReturn
   /**
    * Adds a filter and combines it with any existing predicate using AND.
    *
-   * @param column - Authored or observed column metadata used for storage comparison.
-   * @param op - SQL operator used by the fixture expression.
-   * @param value - Runtime value to validate, normalize, or map.
+   * @param column - Column reference or name to filter on.
+   * @param op - Comparison operator (eq, neq, gt, gte, lt, lte).
+   * @param value - Value to compare against the column.
    *
-   * @returns A fresh builder with the new predicate combined with any existing filter
-   *   using AND.
+   * @returns A fresh builder with the combined predicate.
    */
   where<TCol extends ColumnRef | string>(
     column: TCol,
@@ -271,12 +270,11 @@ type DeleteBuilder<THandle extends TableHandle = TableHandle, TResult = NoReturn
   /**
    * Adds a filter and combines it with any existing predicate using AND.
    *
-   * @param column - Authored or observed column metadata used for storage comparison.
-   * @param op - SQL operator used by the fixture expression.
-   * @param value - Runtime value to validate, normalize, or map.
+   * @param column - Column reference or name to filter on.
+   * @param op - Comparison operator (eq, neq, gt, gte, lt, lte).
+   * @param value - Value to compare against the column.
    *
-   * @returns A fresh builder with the new predicate combined with any existing filter
-   *   using AND.
+   * @returns A fresh builder with the combined predicate.
    */
   where<TCol extends ColumnRef | string>(
     column: TCol,

@@ -420,8 +420,8 @@ function projectPlanningColumn(
 /**
  * Checks managed relation evidence before adding its planning representation.
  *
- * @param relation - Authored or canonical relation addressed by this operation.
- * @param tables - Observed table definitions used to build fixture catalog evidence.
+ * @param relation - Observed relation to check against the desired schema.
+ * @param tables - Accumulator for validated, managed tables used in planning.
  * @param identities - Canonical identity operations for the resolved namespace context.
  * @param desiredTables - Desired tables indexed by canonical relation identity.
  */
