@@ -1,19 +1,15 @@
 export { add, prepareUpdatePatch, type Addition, type UpdatePatch } from './arithmetic'
-export {
-  createDeleteBuilder,
-  createInsertBuilder,
-  createTableBuilder,
-  createUpdateBuilder,
-  type DeleteBuilder,
-  type InsertBuilder,
-  type InsertConflictBuilder,
-  type InsertValuesBuilder,
-  type QueryBuilder,
-  type SelectBuilder,
-  type UpdateBuilder,
-  type UpdateSetBuilder,
-  type WriteResult,
-} from './builder'
+export { createDeleteBuilder, createInsertBuilder, createUpdateBuilder } from './writes'
+export type {
+  DeleteBuilder,
+  InsertBuilder,
+  InsertConflictBuilder,
+  InsertValuesBuilder,
+  UpdateBuilder,
+  UpdateSetBuilder,
+  WriteResult,
+} from './writeTypes'
+export { createTableBuilder, type QueryBuilder, type SelectBuilder } from './builder'
 export {
   assertCompiledQuery,
   markCompiledQuery,

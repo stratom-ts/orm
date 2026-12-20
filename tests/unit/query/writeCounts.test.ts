@@ -65,6 +65,58 @@ it('should preserve counts and write-result types through every terminal', async
   }
 })
 
+it('should distinguish a projected rowCount column from the affected count', async () => {
+  const Totals = defineTable(
+    'totals',
+    { id: number(), rowCount: number() },
+    { primaryKey: 'id' },
+  )
+
+  const db = createDatabase({
+    connector: customConnector('postgresql'),
+    schemas: [Totals],
+    operationSessionProvider: createControllableProvider({
+      rowCount: 1,
+      queryRows: () => [{ rowCount: 42 }],
+    }).provider,
+  })
+
+  try {
+    const root = db.from(Totals)
+    const projected = root.select([Totals.rowCount])
+    const write = db.insert(Totals).values({ id: 2, rowCount: 42 })
+    const returning = write.returning([Totals.rowCount])
+    const count = write.returningNone()
+
+    expectTypeOf<ReturnType<typeof root.execute>>().toEqualTypeOf<
+      Promise<{ id: number; rowCount: number }[]>
+    >()
+
+    expectTypeOf<ReturnType<typeof projected.execute>>().toEqualTypeOf<
+      Promise<{ rowCount: number }[]>
+    >()
+
+    expectTypeOf<
+      Awaited<ReturnType<typeof projected.executeTakeFirstOrThrow>>
+    >().not.toHaveProperty('id')
+
+    expectTypeOf<ReturnType<typeof returning.execute>>().toEqualTypeOf<
+      ReturnType<typeof projected.execute>
+    >()
+
+    expectTypeOf<ReturnType<typeof count.execute>>().not.toEqualTypeOf<
+      ReturnType<typeof returning.execute>
+    >()
+
+    await expect(projected.execute()).resolves.toEqual([{ rowCount: 42 }])
+    await expect(returning.execute()).resolves.toEqual([{ rowCount: 42 }])
+    await expect(returning.executeTakeFirstOrThrow()).resolves.toEqual({ rowCount: 42 })
+    await expect(count.execute()).resolves.toEqual({ rowCount: 1 })
+  } finally {
+    await db.close()
+  }
+})
+
 it('should clear returning immutably and preserve conflict and filter chains', async () => {
   const db = countDatabase(0)
   try {
