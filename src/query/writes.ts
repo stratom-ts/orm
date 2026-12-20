@@ -283,7 +283,7 @@ function buildInsertAst<THandle extends TableHandle>(
  * result.
  *
  * @example
- *   const result = await runWrite(dialect, executor, handle, mapper, insertAst)
+ *   const result = await runWrite(query, executor, handle, mapper, insertAst)
  *
  * @param query - Resolved query compilation and relation-member lookup operations.
  * @param executor - Database executor.

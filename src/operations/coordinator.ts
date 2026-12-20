@@ -357,24 +357,12 @@ class OperationCoordinator {
     assertProvider(provider)
   }
 
-  /**
-   * Tests whether a token belongs to this coordinator and remains active.
-   *
-   * @example
-   *   coordinator.isActiveToken(token)
-   *
-   * @param token - Operation token to test.
-   */
+  /** Tests whether a token belongs to this coordinator and remains active. */
   isActiveToken(token: OperationToken | undefined): boolean {
     return token?.coordinator === this && token.active
   }
 
-  /**
-   * Returns this coordinator's active token from asynchronous context.
-   *
-   * @example
-   *   const token = coordinator.currentToken()
-   */
+  /** Walks enclosing operations to detect reentry even across other coordinators. */
   currentToken(): OperationToken | undefined {
     let frame = getActiveOperation().getStore()
 
@@ -449,10 +437,9 @@ class OperationCoordinator {
   }
 
   /**
-   * Closes the provider after all queued operations finish.
-   *
-   * @example
-   *   await coordinator.close()
+   * Stops any root stream and drains queued operations before closing the provider.
+   * If stopping the stream and closing the provider both fail, the stream failure
+   * remains primary and the provider failure is reported as a cleanup failure.
    */
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise
@@ -478,8 +465,9 @@ class OperationCoordinator {
    * Opens, executes, verifies, and releases one exclusive operation session.
    *
    * @param previous - Queue promise for the preceding root operation.
-   * @param parent - Parent relation or syntax node used by the fixture scenario.
-   * @param operation - Work to run within the current session or error boundary.
+   * @param parent - Enclosing operation frame, if any, captured when the call was queued.
+   * @param operation - Work to run on the leased session.
+   * @param tracing - Optional tracing for queries on this session.
    *
    * @returns The callback result after identity verification and lease release succeed.
    */
@@ -530,8 +518,10 @@ class OperationCoordinator {
    * @param state - Shared mutable state that preserves progress and cleanup outcomes
    *   across calls.
    * @param previous - Queue promise for the preceding root operation.
-   * @param parent - Parent relation or syntax node used by the fixture scenario.
-   * @param operation - Work to run within the current session or error boundary.
+   * @param parent - Enclosing frame linked to the new token so active ancestors
+   *   remain visible to reentry checks.
+   * @param operation - Work to run on the leased session.
+   * @param tracing - Optional tracing for queries on this session.
    */
   private async performOperation<T>(
     state: OperationState<T>,

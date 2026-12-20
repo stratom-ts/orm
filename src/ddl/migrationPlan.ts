@@ -1512,19 +1512,9 @@ function reconcileExistingColumns(input: ExistingColumnReconciliation): void {
 }
 
 /**
- * Initializes physical-name reservations and namespace steps before desired relations are
- * planned.
- *
- * @param planningCatalog - Validated catalog fields used by Migration Plan construction.
- * @param naming - Physical-name generation, validation, and uniqueness rules.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param ownership - Resolved migration authority for relations, absences, and complete
- *   namespaces.
- * @param sortedCatalogTables - Catalog relations in the expected canonical fixture order.
- * @param steps - Mutable Migration Plan steps accumulated before canonical ordering.
- *
- * @returns Physical-name reservations and namespace steps before desired relations are
- *   planned.
+ * Validates owned names and reserves observed names in canonical relation order
+ * before planning desired tables. Appends missing namespace steps and returns the
+ * registries and reservation helpers shared by subsequent planning steps.
  */
 function createPlanningReservations(
   planningCatalog: PlanningCatalog,

@@ -4,6 +4,7 @@ import type { CompiledQuery } from '../types'
 
 import type { PostgresQueryRelation } from './compile'
 
+/** Session values needed for two differently qualified names to denote one relation. */
 export type SessionRequirement = Readonly<{ database?: string; schema?: string }>
 export type SessionRequirements = Map<string, SessionRequirement>
 

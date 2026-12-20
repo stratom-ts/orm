@@ -34,14 +34,7 @@ type PhysicalNamingProfile = Readonly<{
    * @returns The policy-normalized key used for identifier equality.
    */
   comparisonKey(name: string): string
-  /**
-   * Selects the uniqueness scope used to reserve one kind of physical name.
-   *
-   * @param kind - Native relation or query kind used to select fixture evidence.
-   *
-   * @returns The physical-name uniqueness scope required by the selected dialect and
-   *   object kind.
-   */
+  /** Selects where a relation, index, or constraint name must be unique. */
   scope(
     kind: PhysicalNameKind,
   ): 'namespaceRelations' | 'relationConstraints' | 'tableLocal'
@@ -64,9 +57,6 @@ const UTF8_ENCODER = new TextEncoder()
 /**
  * Serializes a physical-name seed into its canonical digest input.
  *
- * @example
- *   const input = serializePhysicalNameSeed(seed)
- *
  * @param seed - Physical-name seed.
  */
 function serializePhysicalNameSeed(seed: PhysicalNameSeed): string {
@@ -84,9 +74,6 @@ function serializePhysicalNameSeed(seed: PhysicalNameSeed): string {
 
 /**
  * Computes a 64-bit FNV-1a digest over the seed's canonical UTF-8 serialization.
- *
- * @example
- *   const digest = physicalNameDigest(seed)
  *
  * @param seed - Physical-name seed.
  */
@@ -151,9 +138,6 @@ const SUFFIX: Record<GeneratedPhysicalNameKind, string> = {
 
 /**
  * Generates a deterministic physical name within a profile's length limit.
- *
- * @example
- *   const name = generatePhysicalName(seed, profile)
  *
  * @param seed - Canonical physical-name seed.
  * @param profile - Physical naming profile.
@@ -348,9 +332,6 @@ function namespaceKey(identity: CanonicalRelationIdentity): string {
 /**
  * Builds the registry key for a physical-name uniqueness scope.
  *
- * @example
- *   const key = physicalNameScopeKey(profile, 'index', owner)
- *
  * @param profile - Physical naming profile.
  * @param kind - Physical-name kind.
  * @param owner - Owning relation identity.
@@ -384,9 +365,6 @@ type PhysicalNameRegistry = {
 
 /**
  * Creates a collision-detecting physical-name registry.
- *
- * @example
- *   const registry = createPhysicalNameRegistry(profile)
  *
  * @param profile - Physical naming profile.
  */

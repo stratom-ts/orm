@@ -1,9 +1,8 @@
 # Catalog observation stages
 
 Catalog observation turns a scoped `CatalogRequest` into a `CatalogSnapshot` for
-migration planning and execution. Each dialect owns this work inside its private
-`catalog.ts` module. The stages below describe the current PostgreSQL and SQLite
-implementations; they are not a shared generic decoder.
+migration planning and execution. Each dialect owns its observation stages
+and decodes native evidence according to its own catalog rules.
 
 Snapshots preserve the distinction between evidence and missing knowledge. A
 `CatalogFact` says `present`, `absent`, or carries a no-evidence state. A set reports
@@ -14,44 +13,40 @@ unavailability. Missing query rows alone never prove absence. See the
 
 ## PostgreSQL
 
-The entry point is private `introspectPostgresCatalog()` in
-[`postgres/catalog.ts`](../src/dialects/postgres/catalog.ts#L1519). It performs these
-stages in order:
+The PostgreSQL [catalog module](../src/dialects/postgres/catalog.ts) exposes
+`postgresCatalog.introspectCatalog(executor, request)`. Its implementation,
+`introspectCatalog()`, runs these stages on one session.
 
-1. **Acquire context and resolve the request.** [`readCatalogContext()`](../src/dialects/postgres/catalog.ts#L1178) reads server
-   version, `current_database()`, and `current_schema()`, then creates canonical
-   identities and resolves requested relations and namespaces. [`resolveCatalogScope()`](../src/dialects/postgres/catalog.ts#L1573)
-   derives the schema query scope and relation membership predicate. Servers below the
-   supported version use [`versionLimitedCatalog()`](../src/dialects/postgres/catalog.ts#L1476) to return explicit unavailable
-   evidence.
-2. **Acquire native evidence.** [`createCatalogQueries()`](../src/dialects/postgres/catalog.ts#L1133) builds scoped queries for
+1. **Resolve the request.** `readCatalogContext()` reads the server version,
+   `current_database()`, and `current_schema()` and resolves canonical identities.
+   `resolveCatalogScope()` selects schemas and builds the relation membership
+   predicate. Below PostgreSQL 12, `versionLimitedCatalog()` returns unavailable
+   evidence without reading the scoped catalog.
+2. **Acquire native evidence.** `createCatalogQueries()` builds scoped queries for
    namespaces, relations, columns, constraints, indexes, opaque objects, and name
-   reservations. [`readRawCatalogEvidence()`](../src/dialects/postgres/catalog.ts#L1807) executes them in order. These queries use
-   PostgreSQL catalogs such as `pg_class`, `pg_attribute`, `pg_constraint`, and
-   `pg_index`; native constraint and index definitions are retained where useful.
-3. **Validate consistency.** [`readCatalogEvidence()`](../src/dialects/postgres/catalog.ts#L1225) repeats the scoped namespace,
-   relation-member, and reservation observations and checks them against the first read.
-   It also rechecks requested relation identities and object IDs. A changed observation
-   throws retryable `MigrationError` at stage `introspection` with outcome `unchanged`.
-4. **Decode and assemble.**
-   [`assemblePostgresCatalog()`](../src/dialects/postgres/catalog.ts#L2156) uses strict
-   row decoders such as [`rowAt()`](../src/dialects/postgres/catalog.ts#L280),
-   [`stringAt()`](../src/dialects/postgres/catalog.ts#L298),
-   [`booleanAt()`](../src/dialects/postgres/catalog.ts#L354),
-   [`stringArrayAt()`](../src/dialects/postgres/catalog.ts#L464), and
-   [`formatPostgresCatalogDataType()`](../src/dialects/postgres/catalog.ts#L643). It
-   attaches columns, keys, foreign keys, indexes, opaque objects, and name reservations
-   to canonical relations. Constraint and index
-   decoding checks semantic validity and records native definitions; unsupported native
-   semantics remain represented as evidence rather than being simplified into portable
-   claims. Namespace and relation ordering is deterministic.
-5. **Build the snapshot.** [`createPostgresSnapshot()`](../src/dialects/postgres/catalog.ts#L2212) adds the source version, resolved
-   request, writable namespace context, supported capability evidence, complete
-   collection coverage, and ordered diagnostics.
+   reservations. `readRawCatalogEvidence()` runs them in that order. Sources include
+   `pg_class`, `pg_attribute`, `pg_constraint`, and `pg_index`.
+3. **Check for concurrent changes.** Within `readCatalogEvidence()`,
+   `verifyCatalogObservations()` repeats the namespace, member, and reservation
+   queries and compares the observations in scope. `assertRelationIdentityUnchanged()`
+   then rechecks requested relation identities and object IDs. A difference raises
+   a retryable `MigrationError` at stage `introspection` with outcome `unchanged`.
+4. **Decode and assemble.** `assemblePostgresCatalog()` uses `decodeCatalogRelations()`
+   to attach columns, keys, foreign keys, indexes, and opaque objects to canonical
+   relations. Strict decoders such as `rowAt()`, `stringAt()`, and `booleanAt()`
+   validate native fields. Constraint and index evidence preserves native definitions
+   and distinguishes validity from support for portable semantics. Assembly orders namespaces, relations, and reservations
+   deterministically.
+5. **Build the snapshot.** `createPostgresSnapshot()` adds version, request,
+   writable namespace context, capabilities, coverage, and ordered diagnostics.
+   `protectPostgresHistory()` checks history ownership when its namespace is in
+   scope and protects reserved storage from application migrations.
+   If requested, `observeRenameDependencies()` observes rename targets and inbound
+   references separately, without extending migration ownership.
 
-Malformed returned PostgreSQL context or catalog rows are `InvariantError` defects.
-Executor failures keep their original error path. In particular, a failed query is not
-recast as unavailable catalog capability evidence.
+Malformed PostgreSQL context or catalog rows raise `InvariantError` as defects.
+Executor failures propagate unchanged through the catalog module. A failed query
+does not establish that a catalog capability is unavailable.
 
 ### Invalid index recovery evidence
 
@@ -66,60 +61,64 @@ semantics before permitting concurrent operations. See
 
 ## SQLite
 
-The entry point is private `introspectSqliteCatalog()` in
-[`sqlite/catalog.ts`](../src/dialects/sqlite/catalog.ts#L1366). It tracks executor
-rejections before applying metadata recovery, so a thrown value from the executor is
-re-thrown unchanged even when it is an `InvariantError` or
-`SqliteTableMetadataError` instance.
+The SQLite [catalog module](../src/dialects/sqlite/catalog.ts) exposes
+`sqliteCatalog.introspectCatalog(executor, request)` through `introspectSqliteCatalog()`.
+It tracks executor rejections before `readSqliteCatalog()` starts reading metadata.
 
-1. **Acquire context and resolve the request.** [`readCatalogContext()`](../src/dialects/sqlite/catalog.ts#L822) decodes SQLite
-   version evidence, establishes the `main` writable namespace, and resolves canonical
-   relation identities. Requests for attached database relations or namespaces currently
-   raise `InvariantError`. Version metadata that
-   cannot be trusted, and versions below the supported range, produce snapshots with
-   unknown or unavailable evidence.
-2. **Acquire inventory.** [`readSqliteInventory()`](../src/dialects/sqlite/catalog.ts#L1731) reads `database_list` and
-   `table_list`, then reads schema definitions from `sqlite_schema`. It validates
-   database aliases and relation uniqueness, and records views, triggers, and possible
-   external dependencies. [`readTableInventory()`](../src/dialects/sqlite/catalog.ts#L1523) keeps both the native table inventory
-   and schema rows for later proof.
-3. **Acquire scoped table evidence.** [`prepareSqliteCatalogEvidence()`](../src/dialects/sqlite/catalog.ts#L1778) selects requested
-   tables, validates relevant schema rows, and calls [`readTableEvidence()`](../src/dialects/sqlite/catalog.ts#L987) for native
-   `table_xinfo`, `index_list`, `index_xinfo`, and `foreign_key_list` observations.
-   `proveSqliteTables()` in [`sqlite/tableProof.ts`](../src/dialects/sqlite/tableProof.ts#L2957)
-   checks those observations against parsed table and index definitions from
-   `sqlite_schema`. This cross-check supports claims about columns, keys, constraints,
-   indexes, and opaque native objects. It complements PostgreSQL's native catalog
-   evidence; both paths preserve facts that cannot be reduced to portable semantics.
-4. **Validate consistency and reservations.** Before collecting global name
-   reservations, [`collectConsistentNameReservations()`](../src/dialects/sqlite/catalog.ts#L1444) calls [`assertCatalogUnchanged()`](../src/dialects/sqlite/catalog.ts#L1118).
-   The consistency checks repeat scoped database, table, schema, column, index, and
-   foreign-key observations. Owned metadata errors can become unknown snapshot evidence;
-   executor rejections remain unchanged.
-5. **Assemble the snapshot.** [`buildSqliteSnapshot()`](../src/dialects/sqlite/catalog.ts#L1471) and
-   [`buildMainCatalogNamespace()`](../src/dialects/sqlite/catalog.ts#L1547) combine proven relations, diagnostics, reservations,
-   capabilities, and coverage. A per-table proof error is retained on that relation and
-   makes relation coverage partial. External namespace dependencies can restrict
-   management and opaque-object coverage without claiming those objects are absent.
+1. **Resolve the request.** `readCatalogContext()` reads `sqlite_version()`, establishes
+   `main` as the writable namespace, and resolves canonical identities. Attached
+   database targets and registration defaults outside `main` raise `InvariantError`.
+   Malformed version evidence produces unknown coverage. Versions below 3.37.0
+   produce unavailable evidence.
+2. **Acquire inventory.** `readSqliteInventory()` reads `database_list`, then
+   `readTableInventory()` reads `table_list` and `sqlite_schema`. The inventory
+   validates database aliases and relation uniqueness and records views, triggers,
+   and possible external dependencies.
+3. **Acquire table evidence.** `prepareSqliteCatalogEvidence()` checks history
+   ownership with `reserveSqliteHistory()`, selects requested tables, and validates
+   schema rows. `readTableEvidence()` batches `table_xinfo`, `index_list`,
+   `foreign_key_list`, and `index_xinfo` observations. Index lists also cover
+   ordinary tables outside the request so their names can be reserved.
+4. **Prove table facts.** `proveSqliteTables()` in the
+   [table proof module](../src/dialects/sqlite/tableProof.ts) checks observations
+   against table and index definitions from `sqlite_schema`. The
+   [definition parser](../src/dialects/sqlite/nativeDefinition.ts) extracts evidence
+   with `parseSqliteTableDefinition()` and `parseSqliteIndexDefinition()`. The
+   [SQL scanner](../src/dialects/sqlite/sqlScan.ts) also supports lightweight token
+   checks that do not require a full definition. Table proof preserves
+   opaque native objects, records local proof failures, checks for invalid
+   foreign-key parents in a single pass, and orders relations by canonical identity.
+5. **Check consistency and reserve names.** `collectConsistentNameReservations()`
+   calls `assertCatalogUnchanged()` before collecting global reservations. It
+   rechecks database aliases, scoped tables, schema rows, and reservation index
+   lists. It also rechecks column, index, and foreign-key observations for scoped
+   tables without acquisition errors. Row order may change, but duplicate counts
+   must agree.
+6. **Assemble the snapshot.** `buildSqliteSnapshot()` uses `buildMainCatalogNamespace()`
+   to apply external dependency restrictions and report relation coverage. Attached
+   or temporary databases can limit management and opaque-object coverage. If a
+   scoped table fails proof, the snapshot retains the relation and a diagnostic,
+   marks relation coverage partial, and reports unknown name reservation coverage.
+   If requested, `observeSqliteRenameDependencies()` observes all of `main` separately
+   without extending migration ownership.
 
-`SqliteTableMetadataError` is an internal tagged error for recognized table-proof
-failures. Malformed inventory or context that the owned boundary can safely classify
-produces `unknown` coverage with a diagnostic. Errors during proof of an individual
-table produce partial coverage. Unexpected thrown values are defects and are never
-converted into catalog capability evidence. This follows
-[ADR 0003](adr/0003-expected-errors-and-defects.md): boundaries recognize only errors
-they own and preserve other failures.
+SQLite distinguishes a malformed result from a failed query. An inventory
+`InvariantError`, a `SqliteTableMetadataError` that escapes table evidence
+preparation, or either error during consistency and reservation checks produces
+unknown coverage and a diagnostic through `invalidSqliteCatalog()`. This includes
+observations that change between reads. Executor rejections propagate unchanged
+even when they have one of those error types. Unexpected failures also propagate
+unchanged, as required by [ADR 0003](adr/0003-expected-errors-and-defects.md).
 
 ## Change-driven boundaries
 
-Keep the public seam as the complete dialect facet, `CatalogIntrospector` returning a
-complete `CatalogSnapshot`. The exported `postgresCatalog` and `sqliteCatalog` facet
-values keep their implementations private. A future extraction is useful if PostgreSQL
-native query acquisition starts changing independently from strict row decoding and
-snapshot assembly; that is a cohesive seam with an independent change pattern. SQLite's
-table proof already has its own module for the same reason. Keep new helpers private
-unless a real consumer needs a stable interface. Do not add mirrored empty modules or a
-generic decoder for these different evidence paths.
+Keep the dialect contract at `CatalogIntrospector.introspectCatalog()`. Callers
+receive a `CatalogSnapshot` with explicit coverage. The exported `postgresCatalog`
+and `sqliteCatalog` facets keep their helpers private. Consider separating PostgreSQL
+query acquisition if it starts changing independently of row decoding and snapshot
+assembly. SQLite's table proof already has its own module for the same reason.
+Keep new helpers private unless a consumer needs a stable interface. Avoid mirrored
+empty modules or a generic decoder for these different evidence paths.
 
 Any split must retain malformed-metadata behavior, tagged facts/coverage/capabilities,
 diagnostics, and expected-error boundaries. It must also preserve canonical relation

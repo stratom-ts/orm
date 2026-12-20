@@ -989,13 +989,7 @@ function collectSqliteDependencyEvidence(
   return initialManaged
 }
 
-/**
- * Validates the server version required to interpret native catalog evidence.
- *
- * @param versionRows - Native server-version observations supplied by the fixture.
- *
- * @returns The validated native SQLite version used to select catalog capabilities.
- */
+/** Validates the single sqlite_version() row and parses its numeric components. */
 function decodeSqliteVersion(versionRows: unknown[]) {
   if (versionRows.length !== 1)
     throw new InvariantError('SQLite sqlite_version() must return exactly one row')
@@ -1295,10 +1289,10 @@ async function readTableEvidence(
  * Rechecks database, table, schema, and reservation inventory before returning a
  * snapshot.
  *
- * @param assertSame - Callback that checks identity equivalence under the fixture policy.
+ * @param assertSame - Compares decoded rows as multisets, preserving duplicate counts.
  * @param databases - Observed native database aliases from the initial inventory.
  * @param executor - Executor that owns the physical session used for SQL calls.
- * @param scopedRows - Native observations filtered to the requested namespace scope.
+ * @param scopedRows - Filters table rows to the requested relations in main.
  * @param tableRows - Native table-list observations used as the consistency baseline.
  * @param schemaRows - Native sqlite_schema definitions used to verify relation and index
  *   evidence.
@@ -1343,13 +1337,14 @@ async function assertSqliteInventoryUnchanged(
 /**
  * Rechecks requested column, index, and foreign-key observations for catalog races.
  *
- * @param scopeRows - Native namespace observations for the requested catalog scope.
+ * @param scopeRows - Requested table rows in main.
  * @param executor - Executor that owns the physical session used for SQL calls.
- * @param assertSame - Callback that checks identity equivalence under the fixture policy.
+ * @param assertSame - Compares decoded rows as multisets, preserving duplicate counts.
  * @param xinfo - Native table-column observations indexed by table name.
  * @param indexLists - Native index-list observations indexed by owning table.
- * @param foreignKeys - Observed foreign keys or native composite-key rows to decode.
- * @param indexInfos - Native index-member observations indexed by physical index name.
+ * @param foreignKeys - Foreign keys grouped by originating table.
+ * @param indexInfos - Index members keyed by table and index name.
+ * @param errors - Tables with acquisition errors to skip during the second read.
  */
 async function assertSqliteTableEvidenceUnchanged(
   scopeRows: readonly TableRow[],
@@ -1491,7 +1486,7 @@ async function assertCatalogUnchanged(input: SqliteCatalogConsistency): Promise<
   )
 }
 
-/** Validates native relation evidence and resolves its catalog kind. */
+/** Reports unavailable evidence on SQLite versions before 3.37.0. */
 function versionLimitedCatalog(
   context: Awaited<ReturnType<typeof readCatalogContext>>,
 ): CatalogSnapshot {
@@ -1747,17 +1742,7 @@ function buildSqliteSnapshot(input: SqliteSnapshotAssembly) {
   }
 }
 
-/** Reports reservation errors on tables outside the returned relation scope. */
-/**
- * Reads and validates the native table inventory for observed database aliases.
- *
- * @param executor - Executor that owns the physical session used for SQL calls.
- * @param databaseAliases - Validated database aliases used to check table-list
- *   observations.
- * @param identities - Canonical identity operations for the resolved namespace context.
- *
- * @returns And validates the native table inventory for observed database aliases.
- */
+/** Checks database aliases and name uniqueness before selecting user objects in main. */
 async function readTableInventory(
   executor: CatalogExecutor,
   databaseAliases: Set<string>,
@@ -1786,8 +1771,7 @@ async function readTableInventory(
  * @param temporaryDatabase - Whether the native inventory includes a temporary database.
  * @param tableRows - Native table-list observations used as the consistency baseline.
  *
- * @returns True when views, triggers, and external namespaces that limit migration
- *   authority.
+ * @returns Whether an attached or temporary namespace may hide dependencies.
  */
 function appendDependencyDiagnostics(
   viewObjects: SchemaRow[],
@@ -1905,17 +1889,7 @@ async function reserveSqliteHistory(
   return enabled || state === 'ready'
 }
 
-/**
- * Reads requested table evidence and verifies that the native catalog remains unchanged.
- *
- * @param executor - Executor that owns the physical session used for SQL calls.
- * @param context - Resolved namespace, client, or session dependencies used by this
- *   operation.
- * @param inventory - Observed native databases, tables, schemas, and dependencies.
- *
- * @returns Validated SQLite inventory and member observations needed for catalog
- *   assembly.
- */
+/** Collects and proves scoped table evidence before the catalog consistency check. */
 async function prepareSqliteCatalogEvidence(
   executor: CatalogExecutor,
   context: Awaited<ReturnType<typeof readCatalogContext>>,
@@ -2092,22 +2066,8 @@ async function introspectSqliteCatalog(
 }
 
 /**
- * Combines primary-key, table SQL, and rowid evidence into portable key facts.
- *
- * @param row - Current native catalog row, insert row, or result object.
- * @param columns - Ordered column names, references, or observations used by this
- *   operation.
- * @param evidence - Validated native observations used to assemble portable catalog
- *   facts.
- * @param identities - Canonical identity operations for the resolved namespace context.
- * @param schema - Native schema definition used to check table SQL and relation identity.
- * @param nativeDefinition - Present, absent, or unsupported evidence for the native SQL
- *   definition.
- * @param tableOpaque - Mutable opaque evidence attached to the current table.
- * @param decodedColumns - Portable columns accumulated in native ordinal order.
- * @param managed - Whether the evidence still supports complete table management.
- *
- * @returns Primary-key, table SQL, and rowid evidence into portable key facts.
+ * Resolved request, inventory, table proof, and reservations used to build the snapshot.
+ * Assembly adds relation-specific failures to the inventory diagnostics.
  */
 type SqliteSnapshotAssembly = {
   schemaRows: SchemaRow[]

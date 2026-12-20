@@ -1189,7 +1189,18 @@ function collectQueryRequirements(
   }
 }
 
-/** Compiles the complete statement and snapshots every nested session requirement. */
+/**
+ * Compiles the complete statement and snapshots every nested session requirement.
+ * Without a registration default, an unqualified table stays unqualified.
+ *
+ * @example
+ *   compilePostgresQuery({
+ *     kind: 'select',
+ *     relation: { relation: 'users' },
+ *     selection: [{ kind: 'all' }],
+ *   })
+ *   // { sql: 'select * from "users" as "users"', params: [] }
+ */
 function compilePostgresQuery(
   node: SqlAst,
   resolveRelation: PostgresQueryRelationResolver = createPostgresQueryRelationResolver(),
