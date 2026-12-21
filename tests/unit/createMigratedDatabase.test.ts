@@ -29,6 +29,8 @@ function config(operationSessionProvider: OperationSessionProvider) {
   }
 }
 
+const afterCreate = { name: 'startup_events', idType: 'uuid' } as const
+
 it('should keep createDatabase synchronous and migration-free', async () => {
   const controls = createPostgresControllableProvider()
   const db = createDatabase(config(controls.provider))
@@ -42,6 +44,7 @@ it('should return a typed client only after the migration session is released', 
   const releasing = deferred()
   const finish = deferred()
   const controls = createPostgresControllableProvider({
+    afterCreate,
     beforeRelease: async () => {
       releasing.resolve()
       await finish.promise
@@ -77,7 +80,7 @@ it('should restrict startup controls even when callers supply extra options', as
   type Options = NonNullable<Parameters<typeof createMigratedDatabase>[1]>
   expectTypeOf<keyof Options>().toEqualTypeOf<'signal' | 'lockTimeoutMs'>()
 
-  const controls = createPostgresControllableProvider()
+  const controls = createPostgresControllableProvider({ afterCreate })
   const options = { lockTimeoutMs: 5_000, statementTimeoutMs: -1 }
   const db = await createMigratedDatabase(config(controls.provider), options)
 
@@ -152,6 +155,7 @@ it('should retain rollback and ordered release and shutdown failures', async () 
 it('should reject readiness when release fails after a successful migration', async () => {
   const release = new Error('release failed')
   const controls = createPostgresControllableProvider({
+    afterCreate,
     releaseFailure: { session: 1, value: release },
   })
 
@@ -169,6 +173,7 @@ it('should reject readiness when release fails after a successful migration', as
 it('should keep an unknown commit outcome visible without replaying', async () => {
   const failure = new Error('lost commit acknowledgement')
   const controls = createPostgresControllableProvider({
+    afterCreate,
     beforeCall: async (_session, sql) => {
       if (/^commit$/i.test(sql)) throw failure
     },

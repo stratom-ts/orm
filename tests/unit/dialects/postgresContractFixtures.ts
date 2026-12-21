@@ -13,13 +13,9 @@ import type {
 import { column, defineTable, postgresDialect } from '@/index'
 import { extractStorageFacts } from '@/schemas/valibot/storageFacts'
 
-import {
-  applyPostgresFixtureDdl,
-  postgresFixtureCatalogRows,
-} from '../helpers/postgresDdlCatalog'
-
 import type { MigrationContractCase, QueryCompilerScenarios } from './dialectContractKit'
 import type { DialectLifecycleContractRuntime } from './dialectMemberContract'
+import { observePostgresValidation } from './postgresMigrationObservations'
 import {
   createMockPostgresConnector,
   createMockStatement,
@@ -622,8 +618,46 @@ function createPostgresLifecycleExpectation() {
 }
 
 type PostgresLifecycleFixtureState = {
+  createdSchema: boolean
   createdRelation: Readonly<{ schema: string; relation: string }> | undefined
   selectedConnector: ReturnType<typeof createMockPostgresConnector> | undefined
+}
+
+function acknowledgeLifecycleWrite(sql: string, state: PostgresLifecycleFixtureState) {
+  if (!state.createdSchema && sql === 'create schema if not exists "contract_schema"') {
+    state.createdSchema = true
+    return
+  }
+
+  if (
+    !state.createdSchema ||
+    state.createdRelation ||
+    !sql.startsWith('create table "contract_schema"."lifecycle_records"')
+  ) {
+    throw new Error(`Unexpected lifecycle write: ${sql}`)
+  }
+
+  state.createdRelation = {
+    schema: 'contract_schema',
+    relation: 'lifecycle_records',
+  }
+
+  observePostgresValidation({
+    namespaceContext,
+    tables: [
+      {
+        schema: 'contract_schema',
+        name: 'lifecycle_records',
+        columns: [
+          { name: 'id', dataType: 'text', isNullable: false },
+          { name: 'label', dataType: 'text', isNullable: false },
+        ],
+        primaryKey: { name: 'lifecycle_records_pkey', columns: ['id'] },
+      },
+    ],
+    nameReservations: [],
+    constraintNameReservations: [],
+  })
 }
 
 /**
@@ -666,44 +700,13 @@ function prepareLifecycleStatement(
             : [],
   )
 
-  if (!/^create table "contract_schema"\."lifecycle_records"/i.test(sql)) {
-    return statement
-  }
+  if (!/^(create|alter|drop|truncate|insert|update|delete)\b/i.test(sql)) return statement
 
-  return {
-    ...statement,
-    /** Runs a fixture statement with configured outcomes. */
-    async run() {
-      state.createdRelation = {
-        schema: 'contract_schema',
-        relation: 'lifecycle_records',
-      }
-      return { success: true }
-    },
-  }
-}
-
-/** Keeps the lifecycle fixture catalog consistent with successful DDL. */
-function prepareObservedLifecycleStatement(
-  sql: string,
-  state: PostgresLifecycleFixtureState,
-  connector: ReturnType<typeof createMockPostgresConnector>,
-  operationCommands: OperationCommand[],
-  tables: Parameters<typeof applyPostgresFixtureDdl>[1],
-) {
-  const rows = postgresFixtureCatalogRows(sql, tables)
-
-  if (rows) return createMockStatement(rows)
-
-  const statement = prepareLifecycleStatement(sql, state, connector, operationCommands)
-
-  const run = statement.run.bind(statement)
   return {
     ...statement,
     run: async () => {
-      const result = await run()
-      applyPostgresFixtureDdl(sql, tables)
-      return result
+      acknowledgeLifecycleWrite(sql, state)
+      return { success: true }
     },
   }
 }
@@ -715,18 +718,18 @@ function prepareObservedLifecycleStatement(
  */
 function createPostgresLifecycleRuntime(): DialectLifecycleContractRuntime {
   const state: PostgresLifecycleFixtureState = {
+    createdSchema: false,
     createdRelation: undefined,
     selectedConnector: undefined,
   }
 
   const operationCommands: OperationCommand[] = []
-  const tables: Parameters<typeof applyPostgresFixtureDdl>[1] = []
   const connector = createMockPostgresConnector({
     database: 'contract_database',
     currentSchema: 'contract_schema',
     /** Dispatches prepared fixture SQL and records lifecycle commands. */
     onPrepare: (sql) =>
-      prepareObservedLifecycleStatement(sql, state, connector, operationCommands, tables),
+      prepareLifecycleStatement(sql, state, connector, operationCommands),
   })
 
   return {
