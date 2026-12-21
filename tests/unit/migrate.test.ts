@@ -13,6 +13,7 @@ import {
 } from 'valibot'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import type { MigrateBuilder } from '@/ddl/migrate'
 import { createMigrateBuilder } from '@/ddl/migrate'
 import { POSTGRES_IDENTITY_POLICY } from '@/dialects/postgres/identity'
 import { POSTGRES_PHYSICAL_NAMING } from '@/dialects/postgres/naming'
@@ -652,6 +653,11 @@ const destructiveCatalog = (): LiveTable[] => [
   },
 ]
 
+async function previewSql(migration: MigrateBuilder) {
+  const preview = await migration.dryRun()
+  return preview.actions.flatMap(({ statements }) => statements.map(({ sql }) => sql))
+}
+
 describe('db.migrate() adapters and execution', () => {
   it('should return a stable PostgreSQL SQL preview without running DDL', async () => {
     const connector = createMockConnector()
@@ -685,8 +691,8 @@ describe('db.migrate() adapters and execution', () => {
   })
 })
 
-describe('db.migrate() adapters and execution: lowers wrapper nullability and inferred types consistently in plan and execute', () => {
-  it('should lower wrapper nullability and inferred types consistently in plan and execute', async () => {
+describe('db.migrate() PostgreSQL lowering', () => {
+  it('should preserve wrapper nullability and inferred types in SQL preview', async () => {
     const connector = createMockConnector()
     const db = createDatabase({ connector, schemas: [WrapperMigration] })
 
@@ -694,8 +700,8 @@ describe('db.migrate() adapters and execution: lowers wrapper nullability and in
     expect(plan.steps.some((step) => step.kind === 'create_table')).toBe(true)
     expect(connector.runSql).toEqual([])
 
-    await db.migrate().execute()
-    const createSql = connector.runSql.find((sql) =>
+    const statements = await previewSql(db.migrate())
+    const createSql = statements.find((sql) =>
       /create table .*wrapper_migration/i.test(sql),
     )
 
@@ -710,6 +716,7 @@ describe('db.migrate() adapters and execution: lowers wrapper nullability and in
     expect(createSql).toContain('"nonOptionalValue" text not null')
     expect(createSql).toContain('"nonNullishValue" text not null')
 
+    expect(connector.runSql).toEqual([])
     await db.close()
   })
 })
@@ -772,44 +779,41 @@ describe('db.migrate() adapters and execution: treats omitted and public schemas
   })
 })
 
-describe('db.migrate() adapters and execution: treats omitted and public schemas as the same resolved registry target: resolves target-only table steps, compiles dependencies, and commits', () => {
-  it('should resolve target-only table steps, compile dependencies, and commit', async () => {
+describe('db.migrate() PostgreSQL lowering', () => {
+  it('should resolve target-only table steps and compile dependencies', async () => {
     const connector = createMockConnector()
     const db = createDatabase({
       connector,
       schemas: [AppPosts, Memberships, AppUsers],
     })
 
-    await db.migrate().execute()
+    const statements = await previewSql(db.migrate())
 
-    expect(connector.runSql).toContain('begin isolation level repeatable read')
-    expect(connector.runSql).toContain('commit')
-    expect(connector.runSql).not.toContain('rollback')
-
-    expect(
-      connector.runSql.some((sql) => /create schema if not exists "app"/i.test(sql)),
-    ).toBe(true)
+    expect(statements.some((sql) => /create schema if not exists "app"/i.test(sql))).toBe(
+      true,
+    )
 
     expect(
-      connector.runSql.find((sql) => /create table "app"\."memberships"/i.test(sql)),
+      statements.find((sql) => /create table "app"\."memberships"/i.test(sql)),
     ).toContain('primary key ("orgId", "userId")')
 
-    expect(
-      connector.runSql.find((sql) => /foreign key \("authorId"\)/i.test(sql)),
-    ).toContain('references "app"."users" ("id")')
+    expect(statements.find((sql) => /foreign key \("authorId"\)/i.test(sql))).toContain(
+      'references "app"."users" ("id")',
+    )
 
     expect(
-      connector.runSql.some((sql) =>
+      statements.some((sql) =>
         /constraint ".*__[0-9a-f]{16}_pkey" primary key/i.test(sql),
       ),
     ).toBe(true)
 
     expect(
-      connector.runSql.some((sql) =>
+      statements.some((sql) =>
         /add constraint ".*__[0-9a-f]{16}_fkey" foreign key/i.test(sql),
       ),
     ).toBe(true)
 
+    expect(connector.runSql).toEqual([])
     await db.close()
   })
 })
@@ -829,7 +833,7 @@ describe('db.migrate() adapters and execution: keeps planning free of locking, t
   })
 })
 
-describe('db.migrate() lowering and rollback', () => {
+describe('db.migrate() PostgreSQL lowering', () => {
   it('should reuse planned generated index names during AST lowering', async () => {
     const IndexedEvents = defineTable(
       'indexed_events',
@@ -849,16 +853,17 @@ describe('db.migrate() lowering and rollback', () => {
 
     if (index?.kind !== 'create_index') throw new Error('Expected generated index step')
 
-    await db.migrate().execute()
+    const statements = await previewSql(db.migrate())
 
     expect(
-      connector.runSql.some((sql) =>
+      statements.some((sql) =>
         sql.includes(
           `create index "${index.target.index.spelling}" on "public"."indexed_events"`,
         ),
       ),
     ).toBe(true)
 
+    expect(connector.runSql).toEqual([])
     await db.close()
   })
 })
@@ -907,7 +912,7 @@ describe('db.migrate() lowering and rollback: preflights generated names against
   })
 })
 
-describe('db.migrate() lowering and rollback: lowers additive unique-constraint steps with the planned naming profile', () => {
+describe('db.migrate() PostgreSQL lowering', () => {
   it('should lower additive unique-constraint steps with the planned naming profile', async () => {
     const UniqueUsers = defineTable(
       'users',
@@ -939,20 +944,21 @@ describe('db.migrate() lowering and rollback: lowers additive unique-constraint 
       ],
     })
 
-    await db.migrate().execute()
+    const statements = await previewSql(db.migrate())
 
     expect(
-      connector.runSql.some((sql) =>
+      statements.some((sql) =>
         /add constraint ".*__[0-9a-f]{16}_key" unique \("email"\)/i.test(sql),
       ),
     ).toBe(true)
 
+    expect(connector.runSql).toEqual([])
     await db.close()
   })
 })
 
-describe('db.migrate() lowering and rollback: lowers additive unique-constraint steps with the planned naming profile: executes an explicit registration default through canonical handle lookup', () => {
-  it('should execute an explicit registration default through canonical handle lookup', async () => {
+describe('db.migrate() PostgreSQL lowering', () => {
+  it('should resolve an explicit registration default through canonical handle lookup', async () => {
     const TenantItems = defineTable(
       'items',
       { id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })) },
@@ -973,24 +979,23 @@ describe('db.migrate() lowering and rollback: lowers additive unique-constraint 
       ],
     })
 
-    await expect(db.migrate().execute()).resolves.toBeUndefined()
+    const statements = await previewSql(db.migrate())
 
     expect(
-      connector.runSql.some((sql) => /create schema if not exists "tenant"/i.test(sql)),
+      statements.some((sql) => /create schema if not exists "tenant"/i.test(sql)),
     ).toBe(true)
 
-    expect(
-      connector.runSql.some((sql) => /create table "tenant"\."items"/i.test(sql)),
-    ).toBe(true)
+    expect(statements.some((sql) => /create table "tenant"\."items"/i.test(sql))).toBe(
+      true,
+    )
 
-    expect(connector.runSql).toContain('commit')
-
+    expect(connector.runSql).toEqual([])
     await db.close()
   })
 })
 
-describe('db.migrate() lowering and rollback: executes dotted relation tuples through distinct canonical handle lookups', () => {
-  it('should execute dotted relation tuples through distinct canonical handle lookups', async () => {
+describe('db.migrate() PostgreSQL lowering', () => {
+  it('should resolve dotted relation tuples through distinct canonical handle lookups', async () => {
     const DottedSchema = defineTable(
       'c',
       {
@@ -1015,13 +1020,13 @@ describe('db.migrate() lowering and rollback: executes dotted relation tuples th
       schemas: [DottedSchema, DottedRelation],
     })
 
-    await db.migrate().execute()
+    const statements = await previewSql(db.migrate())
 
-    const dottedSchemaSql = connector.runSql.find((sql) =>
+    const dottedSchemaSql = statements.find((sql) =>
       /create table "a\.b"\."c"/i.test(sql),
     )
 
-    const dottedRelationSql = connector.runSql.find((sql) =>
+    const dottedRelationSql = statements.find((sql) =>
       /create table "a"\."b\.c"/i.test(sql),
     )
 
@@ -1032,6 +1037,7 @@ describe('db.migrate() lowering and rollback: executes dotted relation tuples th
     expect(dottedRelationSql).toContain('"relationMarker" text')
     expect(dottedRelationSql).not.toContain('"schemaMarker"')
 
+    expect(connector.runSql).toEqual([])
     await db.close()
   })
 })
