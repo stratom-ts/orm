@@ -709,9 +709,7 @@ describe('Migration Plan phase and target ordering', () => {
       steps: expectedCanonicalMigrationSteps,
     })
   })
-})
 
-describe('Migration Plan ordering and semantic profiles', () => {
   it('should use locale-independent code-unit target ordering', () => {
     const Lowercase = defineTable(
       'alpha',
@@ -789,7 +787,7 @@ function assertEquivalentRegistrationProfiles(
   )
 }
 
-describe('Migration Plan ordering and semantic profiles: produces equal Migration Plans for omitted and explicit resolved defaults', () => {
+describe('Migration Plan namespace resolution', () => {
   it('should produce equal Migration Plans for omitted and explicit resolved defaults', () => {
     const Omitted = defineTable(
       'items',
@@ -841,7 +839,7 @@ describe('Migration Plan ordering and semantic profiles: produces equal Migratio
   })
 })
 
-describe('Migration Plan ordering and semantic profiles: uses an explicit registration default before the session writable default', () => {
+describe('Migration Plan registration defaults', () => {
   it('should use an explicit registration default before the session writable default', () => {
     const Omitted = defineTable(
       'items',
@@ -861,9 +859,7 @@ describe('Migration Plan ordering and semantic profiles: uses an explicit regist
       }),
     ).toEqual(planMigration([Tenant], emptyCatalog(), postgresDialect))
   })
-})
 
-describe('Migration Plan ordering and semantic profiles: uses an explicit registration default before the session writable default: applies the registration default to foreign-key targets', () => {
   it('should apply the registration default to foreign-key targets', () => {
     const Parent = defineTable(
       'parents',
@@ -899,7 +895,7 @@ describe('Migration Plan ordering and semantic profiles: uses an explicit regist
   })
 })
 
-describe('Migration Plan ordering and semantic profiles: keeps structured migration registrations distinct without dotted keys', () => {
+describe('Migration Plan relation identity', () => {
   it('should keep structured migration registrations distinct without dotted keys', () => {
     const definitions = [
       ['c', 'a.b'],
@@ -940,7 +936,7 @@ describe('Migration Plan ordering and semantic profiles: keeps structured migrat
   })
 })
 
-describe('Migration Plan determinism and semantic profiles', () => {
+describe('Migration Plan determinism', () => {
   it('should be invariant to registered table and catalog collection order', () => {
     const handles = [Accounts, AuditEvents, Comments, Users]
     const catalog = mixedCatalog()
@@ -969,7 +965,7 @@ describe('Migration Plan determinism and semantic profiles', () => {
   })
 })
 
-describe('Migration Plan determinism and semantic profiles: records the resolved semantic profile every step was built under', () => {
+describe('Migration Plan semantic profiles', () => {
   it('should record the resolved semantic profile every step was built under', () => {
     const schemas = [Users]
     const registrationDefault = [{ role: 'schema' as const, spelling: 'tenant' }]
@@ -990,9 +986,7 @@ describe('Migration Plan determinism and semantic profiles: records the resolved
       registrationDefault,
     })
   })
-})
 
-describe('Migration Plan determinism and semantic profiles: keeps step kinds and phase order stable while targets stay profile-local', () => {
   it('should keep step kinds and phase order stable while targets stay profile-local', () => {
     const Items = defineTable(
       'items',

@@ -157,7 +157,7 @@ describe('select compile', () => {
   })
 })
 
-describe('select compile: should compile where with column ref and and/or/not', () => {
+describe('select predicates', () => {
   it('should compile where with column ref and and/or/not', async () => {
     const connector = createMockConnector()
     const db = createDatabase({ connector, schemas: [Users] })
@@ -201,7 +201,7 @@ describe('select compile: should compile where with column ref and and/or/not', 
   })
 })
 
-describe('select compile: should compile multi-column orderBy and limit/offset', () => {
+describe('select ordering and pagination', () => {
   it('should compile multi-column orderBy and limit/offset', async () => {
     const connector = createMockConnector()
     const db = createDatabase({ connector, schemas: [Users] })
@@ -225,7 +225,7 @@ describe('select compile: should compile multi-column orderBy and limit/offset',
   })
 })
 
-describe('select compile: should accumulate repeated predicates in one complete compiled query', () => {
+describe('select clause composition', () => {
   it('should accumulate repeated predicates in one complete compiled query', async () => {
     const connector = createMockConnector()
     const db = createDatabase({ connector, schemas: [Users] })
@@ -345,7 +345,7 @@ function compilePublicExpressionQuery(db: Db) {
     .compile()
 }
 
-describe('select expressions and aggregates: should compile public expression helpers and chained clauses', () => {
+describe('select expression helpers', () => {
   it('should compile public expression helpers and chained clauses', async () => {
     const connector = createMockConnector()
     const db = createDatabase({ connector, schemas: [Users] })
@@ -446,7 +446,7 @@ describe('select namespace resolution', () => {
   })
 })
 
-describe('select namespace resolution: uses the registration default for omitted PostgreSQL relations over current_schema', () => {
+describe('select registration defaults', () => {
   it('should use the registration default for omitted PostgreSQL relations over current_schema', async () => {
     const TenantUsers = defineTable(
       'tenant_users',
@@ -484,7 +484,7 @@ describe('select namespace resolution: uses the registration default for omitted
   })
 })
 
-describe('select namespace resolution: resolves reference column types through matching omitted relation intent', () => {
+describe('select reference types', () => {
   it('should resolve reference column types through matching omitted relation intent', () => {
     const BareUsers = defineTable(
       'users',
@@ -521,7 +521,7 @@ describe('select namespace resolution: resolves reference column types through m
   })
 })
 
-describe('select namespace resolution: fails safely when omitted and explicit-schema handles may coincide by session', () => {
+describe('select ambiguous relation identity', () => {
   it('should fail safely when omitted and explicit-schema handles may coincide by session', async () => {
     const BareUsers = defineTable(
       'users',
@@ -610,7 +610,7 @@ describe('select session identity and mapping', () => {
   })
 })
 
-describe('select session identity and mapping: uses one non-public PostgreSQL session schema for migration identity and CRUD', () => {
+describe('select and migration session identity', () => {
   it('should use one non-public PostgreSQL session schema for migration identity and CRUD', async () => {
     const Items = defineTable(
       'items',
@@ -661,7 +661,7 @@ describe('select session identity and mapping: uses one non-public PostgreSQL se
   })
 })
 
-describe('select reference mapping and database guards', () => {
+describe('select reference mapping in the public schema', () => {
   it('should conditionally reconcile omitted references with explicit public on a public session', async () => {
     const BareUsers = defineTable(
       'users',
@@ -707,7 +707,7 @@ describe('select reference mapping and database guards', () => {
   })
 })
 
-describe('select reference mapping and database guards: rejects omitted-to-public reference mapping on a tenant session before SQL', () => {
+describe('select reference mapping on tenant schemas', () => {
   it('should reject omitted-to-public reference mapping on a tenant session before SQL', async () => {
     const BareUsers = defineTable(
       'users',
@@ -800,7 +800,7 @@ function createTenantEventsTable(
   )
 }
 
-describe('select reference mapping and database guards: maps and executes database-plus-schema relations on the matching database', () => {
+describe('select database-qualified relations', () => {
   it('should map and execute database-plus-schema relations on the matching database', async () => {
     const TenantOwners = defineTable(
       'owners',
@@ -847,7 +847,7 @@ describe('select reference mapping and database guards: maps and executes databa
   })
 })
 
-describe('select reference mapping and database guards: rejects a mismatched authored PostgreSQL database before issuing query SQL', () => {
+describe('select PostgreSQL database guard', () => {
   it('should reject a mismatched authored PostgreSQL database before issuing query SQL', async () => {
     const TenantEvents = defineTable(
       'events',

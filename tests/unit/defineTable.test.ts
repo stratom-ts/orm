@@ -182,7 +182,7 @@ describe('defineTable', () => {
   })
 })
 
-describe('defineTable: retains ordered multi-role namespace intent on column refs', () => {
+describe('defineTable namespace intent', () => {
   it('should retain ordered multi-role namespace intent on column refs', () => {
     const TenantEvents = defineTable(
       'events',
@@ -208,9 +208,7 @@ describe('defineTable: retains ordered multi-role namespace intent on column ref
 
     expect(TenantEvents.id.relation).toEqual(TenantEvents.getTableMetadata().relation)
   })
-})
 
-describe('defineTable: normalizes an empty namespace to omitted intent in runtime and types', () => {
   it('should normalize an empty namespace to omitted intent in runtime and types', () => {
     const Events = defineTable(
       'events',
@@ -231,7 +229,7 @@ describe('defineTable: normalizes an empty namespace to omitted intent in runtim
   })
 })
 
-describe('defineTable: should support composite primary keys and index configs', () => {
+describe('defineTable keys and indexes', () => {
   it('should support composite primary keys and index configs', () => {
     const Membership = defineTable(
       'memberships',
@@ -256,9 +254,7 @@ describe('defineTable: should support composite primary keys and index configs',
       { columns: ['orgId', 'role'], unique: true },
     ])
   })
-})
 
-describe('defineTable: should reject string index shorthand', () => {
   it('should reject string index shorthand', () => {
     expect(() =>
       defineTable(
@@ -317,7 +313,7 @@ describe('defineTable structural validation', () => {
   })
 })
 
-describe('defineTable structural validation: should throw SchemaError when a column name collides with a reserved handle method', () => {
+describe('defineTable column validation', () => {
   it('should throw SchemaError when a column name collides with a reserved handle method', () => {
     expect(() =>
       defineTable(
@@ -344,9 +340,7 @@ describe('defineTable structural validation: should throw SchemaError when a col
       ),
     ).toThrow(/reserved/)
   })
-})
 
-describe('defineTable structural validation: should defer physical identity compatibility to the selected adapter', () => {
   it('should defer physical identity compatibility to the selected adapter', () => {
     expect(() =>
       defineTable(
@@ -366,7 +360,7 @@ describe('defineTable structural validation: should defer physical identity comp
   })
 })
 
-describe('defineTable structural validation: should defer physical identity compatibility to the selected adapter: should require a value source for optional NOT NULL columns', () => {
+describe('defineTable optional NOT NULL columns', () => {
   it('should require a value source for optional NOT NULL columns', () => {
     expect(() =>
       defineTable(
@@ -398,7 +392,7 @@ describe('defineTable structural validation: should defer physical identity comp
   })
 })
 
-describe('defineTable structural validation: should accept database and Valibot defaults for optional columns', () => {
+describe('defineTable optional column value sources', () => {
   it('should accept database and Valibot defaults for optional columns', () => {
     expect(() =>
       defineTable(
@@ -427,9 +421,7 @@ describe('defineTable structural validation: should accept database and Valibot 
     expect(parse(SchemaDefault.getSchema(), {})).toEqual({ id: 'new' })
     expect(validateInsertRow(SchemaDefault, {})).toEqual({ id: 'new' })
   })
-})
 
-describe('defineTable column metadata and keys', () => {
   it('should accept identity generation for optional columns', () => {
     expect(() =>
       defineTable(
@@ -451,7 +443,7 @@ describe('defineTable column metadata and keys', () => {
   })
 })
 
-describe('defineTable column metadata and keys: should retain adapter-owned column metadata during construction', () => {
+describe('defineTable column metadata', () => {
   it('should retain adapter-owned column metadata during construction', () => {
     expect(() =>
       defineTable(
@@ -479,9 +471,7 @@ describe('defineTable column metadata and keys: should retain adapter-owned colu
       ),
     ).not.toThrow()
   })
-})
 
-describe('defineTable column metadata and keys: should reject defaults combined with identity generation', () => {
   it('should reject defaults combined with identity generation', () => {
     expect(() =>
       defineTable(
@@ -502,7 +492,7 @@ describe('defineTable column metadata and keys: should reject defaults combined 
   })
 })
 
-describe('defineTable structural keys and references', () => {
+describe('defineTable structural keys', () => {
   it('should reject duplicate index definitions', () => {
     expect(() =>
       defineTable(
@@ -518,9 +508,7 @@ describe('defineTable structural keys and references', () => {
       ),
     ).toThrow(/duplicate index definition/)
   })
-})
 
-describe('defineTable structural keys and references: should reject duplicate and nullable structural key members', () => {
   it('should reject duplicate and nullable structural key members', () => {
     expect(() =>
       defineTable(
@@ -596,7 +584,7 @@ function assertInvalidColumnDefaultsAndReferenceActions() {
   ).toThrow(/SET DEFAULT.*without a database default/i)
 }
 
-describe('defineTable structural keys and references: should reject null database defaults and incoherent FK actions structurally', () => {
+describe('defineTable referential actions and defaults', () => {
   it('should reject null database defaults and incoherent FK actions structurally', () => {
     assertInvalidColumnDefaultsAndReferenceActions()
 
@@ -621,7 +609,7 @@ describe('defineTable structural keys and references: should reject null databas
   })
 })
 
-describe('defineTable structural keys and references: should reject null database defaults and incoherent FK actions structurally: validates structured reference targets instead of legacy flat fields', () => {
+describe('defineTable reference targets', () => {
   it('should validate structured reference targets instead of legacy flat fields', () => {
     /** Defines a posts table with the supplied reference metadata for validation checks. */
     const defineWithReferenceMetadata = (referenceMetadata: Record<string, unknown>) =>
@@ -689,9 +677,7 @@ describe('reference with FK actions', () => {
     expect(meta).not.toHaveProperty('table')
     expect(meta).not.toHaveProperty('key')
   })
-})
 
-describe('reference with FK actions: should accept a table handle as reference target', () => {
   it('should accept a table handle as reference target', () => {
     const Post = defineTable(
       'posts',

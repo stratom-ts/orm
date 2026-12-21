@@ -11,12 +11,12 @@ import {
   string,
   undefinedable,
 } from 'valibot'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { createMigrateBuilder } from '@/ddl/migrate'
 import { POSTGRES_IDENTITY_POLICY } from '@/dialects/postgres/identity'
 import { POSTGRES_PHYSICAL_NAMING } from '@/dialects/postgres/naming'
-import type { OperationSessionProvider } from '@/index'
+import type { MigrationIndexTarget, OperationSessionProvider } from '@/index'
 import {
   DriverError,
   MigrationError,
@@ -33,7 +33,12 @@ import { generatedIndexName } from '@/migrations/physicalNaming'
 import { getOperationReleaseCleanupFailures } from '@/operations/coordinator'
 
 import { createNativePostgresClient } from './dialects/postgresNativeClientFixtures'
-import { columnTarget, namespaceTarget, relationTarget } from './helpers/planTargets'
+import {
+  columnTarget,
+  identifier,
+  namespaceTarget,
+  relationTarget,
+} from './helpers/planTargets'
 import { applyPostgresFixtureDdl } from './helpers/postgresDdlCatalog'
 
 afterEach(() => {
@@ -1641,165 +1646,114 @@ describe('db.migrate() permissions and coordination', () => {
   })
 })
 
-describe('db.migrate() exact target permissions', () => {
-  it('should authorize one planned target without changing the plan', async () => {
-    const connector = createMockConnector({ tables: destructiveCatalog() })
-    const db = createDatabase({ connector, schemas: [Users] })
-    const migration = db.migrate()
-    const plan = await migration.plan()
-    const dropIndex = plan.steps.find((step) => step.kind === 'drop_index')
-    const dropColumn = plan.steps.find((step) => step.kind === 'drop_column')
-    expect(dropIndex?.kind).toBe('drop_index')
+/** Plans the index and column drops before granting either permission. */
+async function planDestructiveMigration() {
+  const connector = createMockConnector({ tables: destructiveCatalog() })
+  const db = createDatabase({ connector, schemas: [Users] })
+  onTestFinished(() => db.close())
 
-    if (dropIndex?.kind !== 'drop_index') throw new Error('expected an index drop')
-    if (dropColumn?.kind !== 'drop_column') throw new Error('expected a column drop')
+  const migration = db.migrate()
+  const plan = await migration.plan()
+  const dropIndex = plan.steps.find((step) => step.kind === 'drop_index')
+  const dropColumn = plan.steps.find((step) => step.kind === 'drop_column')
+
+  if (dropIndex?.kind !== 'drop_index') throw new Error('expected an index drop')
+  if (dropColumn?.kind !== 'drop_column') throw new Error('expected a column drop')
+
+  return {
+    connector,
+    migration,
+    plan,
+    index: dropIndex.target,
+    column: dropColumn.target,
+  }
+}
+
+const mismatchedIndexGrants: {
+  mismatch: string
+  grant: (target: MigrationIndexTarget) => MigrationIndexTarget
+}[] = [
+  {
+    mismatch: 'another index on the same relation',
+    grant: (target) => ({ ...target, index: identifier('other_idx') }),
+  },
+  {
+    mismatch: 'another relation',
+    grant: (target) => ({
+      ...target,
+      relation: { ...target.relation, relation: identifier('other') },
+    }),
+  },
+  {
+    mismatch: 'a different schema identifier',
+    grant: (target) => ({
+      ...target,
+      relation: {
+        ...target.relation,
+        namespace: target.relation.namespace.map((segment) =>
+          segment.role === 'schema'
+            ? { ...segment, identifier: identifier('other') }
+            : segment,
+        ),
+      },
+    }),
+  },
+  {
+    mismatch: 'a missing schema segment',
+    grant: (target) => {
+      const namespace = [...target.relation.namespace]
+      Reflect.deleteProperty(
+        namespace,
+        namespace.findIndex((segment) => segment.role === 'schema'),
+      )
+
+      return { ...target, relation: { ...target.relation, namespace } }
+    },
+  },
+]
+
+describe('db.migrate() exact target permissions', () => {
+  it('should authorize the planned index and column drops without changing the plan', async () => {
+    const { connector, migration, plan, index, column } = await planDestructiveMigration()
 
     const scoped = migration
-      .allowFor(dropIndex.target, 'dropIndex')
-      .allowFor(dropColumn.target, 'dangerouslyDropColumn')
+      .allowFor(index, 'dropIndex')
+      .allowFor(column, 'dangerouslyDropColumn')
 
     expect(await scoped.plan()).toEqual(plan)
     await scoped.execute()
     expect(connector.runSql.some((sql) => /^drop index/i.test(sql))).toBe(true)
-
-    await db.close()
   })
 
   it('should reject a target grant whose target kind does not match the operation', async () => {
-    const db = createDatabase({
-      connector: createMockConnector({ tables: destructiveCatalog() }),
-      schemas: [Users],
-    })
+    const { migration, index } = await planDestructiveMigration()
 
-    const plan = await db.migrate().plan()
-    const index = plan.steps.find((step) => step.kind === 'drop_index')
-    expect(index?.kind).toBe('drop_index')
-
-    if (index?.kind !== 'drop_index') throw new Error('expected an index target')
-
-    expect(() => db.migrate().allowFor(index.target, 'dropTable')).toThrow(
+    expect(() => migration.allowFor(index, 'dropTable')).toThrow(
       /requires a relation target/,
     )
-
-    await db.close()
   })
-})
 
-describe('db.migrate() exact target permissions: rejects a different canonical relation', () => {
-  it('should not authorize an index drop from a grant for another relation', async () => {
-    const connector = createMockConnector({ tables: destructiveCatalog() })
-    const db = createDatabase({ connector, schemas: [Users] })
-    const migration = db.migrate()
-    const plan = await migration.plan()
-    const dropIndex = plan.steps.find((step) => step.kind === 'drop_index')
-    const dropColumn = plan.steps.find((step) => step.kind === 'drop_column')
+  it.each(mismatchedIndexGrants)(
+    'should reject a dropIndex grant for $mismatch before DDL',
+    async ({ grant }) => {
+      const { connector, migration, index, column } = await planDestructiveMigration()
 
-    if (dropIndex?.kind !== 'drop_index') throw new Error('expected an index drop')
-    if (dropColumn?.kind !== 'drop_column') throw new Error('expected a column drop')
+      await expect(
+        migration
+          .allowFor(grant(index), 'dropIndex')
+          .allowFor(column, 'dangerouslyDropColumn')
+          .execute(),
+      ).rejects.toMatchObject({
+        stage: 'permission',
+        outcome: 'unchanged',
+        message: expect.stringMatching(/requires allow\('dropIndex'\)/i) as unknown,
+      })
 
-    const target = {
-      ...dropIndex.target,
-      relation: {
-        ...dropIndex.target.relation,
-        relation: { spelling: 'other', comparisonKey: 'other' },
-      },
-    }
-
-    const error = await migration
-      .allowFor(target, 'dropIndex')
-      .allowFor(dropColumn.target, 'dangerouslyDropColumn')
-      .execute()
-      .catch((cause: unknown) => cause)
-
-    expect(error).toMatchObject({ stage: 'permission', outcome: 'unchanged' })
-    expect((error as Error).message).toMatch(/requires allow\('dropIndex'\)/i)
-
-    expect(connector.runSql.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
-      false,
-    )
-
-    await db.close()
-  })
-})
-
-describe('db.migrate() exact target permissions: rejects a different canonical namespace', () => {
-  it('should not authorize an index drop from a grant for another namespace', async () => {
-    const connector = createMockConnector({ tables: destructiveCatalog() })
-    const db = createDatabase({ connector, schemas: [Users] })
-    const migration = db.migrate()
-    const plan = await migration.plan()
-    const dropIndex = plan.steps.find((step) => step.kind === 'drop_index')
-    const dropColumn = plan.steps.find((step) => step.kind === 'drop_column')
-
-    if (dropIndex?.kind !== 'drop_index') throw new Error('expected an index drop')
-    if (dropColumn?.kind !== 'drop_column') throw new Error('expected a column drop')
-
-    const namespace = dropIndex.target.relation.namespace.map((segment) =>
-      segment.role === 'schema'
-        ? { ...segment, identifier: { spelling: 'other', comparisonKey: 'other' } }
-        : segment,
-    )
-
-    const target = {
-      ...dropIndex.target,
-      relation: { ...dropIndex.target.relation, namespace },
-    }
-
-    const error = await migration
-      .allowFor(target, 'dropIndex')
-      .allowFor(dropColumn.target, 'dangerouslyDropColumn')
-      .execute()
-      .catch((cause: unknown) => cause)
-
-    expect(error).toMatchObject({ stage: 'permission', outcome: 'unchanged' })
-    expect((error as Error).message).toMatch(/requires allow\('dropIndex'\)/i)
-
-    expect(connector.runSql.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
-      false,
-    )
-
-    await db.close()
-  })
-})
-
-describe('db.migrate() exact target permissions: rejects a sparse canonical namespace', () => {
-  it('should not authorize an index drop from a grant with a missing schema segment', async () => {
-    const connector = createMockConnector({ tables: destructiveCatalog() })
-    const db = createDatabase({ connector, schemas: [Users] })
-    const migration = db.migrate()
-    const plan = await migration.plan()
-    const dropIndex = plan.steps.find((step) => step.kind === 'drop_index')
-    const dropColumn = plan.steps.find((step) => step.kind === 'drop_column')
-
-    if (dropIndex?.kind !== 'drop_index') throw new Error('expected an index drop')
-    if (dropColumn?.kind !== 'drop_column') throw new Error('expected a column drop')
-
-    const namespace = [...dropIndex.target.relation.namespace]
-    Reflect.deleteProperty(
-      namespace,
-      namespace.findIndex((segment) => segment.role === 'schema'),
-    )
-
-    const target = {
-      ...dropIndex.target,
-      relation: { ...dropIndex.target.relation, namespace },
-    }
-
-    const error = await migration
-      .allowFor(target, 'dropIndex')
-      .allowFor(dropColumn.target, 'dangerouslyDropColumn')
-      .execute()
-      .catch((cause: unknown) => cause)
-
-    expect(error).toMatchObject({ stage: 'permission', outcome: 'unchanged' })
-    expect((error as Error).message).toMatch(/requires allow\('dropIndex'\)/i)
-
-    expect(connector.runSql.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
-      false,
-    )
-
-    await db.close()
-  })
+      expect(connector.runSql.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
+        false,
+      )
+    },
+  )
 })
 
 describe('db.migrate() permissions and coordination', () => {
