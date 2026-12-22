@@ -10,6 +10,7 @@ import { column, defineTable, postgresDialect } from '@/index'
 import { createCatalogRequest } from '@/migrations/migrationOwnership'
 
 import { completePostgresCatalog } from '../dialects/postgresCatalogFixtures'
+import { columnTarget, identifier } from '../helpers/planTargets'
 
 const User = defineTable(
   'users',
@@ -26,27 +27,30 @@ const context = {
 
 const intent: MigrationColumnRename = { table: User, from: 'displayName', to: 'fullName' }
 
+function observedTable(name: string, columns: string[]) {
+  return {
+    schema: 'public',
+    name,
+    columns: columns.map((column) => ({
+      name: column,
+      dataType: 'text',
+      isNullable: column !== 'id',
+    })),
+    primaryKey: { name: `${name}_pkey`, columns: ['id'] },
+  }
+}
+
 function catalog(
   names = ['id', 'displayName', 'second'],
   handles: TableHandle[] = [User],
+  extraTables: ReturnType<typeof observedTable>[] = [],
 ): CatalogSnapshot {
   const snapshot = completePostgresCatalog(
     {
       namespaceContext: context,
       nameReservations: [],
       constraintNameReservations: [],
-      tables: [
-        {
-          schema: 'public',
-          name: 'users',
-          columns: names.map((name) => ({
-            name,
-            dataType: 'text',
-            isNullable: name !== 'id',
-          })),
-          primaryKey: { name: 'users_pkey', columns: ['id'] },
-        },
-      ],
+      tables: [observedTable('users', names), ...extraTables],
     },
     createCatalogRequest(handles, []),
   )
@@ -87,36 +91,67 @@ it.each([
   },
 )
 
-it('should project without modifying original evidence and use a structured destination target', () => {
-  const original = catalog()
-  const before = structuredClone(original)
-  const planned = plan([intent], original)
-  expect(original).toEqual(before)
-  expect(planned.originalCatalogSnapshot).toBe(original)
-  expect(planned.plan.steps).toHaveLength(1)
+const Other = defineTable(
+  'other',
+  { id: string(), fullName: nullable(string()) },
+  { primaryKey: 'id' },
+)
 
-  expect(planned.plan.steps[0]).toMatchObject({
-    kind: 'rename_column',
-    target: {
-      kind: 'column',
-      column: { spelling: 'fullName', comparisonKey: 'fullName' },
-    },
-    from: { spelling: 'displayName', comparisonKey: 'displayName' },
-  })
-})
+const other = { table: Other, from: 'displayName', to: 'fullName' }
+const second = { table: User, from: 'alternate', to: 'second' }
 
-it('should deduplicate identical mappings and canonically order independent intent sets', () => {
-  const second = { table: User, from: 'oldSecond', to: 'second' }
-  const original = catalog(['id', 'displayName', 'oldSecond'])
-  expect(plan([second, intent, intent], original).plan).toEqual(
-    plan([intent, second], original).plan,
-  )
+it.each([
+  ['original order', [User, Other], [intent, second, other]],
+  ['reversed registrations', [Other, User], [intent, second, other]],
+  ['reversed intents', [User, Other], [other, second, intent]],
+  ['a duplicate intent', [Other, User], [second, intent, other, intent]],
+] as const)(
+  'should plan each rename once in target order with %s',
+  (_, handles, renames) => {
+    const original = catalog(
+      ['id', 'displayName', 'alternate'],
+      [User, Other],
+      [observedTable('other', ['id', 'displayName'])],
+    )
 
-  expect(plan([intent, second], original).plan.steps.map((step) => step.kind)).toEqual([
-    'rename_column',
-    'rename_column',
-  ])
-})
+    const inputs = () => ({
+      registrations: handles.map((handle) => handle.getTableMetadata()),
+      renames: renames.map(({ table, from, to }) => ({
+        table: table.getTableMetadata(),
+        from,
+        to,
+      })),
+      original,
+    })
+
+    const before = structuredClone(inputs())
+
+    const planned = planMigration(handles, original, postgresDialect, { renames })
+
+    expect(planned.plan).toEqual({
+      steps: [
+        {
+          kind: 'rename_column',
+          target: columnTarget('public', 'other', 'fullName'),
+          from: identifier('displayName'),
+        },
+        {
+          kind: 'rename_column',
+          target: columnTarget('public', 'users', 'fullName'),
+          from: identifier('displayName'),
+        },
+        {
+          kind: 'rename_column',
+          target: columnTarget('public', 'users', 'second'),
+          from: identifier('alternate'),
+        },
+      ],
+    })
+
+    expect(planned.originalCatalogSnapshot).toBe(original)
+    expect(inputs()).toEqual(before)
+  },
+)
 
 it.each([
   ['same key', [{ ...intent, from: 'fullName' }]],
@@ -231,50 +266,4 @@ it('should use physical destination names rather than application property names
   ).toMatchObject([
     { kind: 'rename_column', target: { column: { spelling: 'full_name' } } },
   ])
-})
-
-it('should produce equal plans under registration and independent intent permutations', () => {
-  const Other = defineTable(
-    'other',
-    { id: string(), fullName: nullable(string()) },
-    { primaryKey: 'id' },
-  )
-
-  const handles = [User, Other]
-  const fixture = completePostgresCatalog(
-    {
-      namespaceContext: context,
-      nameReservations: [],
-      constraintNameReservations: [],
-      tables: handles.map((handle) => ({
-        schema: 'public',
-        name: handle === User ? 'users' : 'other',
-        primaryKey: {
-          name: handle === User ? 'users_pkey' : 'other_pkey',
-          columns: ['id'],
-        },
-        columns: ['id', 'displayName', ...(handle === User ? ['second'] : [])].map(
-          (name) => ({ name, dataType: 'text', isNullable: name !== 'id' }),
-        ),
-      })),
-    },
-    createCatalogRequest(handles, []),
-  )
-
-  const original = {
-    ...fixture,
-    renameDependencies: {
-      coverage: { state: 'complete' as const },
-      items: fixture.namespaces.items.flatMap((namespace) => namespace.relations.items),
-    },
-  }
-
-  const other = { table: Other, from: 'displayName', to: 'fullName' }
-  expect(
-    planMigration(handles, original, postgresDialect, { renames: [intent, other] }).plan,
-  ).toEqual(
-    planMigration([...handles].reverse(), original, postgresDialect, {
-      renames: [other, intent],
-    }).plan,
-  )
 })
