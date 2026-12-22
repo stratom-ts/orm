@@ -221,6 +221,7 @@ it.each([false, true])(
   async (fail) => {
     const failure = new Error('DDL rejected')
     const controls = createPostgresControllableProvider({
+      afterCreate: { name: 'observed_items', idType: 'text' },
       beforeCall: async (_s, sql) => {
         if (fail && sql.startsWith('create table')) throw failure
       },

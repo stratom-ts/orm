@@ -43,7 +43,13 @@ export const postgresOperationSessionContractShard = {
     controlled: {
       state: 'supported',
       input: {
-        createProvider: createPostgresControllableProvider,
+        createProvider: (
+          options?: Parameters<typeof createPostgresControllableProvider>[0],
+        ) =>
+          createPostgresControllableProvider({
+            ...options,
+            afterCreate: { name: 'provider_contract_events', idType: 'uuid' },
+          }),
         migration: {
           state: 'supported',
           input: {

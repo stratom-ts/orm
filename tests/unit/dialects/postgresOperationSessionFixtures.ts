@@ -7,16 +7,15 @@ import {
 } from '@/dialects/postgres/operationSession'
 
 import { createControllableProvider } from '../helpers/operationSessionFixtures'
-import {
-  applyPostgresFixtureDdl,
-  postgresFixtureCatalogRows,
-} from '../helpers/postgresDdlCatalog'
+
+import { observePostgresValidation } from './postgresMigrationObservations'
 
 type PostgresControllableProviderOptions = Omit<
   NonNullable<Parameters<typeof createControllableProvider>[0]>,
   'queryRows'
 > & {
   unlockResult?: boolean
+  afterCreate?: { name: string; idType: 'uuid' | 'text' }
 }
 
 function postgresSessionQueryRows(
@@ -42,15 +41,41 @@ function postgresSessionQueryRows(
 function createPostgresControllableProvider(
   options?: PostgresControllableProviderOptions,
 ) {
-  const tables: Parameters<typeof applyPostgresFixtureDdl>[1] = []
+  let expected = options?.afterCreate
   return createControllableProvider({
     ...options,
     beforeCall: async (session, sql) => {
       await options?.beforeCall?.(session, sql)
-      applyPostgresFixtureDdl(sql, tables)
+
+      if (!/^(create|alter|drop|truncate|insert|update|delete)\b/i.test(sql)) return
+
+      if (!expected || !sql.startsWith(`create table "public"."${expected.name}" (`)) {
+        throw new Error(`Unexpected PostgreSQL write: ${sql}`)
+      }
+
+      const { name, idType } = expected
+      expected = undefined
+
+      observePostgresValidation({
+        namespaceContext: {
+          writableDefault: [
+            { role: 'database', spelling: 'coordinator_test' },
+            { role: 'schema', spelling: 'public' },
+          ],
+        },
+        tables: [
+          {
+            schema: 'public',
+            name,
+            columns: [{ name: 'id', dataType: idType, isNullable: false }],
+            primaryKey: { name: `${name}_pkey`, columns: ['id'] },
+          },
+        ],
+        nameReservations: [],
+        constraintNameReservations: [],
+      })
     },
-    queryRows: (sql) =>
-      postgresFixtureCatalogRows(sql, tables) ?? postgresSessionQueryRows(sql, options),
+    queryRows: (sql) => postgresSessionQueryRows(sql, options),
   })
 }
 

@@ -81,6 +81,7 @@ describe('public migration execution and session cleanup', () => {
     const ddlStarted = deferred()
     const finishDdl = deferred()
     const controls = createPostgresControllableProvider({
+      afterCreate: { name: 'operation_events', idType: 'uuid' },
       /** Runs the configured synchronization or failure control before a fixture SQL call. */
       beforeCall: async (_session, sql) => {
         if (/^create table/i.test(sql)) {
@@ -555,6 +556,7 @@ describe('public migration coordination failures: cancels the physical session w
   it('should discard after an ambiguous migration commit failure', async () => {
     const commitCause = new Error('commit outcome unknown')
     const controls = createPostgresControllableProvider({
+      afterCreate: { name: 'ambiguous_commit_events', idType: 'uuid' },
       /** Runs the configured synchronization or failure control before a fixture SQL call. */
       beforeCall: async (_session, sql) => {
         if (/^commit$/i.test(sql)) throw commitCause
