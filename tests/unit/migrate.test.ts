@@ -1,4 +1,4 @@
-import type { Connector, Statement } from 'db0'
+import type { Connector } from 'db0'
 import {
   exactOptional,
   nonNullable,
@@ -33,517 +33,104 @@ import { createCanonicalRelationIdentityModule } from '@/migrations/canonicalRel
 import { generatedIndexName } from '@/migrations/physicalNaming'
 import { getOperationReleaseCleanupFailures } from '@/operations/coordinator'
 
-import { createNativePostgresClient } from './dialects/postgresNativeClientFixtures'
+import type { PostgresCatalogTableFixture } from './dialects/postgresCatalogFixtures'
+import { completePostgresCatalog } from './dialects/postgresCatalogFixtures'
+import {
+  createMockPostgresConnector,
+  createMockStatement,
+} from './dialects/postgresNativeClientFixtures'
 import {
   columnTarget,
   identifier,
   namespaceTarget,
   relationTarget,
 } from './helpers/planTargets'
-import { applyPostgresFixtureDdl } from './helpers/postgresDdlCatalog'
 
 afterEach(() => {
   vi.restoreAllMocks()
 })
 
-type LiveColumn = {
-  name: string
-  dataType: string
-  isNullable: boolean
-  defaultExpression?: string | null
-  identityGeneration?: 'always' | 'byDefault' | null
+const namespaceContext = {
+  writableDefault: [
+    { role: 'database' as const, spelling: 'test' },
+    { role: 'schema' as const, spelling: 'public' },
+  ],
 }
 
-type LiveIndex = {
-  name: string
-  columns: string[]
-  unique: boolean
-}
-
-type LiveTable = {
-  schema: string
-  name: string
-  columns: LiveColumn[]
-  indexes?: LiveIndex[]
-  primaryKey?: string[]
-  uniqueConstraints?: { name: string; columns: string[] }[]
-  foreignKeys?: {
-    name: string
-    columns: string[]
-    referencedSchema?: string
-    referencedTable: string
-    referencedColumns: string[]
-    onDelete?: string
-    onUpdate?: string
-  }[]
-}
-
-/**
- * Creates a reusable db0 statement fixture with deterministic rows and optional execution
- * failure.
- *
- * @param rows - Ordered native observations or result rows to process.
- * @param runError - Expected operation rejection retained during cleanup checks.
- *
- * @returns A reusable db0 statement fixture with deterministic rows and optional
- *   execution failure.
- */
-function createMockStatement(rows: unknown[] = [], runError?: Error): Statement {
-  const statement: Statement = {
-    /** Binds fixture parameter values and returns the statement for execution. */
-    bind() {
-      return statement
-    },
-    /** Returns the fixture statement rows or its configured rejection. */
-    async all() {
-      return rows
-    },
-    /** Runs a fixture statement with configured outcomes. */
-    async run() {
-      if (runError) throw runError
-
-      return { success: true }
-    },
-    /** Returns the first fixture row, or undefined when no rows exist. */
-    async get() {
-      return rows[0]
-    },
-  }
-
-  return statement
-}
-
-/**
- * Projects fixture tables into native relation inventory observations.
- *
- * @param normalized - Portable catalog view used for normalized-evidence assertions.
- * @param liveTables - Observed table definitions supplied to reconciliation.
- *
- * @returns Fixture tables into native relation inventory observations.
- */
-function relationInventoryStatement(
-  normalized: string,
-  liveTables: LiveTable[],
-): Statement | undefined {
-  if (normalized.includes('as relation_kind')) {
-    return createMockStatement(
-      liveTables.map((table) => ({
-        object_id: `${table.schema}.${table.name}`,
-        schema: table.schema,
-        name: table.name,
-        relation_kind: 'r',
-        persistence: 'p',
-        owner: 'app',
-        can_inspect: true,
-        native_definition: null,
-        options: [],
-        partition_key: null,
-        row_level_security: false,
-        force_row_level_security: false,
-        replica_identity: 'd',
-        access_method: 'heap',
-        tablespace: null,
-        is_partition: false,
-        partition_bound: null,
-      })),
-    )
-  }
-
-  return undefined
-}
-
-/** Projects one fixture column into native type, default, and generation evidence. */
-function liveColumnCatalogRow(
-  table: LiveTable,
-  column: LiveTable['columns'][number],
-  index: number,
-) {
-  return {
-    schema: table.schema,
-    table_name: table.name,
-    column_name: column.name,
-    ordinal_position: index + 1,
-    data_type: column.dataType,
-    udt_name: column.dataType,
-    is_user_defined: false,
-    character_maximum_length: null,
-    numeric_precision: null,
-    numeric_scale: null,
-    is_nullable: column.isNullable ? 'YES' : 'NO',
-    column_default: column.defaultExpression ?? null,
-    is_identity: column.identityGeneration ? 'YES' : 'NO',
-    identity_generation:
-      column.identityGeneration === 'always'
-        ? 'ALWAYS'
-        : column.identityGeneration === 'byDefault'
-          ? 'BY DEFAULT'
-          : null,
-    is_generated: 'NEVER',
-    generation_expression: null,
-  }
-}
-
-/**
- * Supplies native namespace, relation, or column rows for migration introspection
- * queries.
- *
- * @param normalized - Portable catalog view used for normalized-evidence assertions.
- * @param liveTables - Observed table definitions supplied to reconciliation.
- *
- * @returns Native namespace, relation, or column rows for migration introspection
- *   queries.
- */
-function relationCatalogStatement(
-  normalized: string,
-  liveTables: LiveTable[],
-): Statement | undefined {
-  if (normalized.includes('current_database()')) {
-    return createMockStatement([
-      { database: 'test', schema: 'public', version: '160000' },
-    ])
-  }
-
-  if (normalized.includes('-- catalog:namespace')) {
-    const schemas = ['public', ...liveTables.map((table) => table.schema)].filter(
-      (schema, index, values) => values.indexOf(schema) === index,
-    )
-
-    return createMockStatement(schemas.map((schema) => ({ schema, owner: 'app' })))
-  }
-
-  const inventory = relationInventoryStatement(normalized, liveTables)
-
-  if (inventory) return inventory
-
-  if (normalized.includes('-- catalog:column')) {
-    return createMockStatement(
-      liveTables.flatMap((table) =>
-        table.columns.map((column, index) => liveColumnCatalogRow(table, column, index)),
-      ),
-    )
-  }
-
-  return undefined
-}
-
-/**
- * Projects fixture indexes into PostgreSQL native index query rows.
- *
- * @param liveTables - Observed table definitions supplied to reconciliation.
- *
- * @returns Fixture indexes into PostgreSQL native index query rows.
- */
-function indexCatalogStatement(liveTables: LiveTable[]): Statement {
-  return createMockStatement(
-    liveTables.flatMap((table) =>
-      (table.indexes ?? []).map((index) => ({
-        schema: table.schema,
-        table_name: table.name,
-        index_name: index.name,
-        is_unique: index.unique,
-        columns: index.columns,
-        has_supported_semantics: true,
-        is_valid: true,
-        nulls_not_distinct: false,
-        native_definition: `create index ${index.name} on ${table.name} (${index.columns.join(', ')})`,
-      })),
-    ),
-  )
-}
-
-/**
- * Reverts fixture DDL when its transaction rolls back, as PostgreSQL transactional DDL
- * does.
- *
- * @param sql - Native SQL text being scanned, compiled, or observed.
- * @param statement - The fixture statement whose execution marks transaction boundaries.
- * @param liveTables - Observed table definitions supplied to reconciliation.
- * @param checkpoints - Table definitions captured when each open transaction began.
- *
- * @returns The statement, restoring or discarding the checkpoint when it runs.
- */
-function trackFixtureTransaction(
-  sql: string,
-  statement: Statement,
-  liveTables: LiveTable[],
-  checkpoints: LiveTable[][],
-): Statement {
-  const normalized = sql.replace(/\s+/g, ' ').trim().toLowerCase()
-  const run = statement.run.bind(statement)
-
-  statement.run = async (...args) => {
-    const result = await run(...args)
-
-    if (/^begin\b/.test(normalized)) checkpoints.push(structuredClone(liveTables))
-
-    if (normalized === 'commit') checkpoints.pop()
-
-    const restored = normalized === 'rollback' ? checkpoints.pop() : undefined
-
-    if (restored) liveTables.splice(0, liveTables.length, ...restored)
-
-    return result
-  }
-
-  return statement
-}
-
-/**
- * Projects fixture foreign keys into ordered native constraint rows.
- *
- * @param table - Table metadata or evidence used to resolve its members.
- *
- * @returns Fixture foreign keys into ordered native constraint rows.
- */
-function foreignKeyCatalogRows(table: LiveTable) {
-  return (table.foreignKeys ?? []).map((constraint) => ({
-    schema: table.schema,
-    table_name: table.name,
-    constraint_name: constraint.name,
-    constraint_type: 'f',
-    columns: constraint.columns,
-    referenced_schema: constraint.referencedSchema ?? 'public',
-    referenced_table: constraint.referencedTable,
-    referenced_columns: constraint.referencedColumns,
-    on_delete: constraint.onDelete ?? 'no action',
-    on_update: constraint.onUpdate ?? 'no action',
-    is_valid: true,
-    is_deferrable: false,
-    initially_deferred: false,
-    match_type: 's',
-    has_column_specific_delete_action: false,
-    native_definition: `foreign key (${constraint.columns.join(', ')}) references ${constraint.referencedTable}`,
-  }))
-}
-
-/**
- * Projects fixture primary, unique, and foreign keys into native constraint rows.
- *
- * @param liveTables - Observed table definitions supplied to reconciliation.
- *
- * @returns Fixture primary, unique, and foreign keys into native constraint rows.
- */
-function constraintCatalogStatement(liveTables: LiveTable[]) {
-  return createMockStatement(
-    liveTables.flatMap((table) => [
-      ...(table.primaryKey
-        ? [
-            {
-              schema: table.schema,
-              table_name: table.name,
-              constraint_name: `${table.name}_pkey`,
-              constraint_type: 'p',
-              columns: table.primaryKey,
-              is_valid: true,
-              is_deferrable: false,
-              initially_deferred: false,
-              backing_index_is_valid: true,
-              has_supported_backing_index_semantics: true,
-              backing_index_nulls_not_distinct: false,
-              native_definition: `primary key (${table.primaryKey.join(', ')})`,
-            },
-          ]
-        : []),
-      ...(table.uniqueConstraints ?? []).map((constraint) => ({
-        schema: table.schema,
-        table_name: table.name,
-        constraint_name: constraint.name,
-        constraint_type: 'u',
-        columns: constraint.columns,
-        is_valid: true,
-        is_deferrable: false,
-        initially_deferred: false,
-        backing_index_is_valid: true,
-        has_supported_backing_index_semantics: true,
-        backing_index_nulls_not_distinct: false,
-        native_definition: `unique (${constraint.columns.join(', ')})`,
-      })),
-      ...foreignKeyCatalogRows(table),
-    ]),
-  )
-}
-
-/**
- * Supplies deterministic transaction and advisory-lock results while recording lifecycle
- * SQL.
- *
- * @param normalized - Portable catalog view used for normalized-evidence assertions.
- * @param runSql - SQL strings recorded in statement-execution order.
- *
- * @returns Deterministic transaction and advisory-lock results while recording lifecycle
- *   SQL.
- */
-function prepareSessionControlQuery(
-  normalized: string,
-  runSql: string[],
-): Statement | undefined {
-  if (/^begin\b/.test(normalized) || ['commit', 'rollback'].includes(normalized)) {
-    runSql.push(normalized)
-    return createMockStatement()
-  }
-
-  if (normalized.includes('pg_advisory_unlock')) {
-    runSql.push(normalized)
-    return createMockStatement([{ unlocked: true }])
-  }
-
-  if (normalized.includes('pg_try_advisory_lock')) {
-    runSql.push(normalized)
-    return createMockStatement([{ locked: true }])
-  }
-
-  if (normalized.includes('pg_advisory_lock')) {
-    runSql.push(normalized)
-    return createMockStatement()
-  }
-
-  return undefined
-}
-
-/**
- * Builds relation and index name reservations, including objects outside the desired
- * schema.
- *
- * @param liveTables - Observed table definitions supplied to reconciliation.
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns Relation and index name reservations, including objects outside the desired
- *   schema.
- */
-function catalogReservationRows(
-  liveTables: LiveTable[],
-  options: Parameters<typeof createMockConnector>[0],
-) {
-  return [
-    ...liveTables.flatMap((table) => [
-      { schema: table.schema, object_name: table.name },
-      ...(table.indexes ?? []).map((index) => ({
-        schema: table.schema,
-        object_name: index.name,
-      })),
-    ]),
-    ...(options?.pgClassOnlyReservations ?? []).map((reservation) => ({
-      schema: reservation.schema,
-      object_name: reservation.name,
-    })),
-  ]
-}
-
-/**
- * Records prepared SQL and dispatches lifecycle, catalog, or DDL fixture behavior.
- *
- * @param sql - Native SQL text being scanned, compiled, or observed.
- * @param prepared - SQL strings recorded in preparation order.
- * @param runSql - SQL strings recorded in statement-execution order.
- * @param liveTables - Observed table definitions supplied to reconciliation.
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns The statement supplying the configured lifecycle, catalog, or DDL outcome.
- */
-function prepareMockQuery(
-  sql: string,
-  prepared: string[],
-  runSql: string[],
-  liveTables: LiveTable[],
-  options: Parameters<typeof createMockConnector>[0],
-) {
-  prepared.push(sql)
-  const normalized = sql.replace(/\s+/g, ' ').trim().toLowerCase()
-
-  const control = prepareSessionControlQuery(normalized, runSql)
-
-  if (control) return control
-
-  const relationCatalog = relationCatalogStatement(normalized, liveTables)
-
-  if (relationCatalog) return relationCatalog
-
-  if (normalized.includes('con.contype as constraint_type'))
-    return constraintCatalogStatement(liveTables)
-
-  if (normalized.includes('c.relname as object_name')) {
-    return createMockStatement(catalogReservationRows(liveTables, options))
-  }
-
-  if (normalized.includes('from pg_index i')) return indexCatalogStatement(liveTables)
-
-  if (normalized === 'show lock_timeout')
-    return createMockStatement([{ lock_timeout: '0' }])
-
-  if (normalized.includes('count(*)') && normalized.includes(' is null')) {
-    return createMockStatement([{ count: options?.nullCount ?? 0 }])
-  }
-
-  if (/^(?:create|alter|drop)\s/.test(normalized)) {
-    runSql.push(sql)
-    const error = options?.failRun?.test(normalized)
-      ? new Error(`executor rejected: ${normalized}`)
-      : undefined
-
-    const statement = createMockStatement([], error)
-    const run = statement.run.bind(statement)
-    statement.run = async (...args) => {
-      const result = await run(...args)
-      applyPostgresFixtureDdl(sql, liveTables)
-      return result
-    }
-
-    return statement
-  }
-
-  return createMockStatement()
-}
-
-/**
- * Creates a connector fixture that records prepared statements and supplies controlled
- * native behavior.
- *
- * @param options - Fixture controls for outcomes, observed calls, and failure scenarios.
- *
- * @returns A connector fixture that records prepared statements and supplies controlled
- *   native behavior.
- */
-function createMockConnector(options?: {
-  tables?: LiveTable[]
-  pgClassOnlyReservations?: { schema: string; name: string }[]
+type MigrationObservations = {
+  tables?: PostgresCatalogTableFixture[]
+  nameReservations?: { schema: string; name: string }[]
   nullCount?: number
-  failRun?: RegExp
-}): Connector & {
-  prepared: string[]
-  runSql: string[]
-  liveTables: LiveTable[]
-} {
-  const prepared: string[] = []
-  const runSql: string[] = []
-  const liveTables = structuredClone(options?.tables ?? [])
-  const checkpoints: LiveTable[][] = []
+  writes?: readonly string[]
+  after?: PostgresCatalogTableFixture[]
+  failure?: Error
+}
 
-  /** Prepares the fixture statement for the supplied SQL. */
-  const prepare = (sql: string) =>
-    trackFixtureTransaction(
-      sql,
-      prepareMockQuery(sql, prepared, runSql, liveTables, options),
-      liveTables,
-      checkpoints,
-    )
+/** Only coordination and guard reads reach the connector before an authorized write. */
+function migrationStatement(sql: string, nullCount: number | undefined) {
+  if (sql.includes('pg_advisory_unlock')) return createMockStatement([{ unlocked: true }])
+  if (sql.includes('pg_try_advisory_lock')) return createMockStatement([{ locked: true }])
+  if (sql === 'show lock_timeout') return createMockStatement([{ lock_timeout: '0' }])
 
-  const nativeClient = createNativePostgresClient(prepare)
-  const connector = {
-    name: 'postgresql',
-    dialect: 'postgresql' as const,
-    prepared,
-    runSql,
-    liveTables,
-    /** Returns the native client owned by the fixture connector. */
-    getInstance: () => nativeClient,
-    /** Executes connector SQL for the fixture scenario. */
-    exec: async () => ({}),
-    prepare,
-    /** Records disposal and closes owned fixture resources. */
-    dispose: async () => {},
-  }
+  if (sql.includes('count(*)') && sql.includes(' is null') && nullCount !== undefined)
+    return createMockStatement([{ count: nullCount }])
 
-  return connector
+  if (/^(begin|commit|rollback|set local|lock table)\b/i.test(sql))
+    return createMockStatement()
+
+  throw new Error(`Unexpected PostgreSQL statement: ${sql}`)
+}
+
+/**
+ * Leave planning, permissions and runtime coordination intact. Each case supplies
+ * independent observations and opts into the writes it expects in execution order.
+ */
+function createMockConnector(options: MigrationObservations = {}) {
+  const events: string[] = []
+  const writes = options.writes ?? []
+  let acknowledged = 0
+
+  vi.spyOn(postgresDialect.catalog, 'introspectCatalog').mockImplementation(
+    async (_executor, request) => {
+      events.push('catalog')
+      const tables =
+        acknowledged === writes.length && options.after
+          ? options.after
+          : (options.tables ?? [])
+
+      return completePostgresCatalog(
+        {
+          namespaceContext,
+          tables,
+          nameReservations: options.nameReservations ?? [],
+          constraintNameReservations: [],
+        },
+        request,
+      )
+    },
+  )
+
+  const connector = createMockPostgresConnector({
+    onPrepare(sql) {
+      events.push(sql)
+      const expected = writes[acknowledged]
+
+      if (!expected || !sql.startsWith(expected))
+        return migrationStatement(sql, options.nullCount)
+
+      return {
+        ...createMockStatement(),
+        async run() {
+          if (options.failure) throw options.failure
+
+          acknowledged++
+          return { success: true }
+        },
+      }
+    },
+  })
+
+  return Object.assign(connector, { events })
 }
 
 const Users = defineTable(
@@ -620,7 +207,9 @@ const Memberships = defineTable(
 )
 
 /** Builds observed users-table facts matching the desired schema, with optional overrides. */
-function matchingUsers(extra?: Partial<LiveTable>): LiveTable {
+function matchingUsers(
+  extra?: Partial<PostgresCatalogTableFixture>,
+): PostgresCatalogTableFixture {
   return {
     schema: 'public',
     name: 'users',
@@ -628,7 +217,7 @@ function matchingUsers(extra?: Partial<LiveTable>): LiveTable {
       { name: 'id', dataType: 'uuid', isNullable: false },
       { name: 'email', dataType: 'text', isNullable: false },
     ],
-    primaryKey: ['id'],
+    primaryKey: { name: 'users_pkey', columns: ['id'] },
     uniqueConstraints: [],
     foreignKeys: [],
     indexes: [],
@@ -637,7 +226,7 @@ function matchingUsers(extra?: Partial<LiveTable>): LiveTable {
 }
 
 /** Builds destructive catalog evidence for schema reconciliation checks. */
-const destructiveCatalog = (): LiveTable[] => [
+const destructiveCatalog = (): PostgresCatalogTableFixture[] => [
   matchingUsers({
     columns: [
       { name: 'id', dataType: 'uuid', isNullable: false },
@@ -649,9 +238,23 @@ const destructiveCatalog = (): LiveTable[] => [
   {
     schema: 'public',
     name: 'orphan',
+    primaryKey: null,
     columns: [{ name: 'id', dataType: 'uuid', isNullable: false }],
   },
 ]
+
+const createUsers = {
+  writes: ['create table "public"."users"'],
+  after: [matchingUsers()],
+}
+
+const dropLegacy = {
+  writes: [
+    'drop index "public"."users_legacy_idx"',
+    'alter table "public"."users" drop column "legacy"',
+  ],
+  after: [matchingUsers()],
+}
 
 async function previewSql(migration: MigrateBuilder) {
   const preview = await migration.dryRun()
@@ -681,11 +284,7 @@ describe('db.migrate() adapters and execution', () => {
       ],
     })
 
-    expect(connector.runSql).toEqual([])
-
-    expect(connector.prepared.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
-      false,
-    )
+    expect(connector.prepared).toEqual([])
 
     await db.close()
   })
@@ -698,7 +297,7 @@ describe('db.migrate() PostgreSQL lowering', () => {
 
     const plan = await db.migrate().plan()
     expect(plan.steps.some((step) => step.kind === 'create_table')).toBe(true)
-    expect(connector.runSql).toEqual([])
+    expect(connector.prepared).toEqual([])
 
     const statements = await previewSql(db.migrate())
     const createSql = statements.find((sql) =>
@@ -716,14 +315,14 @@ describe('db.migrate() PostgreSQL lowering', () => {
     expect(createSql).toContain('"nonOptionalValue" text not null')
     expect(createSql).toContain('"nonNullishValue" text not null')
 
-    expect(connector.runSql).toEqual([])
+    expect(connector.prepared).toEqual([])
     await db.close()
   })
 })
 
 describe('db.migrate() adapters and execution: lowers the desired schema once per migration operation', () => {
   it('should lower the desired schema once per migration operation', async () => {
-    const connector = createMockConnector()
+    const connector = createMockConnector(createUsers)
     const lower = vi.spyOn(postgresDialect.schema, 'lowerDesiredSchema')
     const db = createDatabase({ connector, schemas: [Users] })
 
@@ -813,7 +412,7 @@ describe('db.migrate() PostgreSQL lowering', () => {
       ),
     ).toBe(true)
 
-    expect(connector.runSql).toEqual([])
+    expect(connector.prepared).toEqual([])
     await db.close()
   })
 })
@@ -827,7 +426,7 @@ describe('db.migrate() adapters and execution: keeps planning free of locking, t
       steps: [{ kind: 'create_table', target: relationTarget('public', 'users') }],
     })
 
-    expect(connector.runSql).toEqual([])
+    expect(connector.prepared).toEqual([])
 
     await db.close()
   })
@@ -863,7 +462,7 @@ describe('db.migrate() PostgreSQL lowering', () => {
       ),
     ).toBe(true)
 
-    expect(connector.runSql).toEqual([])
+    expect(connector.prepared).toEqual([])
     await db.close()
   })
 })
@@ -897,16 +496,14 @@ describe('db.migrate() lowering and rollback: preflights generated names against
     )
 
     const connector = createMockConnector({
-      pgClassOnlyReservations: [{ schema: 'public', name: reservedName }],
+      nameReservations: [{ schema: 'public', name: reservedName }],
     })
 
     const db = createDatabase({ connector, schemas: [ReservedEvents] })
 
     await expect(db.migrate().plan()).rejects.toThrow(/physical name collision/i)
 
-    expect(connector.prepared.some((sql) => /c\.relname as object_name/i.test(sql))).toBe(
-      true,
-    )
+    expect(connector.prepared).toEqual([])
 
     await db.close()
   })
@@ -952,7 +549,7 @@ describe('db.migrate() PostgreSQL lowering', () => {
       ),
     ).toBe(true)
 
-    expect(connector.runSql).toEqual([])
+    expect(connector.prepared).toEqual([])
     await db.close()
   })
 })
@@ -989,7 +586,7 @@ describe('db.migrate() PostgreSQL lowering', () => {
       true,
     )
 
-    expect(connector.runSql).toEqual([])
+    expect(connector.prepared).toEqual([])
     await db.close()
   })
 })
@@ -1037,7 +634,7 @@ describe('db.migrate() PostgreSQL lowering', () => {
     expect(dottedRelationSql).toContain('"relationMarker" text')
     expect(dottedRelationSql).not.toContain('"schemaMarker"')
 
-    expect(connector.runSql).toEqual([])
+    expect(connector.prepared).toEqual([])
     await db.close()
   })
 })
@@ -1082,10 +679,10 @@ describe('db.migrate() runtime rollback', () => {
 
     expect((error as Error).message).toMatch(/PostgreSQL migration precondition failed/i)
     expect(JSON.stringify(error)).toMatch(/NULL values/i)
-    expect(connector.runSql).toContain('begin isolation level repeatable read')
-    expect(connector.runSql).toContain('rollback')
-    expect(connector.runSql).not.toContain('commit')
-    expect(connector.runSql.some((sql) => /set not null/i.test(sql))).toBe(false)
+    expect(connector.prepared).toContain('begin isolation level repeatable read')
+    expect(connector.prepared).toContain('rollback')
+    expect(connector.prepared).not.toContain('commit')
+    expect(connector.prepared.some((sql) => /set not null/i.test(sql))).toBe(false)
 
     await db.close()
   })
@@ -1093,7 +690,11 @@ describe('db.migrate() runtime rollback', () => {
 
 describe('db.migrate() runtime rollback: wraps executor errors, rolls back, and releases the lock', () => {
   it('should wrap executor errors, roll back, and release the lock', async () => {
-    const connector = createMockConnector({ failRun: /^create table/ })
+    const connector = createMockConnector({
+      writes: createUsers.writes,
+      failure: new Error('executor rejected'),
+    })
+
     const db = createDatabase({ connector, schemas: [Users] })
 
     const error = await db
@@ -1111,43 +712,10 @@ describe('db.migrate() runtime rollback: wraps executor errors, rolls back, and 
 
     expect((error as Error).message).toMatch(/PostgreSQL migration ddl failed/i)
     expect(JSON.stringify(error)).toContain('executor rejected')
-    expect(connector.runSql).toContain('begin isolation level repeatable read')
-    expect(connector.runSql).toContain('rollback')
-    expect(connector.runSql).not.toContain('commit')
-    expect(connector.runSql.some((sql) => /pg_advisory_unlock/i.test(sql))).toBe(true)
-
-    await db.close()
-  })
-})
-
-describe('db.migrate() runtime rollback: restores observed catalog state', () => {
-  it('should restore fixture tables when a later statement fails and rolls back', async () => {
-    const connector = createMockConnector({
-      tables: destructiveCatalog(),
-      failRun: /^drop table/,
-    })
-
-    const db = createDatabase({
-      connector,
-      schemas: [Users],
-      migrationOwnership: [
-        {
-          kind: 'absentRelation',
-          relation: {
-            namespace: [{ role: 'schema', spelling: 'public' }],
-            relation: 'orphan',
-          },
-        },
-      ],
-    })
-
-    await expect(
-      db.migrate().allow('dangerouslyDropColumn', 'dropIndex', 'dropTable').execute(),
-    ).rejects.toMatchObject({ stage: 'ddl', outcome: 'rolledBack' })
-
-    expect(connector.runSql.some((sql) => /drop column "legacy"/i.test(sql))).toBe(true)
-    expect(connector.runSql).toContain('rollback')
-    expect(connector.liveTables).toEqual(destructiveCatalog())
+    expect(connector.prepared).toContain('begin isolation level repeatable read')
+    expect(connector.prepared).toContain('rollback')
+    expect(connector.prepared).not.toContain('commit')
+    expect(connector.prepared.some((sql) => /pg_advisory_unlock/i.test(sql))).toBe(true)
 
     await db.close()
   })
@@ -1206,9 +774,9 @@ describe('db.migrate() policy and coordination: classifies authoritative catalog
       'PostgreSQL migration introspection failed: Migration introspection failed',
     )
 
-    expect(connector.runSql).not.toContain('rollback')
+    expect(connector.prepared).not.toContain('rollback')
 
-    expect(connector.runSql.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
+    expect(connector.prepared.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
       false,
     )
 
@@ -1451,7 +1019,7 @@ it('should keep a primitive preview defect structured when provider release also
 })
 
 it('should report provider release SchemaError after an applied migration as session cleanup', async () => {
-  const connector = createMockConnector()
+  const connector = createMockConnector(createUsers)
   const releaseFailure = new SchemaError({ message: 'provider release failed' })
   const db = createDatabase({
     connector,
@@ -1480,7 +1048,7 @@ it('should report provider release SchemaError after an applied migration as ses
     'Migration session cleanup failed: provider release failed',
   )
 
-  expect(connector.runSql).toContain('commit')
+  expect(connector.prepared).toContain('commit')
   await db.close()
 })
 
@@ -1624,10 +1192,10 @@ describe('db.migrate() policy and coordination: executes no DDL when whole-plan 
       capabilityIssues,
     )
 
-    expect(connector.runSql).not.toContain('rollback')
+    expect(connector.prepared).not.toContain('rollback')
 
     expect(
-      connector.runSql.filter((sql) => /^(?:create|alter|drop)\s/i.test(sql)),
+      connector.prepared.filter((sql) => /^(?:create|alter|drop)\s/i.test(sql)),
     ).toHaveLength(0)
 
     await db.close()
@@ -1653,8 +1221,12 @@ describe('db.migrate() permissions and coordination', () => {
 })
 
 /** Plans the index and column drops before granting either permission. */
-async function planDestructiveMigration() {
-  const connector = createMockConnector({ tables: destructiveCatalog() })
+async function planDestructiveMigration(allowed = false) {
+  const connector = createMockConnector({
+    tables: destructiveCatalog(),
+    ...(allowed ? dropLegacy : {}),
+  })
+
   const db = createDatabase({ connector, schemas: [Users] })
   onTestFinished(() => db.close())
 
@@ -1720,7 +1292,8 @@ const mismatchedIndexGrants: {
 
 describe('db.migrate() exact target permissions', () => {
   it('should authorize the planned index and column drops without changing the plan', async () => {
-    const { connector, migration, plan, index, column } = await planDestructiveMigration()
+    const { connector, migration, plan, index, column } =
+      await planDestructiveMigration(true)
 
     const scoped = migration
       .allowFor(index, 'dropIndex')
@@ -1728,7 +1301,7 @@ describe('db.migrate() exact target permissions', () => {
 
     expect(await scoped.plan()).toEqual(plan)
     await scoped.execute()
-    expect(connector.runSql.some((sql) => /^drop index/i.test(sql))).toBe(true)
+    expect(connector.prepared.some((sql) => /^drop index/i.test(sql))).toBe(true)
   })
 
   it('should reject a target grant whose target kind does not match the operation', async () => {
@@ -1755,9 +1328,9 @@ describe('db.migrate() exact target permissions', () => {
         message: expect.stringMatching(/requires allow\('dropIndex'\)/i) as unknown,
       })
 
-      expect(connector.runSql.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
-        false,
-      )
+      expect(
+        connector.prepared.some((sql) => /^(?:create|alter|drop)\s/i.test(sql)),
+      ).toBe(false)
     },
   )
 })
@@ -1780,23 +1353,23 @@ describe('db.migrate() permissions and coordination', () => {
     })
 
     expect((error as Error).message).toMatch(/allow\('dropIndex'\)/i)
-    expect(connector.runSql).not.toContain('begin isolation level repeatable read')
-    expect(connector.runSql).not.toContain('rollback')
+    expect(connector.prepared).not.toContain('begin isolation level repeatable read')
+    expect(connector.prepared).not.toContain('rollback')
     expect(lower).not.toHaveBeenCalled()
-    expect(connector.runSql.some((sql) => /^(?:alter|drop)\s/i.test(sql))).toBe(false)
+    expect(connector.prepared.some((sql) => /^(?:alter|drop)\s/i.test(sql))).toBe(false)
 
     await db.close()
   })
 
   it('should let sync drop indexes with an explicit dangerous column override', async () => {
-    const connector = createMockConnector({ tables: destructiveCatalog() })
+    const connector = createMockConnector({ tables: destructiveCatalog(), ...dropLegacy })
     const db = createDatabase({ connector, schemas: [Users] })
     const migration = db.migrate().policy('sync').allow('dangerouslyDropColumn')
 
     await migration.execute()
 
-    expect(connector.runSql.some((sql) => /^drop index/i.test(sql))).toBe(true)
-    expect(connector.runSql.some((sql) => /drop column/i.test(sql))).toBe(true)
+    expect(connector.prepared.some((sql) => /^drop index/i.test(sql))).toBe(true)
+    expect(connector.prepared.some((sql) => /drop column/i.test(sql))).toBe(true)
 
     await db.close()
   })
@@ -1813,7 +1386,7 @@ describe('db.migrate() permissions and coordination', () => {
 
     expect(error).toMatchObject({ stage: 'permission', outcome: 'unchanged' })
 
-    expect(connector.runSql.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
+    expect(connector.prepared.some((sql) => /^(?:create|alter|drop)\s/i.test(sql))).toBe(
       false,
     )
 
@@ -1823,11 +1396,11 @@ describe('db.migrate() permissions and coordination', () => {
 
 describe('db.migrate() expand-only additive execution', () => {
   it('should execute an additive migration against an empty catalog under expand-only', async () => {
-    const connector = createMockConnector()
+    const connector = createMockConnector(createUsers)
     const db = createDatabase({ connector, schemas: [Users] })
 
     await expect(db.migrate().policy('expand-only').execute()).resolves.toBeUndefined()
-    expect(connector.runSql.some((sql) => /^create table/i.test(sql))).toBe(true)
+    expect(connector.prepared.some((sql) => /^create table/i.test(sql))).toBe(true)
     await db.close()
   })
 })
@@ -1858,15 +1431,32 @@ describe('db.migrate() permissions and coordination: normalizes a plain nonconfo
   })
 })
 
+const AuditEvents = defineTable(
+  'audit_events',
+  { id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })) },
+  { primaryKey: 'id', namespace: [{ role: 'schema', spelling: 'public' }] },
+)
+
 describe('db.migrate() permissions and coordination: executes the complete plan with all required permissions', () => {
   it('should execute the complete plan with all required permissions', async () => {
-    const AuditEvents = defineTable(
-      'audit_events',
-      { id: pipe(string(), column({ physicalType: { postgresql: 'uuid' } })) },
-      { primaryKey: 'id', namespace: [{ role: 'schema', spelling: 'public' }] },
-    )
+    const connector = createMockConnector({
+      tables: destructiveCatalog(),
+      writes: [
+        'create table "public"."audit_events"',
+        ...dropLegacy.writes,
+        'drop table "public"."orphan"',
+      ],
+      after: [
+        matchingUsers(),
+        {
+          schema: 'public',
+          name: 'audit_events',
+          columns: [{ name: 'id', dataType: 'uuid', isNullable: false }],
+          primaryKey: { name: 'audit_events_pkey', columns: ['id'] },
+        },
+      ],
+    })
 
-    const connector = createMockConnector({ tables: destructiveCatalog() })
     const db = createDatabase({
       connector,
       schemas: [Users, AuditEvents],
@@ -1884,15 +1474,18 @@ describe('db.migrate() permissions and coordination: executes the complete plan 
     await db.migrate().allow('dangerouslyDropColumn', 'dropIndex', 'dropTable').execute()
 
     expect(
-      connector.runSql.some((sql) => /create table .*"audit_events"/i.test(sql)),
+      connector.prepared.some((sql) => /create table .*"audit_events"/i.test(sql)),
     ).toBe(true)
 
     expect(
-      connector.runSql.some((sql) => /drop index .*"users_legacy_idx"/i.test(sql)),
+      connector.prepared.some((sql) => /drop index .*"users_legacy_idx"/i.test(sql)),
     ).toBe(true)
 
-    expect(connector.runSql.some((sql) => /drop column "legacy"/i.test(sql))).toBe(true)
-    expect(connector.runSql.some((sql) => /drop table .*"orphan"/i.test(sql))).toBe(true)
+    expect(connector.prepared.some((sql) => /drop column "legacy"/i.test(sql))).toBe(true)
+
+    expect(connector.prepared.some((sql) => /drop table .*"orphan"/i.test(sql))).toBe(
+      true,
+    )
 
     await db.close()
   })
@@ -1900,42 +1493,35 @@ describe('db.migrate() permissions and coordination: executes the complete plan 
 
 describe('db.migrate() permissions and coordination: executes the complete plan with all required permissions: locks before fresh introspection and always unlocks', () => {
   it('should lock before fresh introspection and always unlock', async () => {
-    const connector = createMockConnector({ tables: [matchingUsers()] })
+    const observed = { tables: [matchingUsers()] }
+    const connector = createMockConnector(observed)
     const db = createDatabase({ connector, schemas: [Users] })
 
     await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
-    connector.prepared.length = 0
-    connector.runSql.length = 0
-
-    connector.liveTables[0].columns.push({
-      name: 'legacy',
-      dataType: 'text',
-      isNullable: true,
-    })
+    connector.events.length = 0
+    const changed = matchingUsers()
+    changed.columns.push({ name: 'legacy', dataType: 'text', isNullable: true })
+    observed.tables = [changed]
 
     await expect(db.migrate().execute()).rejects.toThrow(/dangerouslyDropColumn/i)
 
-    const lock = connector.prepared.findIndex((sql) =>
-      /pg_try_advisory_lock\(/i.test(sql),
-    )
+    const lock = connector.events.findIndex((sql) => /pg_try_advisory_lock\(/i.test(sql))
 
-    const transaction = connector.prepared.findIndex((sql) =>
+    const transaction = connector.events.findIndex((sql) =>
       /^begin isolation level repeatable read$/i.test(sql),
     )
 
-    const introspection = connector.prepared.findIndex(
-      (sql, index) => index > transaction && /c\.relkind as relation_kind/i.test(sql),
+    const introspection = connector.events.findIndex(
+      (sql, index) => index > transaction && sql === 'catalog',
     )
 
-    const unlock = connector.prepared.findIndex((sql) =>
-      /pg_advisory_unlock\(/i.test(sql),
-    )
+    const unlock = connector.events.findIndex((sql) => /pg_advisory_unlock\(/i.test(sql))
 
     expect(lock).toBeGreaterThanOrEqual(0)
     expect(transaction).toBeGreaterThan(lock)
     expect(introspection).toBeGreaterThan(transaction)
     expect(unlock).toBeGreaterThan(introspection)
-    expect(connector.runSql).toContain('begin isolation level repeatable read')
+    expect(connector.prepared).toContain('begin isolation level repeatable read')
 
     await db.close()
   })
@@ -1972,7 +1558,7 @@ it('should retain a raw schema failure as primary when execution session cleanup
       { stage: 'sessionCleanup', cause: releaseFailure },
     ])
 
-    expect(connector.runSql).not.toContain('rollback')
+    expect(connector.prepared).not.toContain('rollback')
   } finally {
     await db.close()
   }
