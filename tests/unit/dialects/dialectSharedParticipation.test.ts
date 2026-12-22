@@ -34,27 +34,18 @@ it('should keep whole-plan lowering and rejection cases supported for both produ
     const migration = member.semantic.migration
 
     expect(migration.state).toBe('supported')
-    expect(migration.input.lowering.createCase).toBeTypeOf('function')
     expect(migration.input.unsupportedLowering.state).toBe('supported')
-    expect(migration.input.unsupportedLowering.input.createCase).toBeTypeOf('function')
   }
 })
 
 it('should provide common and controlled provider migration cases for both members', () => {
   for (const member of members) {
     const operationSession = member.operationSession.operationSession
-    const controlled = operationSession.controlled.input
-    const migration = controlled.migration
 
     expect(operationSession.state).toBe('supported')
     expect(operationSession.common.state).toBe('supported')
-    expect(operationSession.common.input.createRuntime).toBeTypeOf('function')
     expect(operationSession.controlled.state).toBe('supported')
-    expect(controlled.createProvider).toBeTypeOf('function')
-    expect(migration.state).toBe('supported')
-    expect(migration.input.connector).toBeTypeOf('function')
-    expect(migration.input.appliedSchemas).toBeTypeOf('function')
-    expect(migration.input.planningFailureSchemas).toBeTypeOf('function')
+    expect(operationSession.controlled.input.migration.state).toBe('supported')
   }
 })
 

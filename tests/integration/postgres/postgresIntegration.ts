@@ -465,7 +465,10 @@ const postgresIntegrationAdapter: DialectIntegrationAdapter = {
     transaction: supported,
     migration: supported,
     convergence: supported,
-  },
+  } satisfies Record<
+    keyof DialectIntegrationAdapter['capabilities'],
+    { state: 'supported' }
+  >,
   /** Runs the shared integration scenario with the adapter's isolated database client. */
   withDatabase(schemas, callback) {
     return withPostgresDatabase(schemas, ({ db, admin, schema }) =>

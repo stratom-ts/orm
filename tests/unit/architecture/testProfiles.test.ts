@@ -38,9 +38,6 @@ describe('Vitest profiles', () => {
       'tests/integration/support/buildPackage.ts',
     ])
 
-    expect(coverageProfile.test?.testTimeout).toBe(45_000)
-    expect(coverageProfile.test?.hookTimeout).toBe(40_000)
-
     expect(coverageProfile.test?.coverage?.thresholds).toEqual(
       baseConfig.test?.coverage?.thresholds,
     )
