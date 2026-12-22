@@ -120,7 +120,7 @@ describe('client registration', () => {
   })
 })
 
-describe('client registration: allows equal relation names in different structured namespaces', () => {
+describe('client registration across schemas', () => {
   it('should allow equal relation names in different structured namespaces', async () => {
     const AppUsers = defineTable(
       'users',
@@ -162,7 +162,7 @@ describe('client registration: allows equal relation names in different structur
   })
 })
 
-describe('client registration: keeps dotted namespace and relation boundaries independent through the public handle seam', () => {
+describe('client registration with structured identifiers', () => {
   it('should keep dotted namespace and relation boundaries independent through the public handle seam', async () => {
     const DottedNamespace = defineTable(
       'c',
@@ -204,7 +204,7 @@ describe('client registration: keeps dotted namespace and relation boundaries in
   })
 })
 
-describe('client registration: should retain registered schemas on the client', () => {
+describe('client schema registration', () => {
   it('should retain registered schemas on the client', () => {
     const connector = createMockConnector()
     const db = createDatabase({ connector, schemas: [Users] })
@@ -225,7 +225,9 @@ describe('client registration: should retain registered schemas on the client', 
     expect(getInstance).not.toHaveBeenCalled()
     expect(connector.prepared).toEqual([])
   })
+})
 
+describe('client dialect and session provider selection', () => {
   it('should resolve dialect from connector.dialect', () => {
     const connector = createMockConnector()
     const db = createDatabase({ connector, schemas: [Users] })
@@ -245,9 +247,7 @@ describe('client registration: should retain registered schemas on the client', 
     await db.close()
     createProvider.mockRestore()
   })
-})
 
-describe('client registration: does not call the dialect provider when an explicit provider is supplied', () => {
   it('should not call the dialect provider when an explicit provider is supplied', async () => {
     const connector = createMockConnector()
     const createProvider = vi.spyOn(postgresDialect.operations, 'createSessionProvider')
@@ -270,7 +270,9 @@ describe('client registration: does not call the dialect provider when an explic
     expect(connector.disposed).toBe(false)
     createProvider.mockRestore()
   })
+})
 
+describe('client connector validation', () => {
   it('should reject an invalid automatic connector/member combination before database work', () => {
     const connector = createMockConnector()
     const getInstance = vi.spyOn(connector, 'getInstance')
@@ -285,9 +287,7 @@ describe('client registration: does not call the dialect provider when an explic
     expect(getInstance).not.toHaveBeenCalled()
     expect(connector.prepared).toHaveLength(0)
   })
-})
 
-describe('client registration: does not call the dialect provider when an explicit provider is supplied: should reject unsupported connector dialects', () => {
   it('should reject unsupported connector dialects', () => {
     const connector = createMockConnector()
     const getInstance = vi.spyOn(connector, 'getInstance')
