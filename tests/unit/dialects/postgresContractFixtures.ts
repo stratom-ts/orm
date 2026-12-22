@@ -623,10 +623,15 @@ type PostgresLifecycleFixtureState = {
   selectedConnector: ReturnType<typeof createMockPostgresConnector> | undefined
 }
 
-function acknowledgeLifecycleWrite(sql: string, state: PostgresLifecycleFixtureState) {
+function prepareLifecycleWrite(sql: string, state: PostgresLifecycleFixtureState) {
   if (!state.createdSchema && sql === 'create schema if not exists "contract_schema"') {
-    state.createdSchema = true
-    return
+    return {
+      ...createMockStatement(),
+      async run() {
+        state.createdSchema = true
+        return { success: true }
+      },
+    }
   }
 
   if (
@@ -637,27 +642,34 @@ function acknowledgeLifecycleWrite(sql: string, state: PostgresLifecycleFixtureS
     throw new Error(`Unexpected lifecycle write: ${sql}`)
   }
 
-  state.createdRelation = {
-    schema: 'contract_schema',
-    relation: 'lifecycle_records',
-  }
-
-  observePostgresValidation({
-    namespaceContext,
-    tables: [
-      {
+  return {
+    ...createMockStatement(),
+    async run() {
+      state.createdRelation = {
         schema: 'contract_schema',
-        name: 'lifecycle_records',
-        columns: [
-          { name: 'id', dataType: 'text', isNullable: false },
-          { name: 'label', dataType: 'text', isNullable: false },
+        relation: 'lifecycle_records',
+      }
+
+      observePostgresValidation({
+        namespaceContext,
+        tables: [
+          {
+            schema: 'contract_schema',
+            name: 'lifecycle_records',
+            columns: [
+              { name: 'id', dataType: 'text', isNullable: false },
+              { name: 'label', dataType: 'text', isNullable: false },
+            ],
+            primaryKey: { name: 'lifecycle_records_pkey', columns: ['id'] },
+          },
         ],
-        primaryKey: { name: 'lifecycle_records_pkey', columns: ['id'] },
-      },
-    ],
-    nameReservations: [],
-    constraintNameReservations: [],
-  })
+        nameReservations: [],
+        constraintNameReservations: [],
+      })
+
+      return { success: true }
+    },
+  }
 }
 
 /**
@@ -682,7 +694,10 @@ function prepareLifecycleStatement(
   if (sql === 'begin') operationCommands.push({ kind: 'begin' })
   if (sql === 'commit') operationCommands.push({ kind: 'commit' })
 
-  const statement = createMockStatement(
+  if (/^(create|alter|drop|truncate|insert|update|delete)\b/i.test(sql))
+    return prepareLifecycleWrite(sql, state)
+
+  return createMockStatement(
     sql.includes('pg_try_advisory_lock')
       ? [{ locked: true }]
       : sql.includes('pg_advisory_unlock')
@@ -699,16 +714,6 @@ function prepareLifecycleStatement(
             ? [{ id: 'lifecycle-1', label: 'connector-selected' }]
             : [],
   )
-
-  if (!/^(create|alter|drop|truncate|insert|update|delete)\b/i.test(sql)) return statement
-
-  return {
-    ...statement,
-    run: async () => {
-      acknowledgeLifecycleWrite(sql, state)
-      return { success: true }
-    },
-  }
 }
 
 /**

@@ -1,4 +1,4 @@
-import { onTestFinished, vi } from 'vitest'
+import { expect, onTestFinished, vi } from 'vitest'
 
 import { postgresDialect } from '@/dialects/postgres'
 
@@ -11,11 +11,28 @@ import { completePostgresCatalog } from './postgresCatalogFixtures'
  * The native PostgreSQL profile verifies that DDL actually produces these facts.
  */
 export function observePostgresValidation(snapshot: PostgresCatalogSnapshotFixture) {
+  let validated = false
+
   const observation = vi
     .spyOn(postgresDialect.catalog, 'introspectCatalog')
-    .mockImplementationOnce(async (_executor, request) =>
-      completePostgresCatalog(snapshot, request),
-    )
+    .mockImplementationOnce(async (_executor, request) => {
+      const catalog = completePostgresCatalog(snapshot, request)
+      const requested = catalog.request.relations.map(({ identity }) => ({
+        schema: identity.namespace.find(({ role }) => role === 'schema')?.identifier
+          .spelling,
+        name: identity.relation.spelling,
+      }))
 
-  onTestFinished(() => observation.mockRestore())
+      expect(requested).toEqual(
+        snapshot.tables.map(({ schema, name }) => ({ schema, name })),
+      )
+
+      validated = true
+      return catalog
+    })
+
+  onTestFinished(() => {
+    observation.mockRestore()
+    expect(validated, 'missing PostgreSQL validation read').toBe(true)
+  })
 }
