@@ -113,10 +113,13 @@ function createMockConnector(options: MigrationObservations = {}) {
   const connector = createMockPostgresConnector({
     onPrepare(sql) {
       events.push(sql)
-      const expected = writes[acknowledged]
+      const expected = writes.at(acknowledged)
 
-      if (!expected || !sql.startsWith(expected))
-        return migrationStatement(sql, options.nullCount)
+      const matches = expected?.startsWith('create table ')
+        ? sql.startsWith(`${expected} (`)
+        : sql === expected
+
+      if (!matches) return migrationStatement(sql, options.nullCount)
 
       return {
         ...createMockStatement(),

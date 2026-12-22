@@ -49,7 +49,7 @@ function createPostgresControllableProvider(
 
       if (!/^(create|alter|drop|truncate|insert|update|delete)\b/i.test(sql)) return
 
-      if (!expected || !sql.startsWith(`create table "public"."${expected.name}"`)) {
+      if (!expected || !sql.startsWith(`create table "public"."${expected.name}" (`)) {
         throw new Error(`Unexpected PostgreSQL write: ${sql}`)
       }
 

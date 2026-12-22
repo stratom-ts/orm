@@ -637,7 +637,7 @@ function prepareLifecycleWrite(sql: string, state: PostgresLifecycleFixtureState
   if (
     !state.createdSchema ||
     state.createdRelation ||
-    !sql.startsWith('create table "contract_schema"."lifecycle_records"')
+    !sql.startsWith('create table "contract_schema"."lifecycle_records" (')
   ) {
     throw new Error(`Unexpected lifecycle write: ${sql}`)
   }
