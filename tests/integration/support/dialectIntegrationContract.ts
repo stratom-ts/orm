@@ -763,10 +763,6 @@ async function assertUpsertCounts(
 ): Promise<void> {
   const records = ContractRecords
   await expect(
-    db.update(records).set({ active: false }).all().returningNone().execute(),
-  ).resolves.toEqual({ rowCount: 3 })
-
-  await expect(
     db
       .insert(records)
       .values({ label: 'four' })
@@ -798,7 +794,7 @@ async function assertUpsertCounts(
 }
 
 /** Exercises independently known single, batch, no-match, and conflict counts. */
-async function assertWriteCounts(
+async function assertRootWriteCounts(
   db: Db<readonly [typeof ContractRecords]>,
 ): Promise<void> {
   const records = ContractRecords
@@ -823,9 +819,13 @@ async function assertWriteCounts(
       .execute(),
   ).resolves.toEqual({ rowCount: 0 })
 
-  await expect(
-    db.update(records).set({ active: false }).all().returningNone().execute(),
-  ).resolves.toEqual({ rowCount: 3 })
+  const deactivate = db.update(records).set({ active: false }).all().returningNone()
+
+  await expect(deactivate.execute(), 'changed rows').resolves.toEqual({ rowCount: 3 })
+
+  await expect(deactivate.execute(), 'unchanged matched rows').resolves.toEqual({
+    rowCount: 3,
+  })
 
   await assertUpsertCounts(db)
 
@@ -840,9 +840,60 @@ async function assertWriteCounts(
   await expect(db.from(records).execute()).resolves.toEqual([])
 }
 
-/** Verifies the same native DML counts through every public client scope. */
+/** Checks that each transaction scope reports both inserted rows. */
+async function assertTwoRowInsert(
+  db: Db<readonly [typeof ContractRecords]>,
+): Promise<void> {
+  await expect(
+    db
+      .insert(ContractRecords)
+      .values([{ label: 'one' }, { label: 'two' }])
+      .returningNone()
+      .execute(),
+  ).resolves.toEqual({ rowCount: 2 })
+}
+
+/** Checks the transaction's affected count against the rows visible after commit. */
+async function assertTransactionWriteCount(
+  db: Db<readonly [typeof ContractRecords]>,
+): Promise<void> {
+  await db.transaction(assertTwoRowInsert)
+
+  await expect(
+    db.from(ContractRecords).orderBy(ContractRecords.label).execute(),
+  ).resolves.toMatchObject([{ label: 'one' }, { label: 'two' }])
+}
+
+/** Checks that rolling back a counted write leaves the parent free to commit. */
+async function assertSavepointWriteCount(
+  db: Db<readonly [typeof ContractRecords]>,
+): Promise<void> {
+  const rollback = new Error('rollback requested')
+  await db.transaction(async (trx) => {
+    await expect(
+      trx.transaction(async (nested) => {
+        await assertTwoRowInsert(nested)
+        throw rollback
+      }),
+    ).rejects.toBe(rollback)
+
+    await expect(
+      trx.insert(ContractRecords).values({ label: 'parent' }).returningNone().execute(),
+    ).resolves.toEqual({ rowCount: 1 })
+  })
+
+  await expect(db.from(ContractRecords).execute()).resolves.toMatchObject([
+    { label: 'parent' },
+  ])
+}
+
+/** Registers native count semantics and the two transaction boundaries separately. */
 function registerWriteCountIntegration(adapter: DialectIntegrationAdapter) {
-  for (const scope of ['root', 'transaction', 'nested transaction'] as const) {
+  for (const [scope, assertCounts] of [
+    ['root', assertRootWriteCounts],
+    ['transaction', assertTransactionWriteCount],
+    ['nested transaction', assertSavepointWriteCount],
+  ] as const) {
     registerDialectIntegrationScenario(
       adapter,
       scope === 'root' ? ['query', 'migration'] : ['query', 'migration', 'transaction'],
@@ -851,9 +902,7 @@ function registerWriteCountIntegration(adapter: DialectIntegrationAdapter) {
         await adapter.withDatabase([ContractRecords], async ({ db }) => {
           await db.migrate().execute()
 
-          if (scope === 'root') await assertWriteCounts(db)
-          else if (scope === 'transaction') await db.transaction(assertWriteCounts)
-          else await db.transaction((trx) => trx.transaction(assertWriteCounts))
+          await assertCounts(db)
         })
       },
     )
