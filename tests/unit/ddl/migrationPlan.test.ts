@@ -243,7 +243,7 @@ const Accounts = defineTable(
     indexFirst: pipe(string(), column({ physicalType: { postgresql: 'text' } })),
   },
   {
-    primaryKey: 'id',
+    primaryKey: ['indexSecond', 'id'],
     indexes: [
       {
         name: 'accounts_ordered_idx',
@@ -268,9 +268,13 @@ const AuditEvents = defineTable(
   { primaryKey: 'id', namespace: [{ role: 'schema', spelling: 'audit' }] },
 )
 
-/** Returns a fresh cyclic permutation used to check input-order invariance. */
-function rotate<T>(values: readonly T[]): T[] {
-  return values.length < 2 ? [...values] : [...values.slice(1), values[0]]
+type Order = 'original' | 'reversed' | 'rotated'
+
+function permute<T>(values: readonly T[], order: Order) {
+  if (order === 'reversed') return [...values].reverse()
+  if (order === 'rotated') return [...values.slice(1), ...values.slice(0, 1)]
+
+  return values
 }
 
 /** Creates the mixed accounts catalog fixture used by the contract scenario. */
@@ -303,7 +307,7 @@ function createMixedAccountsCatalog(): CatalogSnapshot['tables'][number] {
         ...SUPPORTED_CATALOG_SEMANTICS,
       },
     ],
-    primaryKey: catalogPrimaryKey('accounts'),
+    primaryKey: catalogPrimaryKey('accounts', ['indexSecond', 'id']),
   }
 }
 
@@ -689,26 +693,63 @@ const expectedCanonicalMigrationSteps = [
   { kind: 'drop_table', target: relationTarget('public', 'z_orphan') },
 ]
 
+/** Reorder completed evidence so each column keeps its native position. */
+function permutedCatalog(handles: readonly TableHandle[], order: Order) {
+  const migrationOwnership = [
+    {
+      kind: 'completeNamespace',
+      namespace: [{ role: 'schema', spelling: 'public' }],
+    },
+  ] as const
+
+  const request = createCatalogRequest(handles, migrationOwnership)
+  const catalog = completePostgresCatalog(mixedCatalog(), request)
+  const { relations } = catalog.namespaces.items[0]
+
+  const reorder = <T>(collection: { items: readonly T[] }) => {
+    collection.items = permute(collection.items, order)
+  }
+
+  reorder(relations)
+
+  for (const { table } of relations.items) {
+    if (table.state !== 'present') continue
+
+    reorder(table.value.columns)
+    reorder(table.value.indexes)
+  }
+
+  return { catalog, migrationOwnership }
+}
+
 describe('Migration Plan phase and target ordering', () => {
-  it('should cover every supported step kind in canonical phase and target order', () => {
-    expect(
-      planMigration(
-        [Comments, Users, AuditEvents, Accounts],
-        mixedCatalog(),
-        postgresDialect,
-        {
-          migrationOwnership: [
-            {
-              kind: 'completeNamespace',
-              namespace: [{ role: 'schema', spelling: 'public' }],
-            },
-          ],
-        },
-      ),
-    ).toEqual({
-      steps: expectedCanonicalMigrationSteps,
-    })
-  })
+  it.each([
+    ['original', 'original'],
+    ['reversed', 'original'],
+    ['original', 'rotated'],
+    ['rotated', 'reversed'],
+  ] as const)(
+    'should preserve canonical steps with %s registrations and %s catalog collections',
+    (registrationOrder, catalogOrder) => {
+      const handles = permute([Comments, Users, AuditEvents, Accounts], registrationOrder)
+      const { catalog, migrationOwnership } = permutedCatalog(handles, catalogOrder)
+
+      const inputs = () => ({
+        registrations: handles.map((handle) => handle.getTableMetadata()),
+        catalog,
+        migrationOwnership,
+      })
+
+      const before = structuredClone(inputs())
+
+      const { plan } = planMigrationWithContext(handles, catalog, postgresDialect, {
+        migrationOwnership,
+      })
+
+      expect(plan).toEqual({ steps: expectedCanonicalMigrationSteps })
+      expect(inputs()).toEqual(before)
+    },
+  )
 
   it('should use locale-independent code-unit target ordering', () => {
     const Lowercase = defineTable(
@@ -933,35 +974,6 @@ describe('Migration Plan relation identity', () => {
       ['a', 'quoted"table'],
       ['a.b', 'c'],
     ])
-  })
-})
-
-describe('Migration Plan determinism', () => {
-  it('should be invariant to registered table and catalog collection order', () => {
-    const handles = [Accounts, AuditEvents, Comments, Users]
-    const catalog = mixedCatalog()
-    const originalCatalog = structuredClone(catalog)
-    const expected = planMigration(handles, catalog, postgresDialect)
-
-    const catalogs = [catalog, structuredClone(catalog), structuredClone(catalog)]
-    catalogs[1].tables.reverse()
-    catalogs[2].tables = rotate(catalogs[2].tables)
-
-    for (const candidate of catalogs.slice(1)) {
-      for (const table of candidate.tables) {
-        table.columns = rotate(table.columns)
-
-        table.indexes?.reverse()
-      }
-    }
-
-    for (const registered of [handles, [...handles].reverse(), rotate(handles)]) {
-      for (const candidate of catalogs) {
-        expect(planMigration(registered, candidate, postgresDialect)).toEqual(expected)
-      }
-    }
-
-    expect(catalog).toEqual(originalCatalog)
   })
 })
 
