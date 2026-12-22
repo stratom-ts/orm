@@ -174,9 +174,11 @@ function registerValidGuardObservation() {
     const test = fixture({ guardRows: [{ has_data: 0 }] })
     await expect(test.execute(guardedProgram())).resolves.toEqual({ outcome: 'applied' })
 
-    expect(test.calls.indexOf(statement.sql)).toBeGreaterThan(
-      test.calls.findIndex((sql) => sql.startsWith('select exists(')),
-    )
+    const guard = test.calls.findIndex((sql) => sql.startsWith('select exists('))
+    const ddl = test.calls.indexOf(statement.sql)
+    expect(guard).toBeGreaterThanOrEqual(0)
+    expect(ddl).toBeGreaterThanOrEqual(0)
+    expect(guard).toBeLessThan(ddl)
   })
 }
 
@@ -612,13 +614,14 @@ function registerNullCountPreconditions() {
       test.execute({ ...program(), preconditions: [quotedPrecondition] }),
     ).resolves.toEqual({ outcome: 'applied' })
 
-    expect(test.calls).toContain(
+    const guard = test.calls.indexOf(
       'select count(*) as count from "main"."odd""table" where "odd""column" is null',
     )
 
-    expect(test.calls.indexOf(statement.sql)).toBeGreaterThan(
-      test.calls.findIndex((sql) => sql.includes('count(*)')),
-    )
+    const ddl = test.calls.indexOf(statement.sql)
+    expect(guard).toBeGreaterThanOrEqual(0)
+    expect(ddl).toBeGreaterThanOrEqual(0)
+    expect(guard).toBeLessThan(ddl)
 
     expect(test.calls).toContain('commit')
   })

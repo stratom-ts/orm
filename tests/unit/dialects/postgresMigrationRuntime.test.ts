@@ -64,6 +64,7 @@ function registerGuardObservationCases() {
     const lock = runtime.calls.findIndex((sql) => sql.startsWith('lock table'))
     const check = runtime.calls.findIndex((sql) => sql.startsWith('select exists('))
     expect(lock).toBeGreaterThanOrEqual(0)
+    expect(check).toBeGreaterThanOrEqual(0)
     expect(check).toBeGreaterThan(lock)
   })
 }
@@ -77,12 +78,17 @@ function registerGuardLockTimeoutCases() {
 
     await expect(runtime.execute(guarded)).resolves.toEqual({ outcome: 'applied' })
 
+    const begin = runtime.calls.indexOf('begin isolation level repeatable read')
     const read = runtime.calls.indexOf('show lock_timeout')
     const lock = runtime.calls.findIndex((sql) => sql.startsWith('lock table'))
     const restore = runtime.calls.indexOf("set local lock_timeout = '1min'")
     const check = runtime.calls.findIndex((sql) => sql.startsWith('select exists('))
-    const begin = runtime.calls.indexOf('begin isolation level repeatable read')
 
+    expect(begin).toBeGreaterThanOrEqual(0)
+    expect(read).toBeGreaterThanOrEqual(0)
+    expect(lock).toBeGreaterThanOrEqual(0)
+    expect(restore).toBeGreaterThanOrEqual(0)
+    expect(check).toBeGreaterThanOrEqual(0)
     expect(read).toBeGreaterThan(begin)
     expect(lock).toBeGreaterThan(read)
     expect(restore).toBeGreaterThan(lock)
