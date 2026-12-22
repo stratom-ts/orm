@@ -183,7 +183,10 @@ const sqliteIntegrationAdapter: DialectIntegrationAdapter = {
     transaction: supported,
     migration: supported,
     convergence: supported,
-  },
+  } satisfies Record<
+    keyof DialectIntegrationAdapter['capabilities'],
+    { state: 'supported' }
+  >,
   /** Verifies native SQLite availability before running shared scenarios. */
   async readiness() {
     await withSqliteDatabase([], async ({ db }) => db.ping())

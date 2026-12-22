@@ -20,6 +20,14 @@ pnpm fmt:check
 and injected-failure scenarios for both dialects. It opens no native database and
 needs no database service or experimental SQLite flag.
 
+Vitest discovers `*.test.ts` under `tests/unit/` and `tests/integration/` separately.
+Keep native runtime imports out of unit specs and shared helpers. Type-only imports
+are fine. Group related cases by behavior and choose descriptive names. The
+[dialect guide](docs/dialects.md#registering-and-testing-a-member) describes naming
+conventions and the two required registration entries per production member.
+Run `pnpm test:unit tests/unit/architecture` to check dialect boundaries, contract
+registration and profile configuration.
+
 `pnpm test:integration:sqlite` runs native SQLite connector, query, migration,
 physical lifecycle, database-file, and writer-lock scenarios. It needs Node >=22.5
 and SQLite >=3.37, with no external service. Node 22.5 through 22.12 requires

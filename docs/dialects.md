@@ -646,75 +646,28 @@ initialized empty temp schema is accepted only after its object inventory is pro
 
 ## Registering and testing a member
 
-Every package-supported member uses this source shape:
+Use the existing PostgreSQL and SQLite modules as a guide. Their file layout and
+private names are conventions. Choose module boundaries that make each engine's
+behavior easy to find. A new member can combine related helpers or split a complex
+facet without creating empty counterparts for files in another member.
 
-```text
-src/dialects/<member>/
-├── dialect.ts          # complete defineDialect(...) assembly only
-├── index.ts            # intentional package exports only
-├── identity.ts         # <member>Identity
-├── naming.ts           # <member>Naming
-├── classifyDriverError.ts # <member>ClassifyDriverError
-├── storage.ts          # physical selection and built-in mapping compatibility
-├── mapping.ts          # runtime parameter/result conversion
-├── lowerDesiredSchema.ts # whole desired-graph lowering
-├── normalize.ts        # type/default comparison forms
-├── validate.ts         # safe validation and SQL formatting
-├── compile.ts          # query SQL compilation
-├── queryAddressing.ts  # registry-scoped relation/column resolution
-├── schema.ts           # <member>Schema
-├── query.ts            # <member>Query
-├── catalog.ts          # <member>Catalog
-├── operations.ts       # <member>Operations
-├── operationSession.ts # advanced connector/session adaptation
-└── migration/index.ts  # member migration lowering and execution exports
-```
+Both members assemble the complete Dialect with `defineDialect()` in `dialect.ts`.
+They group storage selection and value conversion in `storage.ts` and `mapping.ts`,
+comparison forms in `normalize.ts`, and validation and formatting in `validate.ts`.
+The Schema facet owns desired-graph lowering. The migration modules supply lowering
+and execution. Share helpers where the engines agree on semantics and SQL syntax.
 
-Files used only by one engine keep descriptive names and do not need a matching file in
-other members. Do not add empty forwarding modules to make engine-specific implementations
-look alike. The shared files above are composition points: each exports the complete facet
-named with the member code prefix. `dialect.ts` imports those facets and passes them to
-`defineDialect()` with the member's lowering and execution functions. It contains no
-implementation helpers or public re-exports.
-
-Equivalent default behavior has the same owner in each member: `normalize.ts` owns
-comparison forms for types, default expressions, and primitive default values;
-`validate.ts` owns safe validation and SQL formatting; and `schema.ts` assembles the
-schema facet. Engine-specific parser and compatibility modules remain where their separate
-responsibilities justify them.
-
-Use `postgres` and `sqlite` as code prefixes and PostgreSQL and SQLite in prose. The exact
-db0 connector selector remains `postgresql`. Complete facet constants and classifier facet
-symbols use a member prefix and lower camel case, such as `postgresCatalog` and
-`sqliteClassifyDriverError`. Functions shared across a member's concern modules use a verb,
-member prefix, and subject, such as `compilePostgresQuery` and
-`serializeSqliteObservation`. Other constants use upper snake case; policy constants add
-the member and descriptive subject, such as `POSTGRES_IDENTITY_POLICY` and
-`SQLITE_IDENTITY_POLICY`. Identifier-quoting helpers use `quoteIdentifier` when private to
-a file and `quoteSqliteIdentifier` when shared across SQLite migration modules. Export
-complete catalog facets; keep their introspection implementations private to `catalog.ts`.
-File-private helpers can use concise descriptive names, as can helpers within a tightly
-scoped engine-specific migration implementation. Use `const` unless a binding is
-reassigned, use `let` for reassignment, and do not use `var`.
+Use descriptive file names within a member directory. Prefer `postgres` and `sqlite`
+in shared code and PostgreSQL and SQLite in prose. The db0 selector for PostgreSQL
+remains `postgresql`. Examples of exported facet and helper names include
+`postgresCatalog`, `sqliteClassifyDriverError` and `compilePostgresQuery`. Use concise
+names for private helpers.
 
 Each member `index.ts` exports its complete Dialect and advanced operation-session provider
 factory. The package root exposes those exports symmetrically. Do not expose dialect
-implementation helpers; use the complete Dialect facets or the public database interface.
+implementation helpers. Use the complete Dialect facets or the public database interface.
 
 ### Member authoring decisions
-
-Member directories already identify the engine. Source file basenames must not start
-with the member code. Use descriptive names such as PostgreSQL `sqlScan.ts` and SQLite
-`defaultExpression.ts`. Do not use `pg`, `PG`, or `Pg` as an identifier prefix.
-SQL names such as `pg_catalog` and the external `pg` driver module retain upstream spelling.
-Exported classes start with `Postgres` or `Sqlite`. Exported upper-snake-case constants
-start with `POSTGRES_` or `SQLITE_`. Private constants can use concise names.
-Query facet keys follow `DialectQuery` order: `validateValueMapping`, `resolve`,
-`mapResultValue`, `mapParamValue`. Both catalog facets use an inferred object type and
-short JSDoc. Each `migration/index.ts` exports only `lower<Member>MigrationPlan`,
-followed by `execute<Member>Migration`.
-
-These decisions preserve existing contracts while resolving authoring differences:
 
 1. **Public provider factories use connector names.** Keep
    `createDb0PostgresOperationSessionProvider` and
@@ -723,15 +676,7 @@ These decisions preserve existing contracts while resolving authoring difference
 2. **Query addressing uses named helpers.** Each member defines named relation and
    column matching helpers. Registry-scoped resolution retains cached registrations
    and passes current candidates to those helpers.
-3. **Migration emitter names stay local.** The concise migration-module exception takes
-   precedence over the general verb/member/subject rule. PostgreSQL `compileCreateTable`
-   and SQLite `createSql`, `statement`, and `address` retain local names.
-   Shared SQLite migration quoting lives in `migration/sql.ts` as
-   `quoteSqliteIdentifier`, including empty/NUL rejection.
-4. **SQLite's parser is `defaultExpression.ts`.** Its name distinguishes expression
-   parsing from storage compatibility in `defaultCompatibility.ts`. Accepted expressions
-   stay unchanged.
-5. **Error bases follow error kinds.** Per ADR 0003, expected private control-flow errors
+3. **Error bases follow error kinds.** Per ADR 0003, expected private control-flow errors
    have a member-prefixed tag. PostgreSQL cancellation uses `TaggedError`; timeout
    and signal subclasses retain the cancellation tag and their distinct class identity.
    SQLite migration capability control flow uses a private `Error` subclass with
@@ -740,15 +685,14 @@ These decisions preserve existing contracts while resolving authoring difference
    plain `SqliteTableMetadataError`, recognized only by its owned catalog boundary as
    observation evidence. Unrecognized failures remain defects. Do not broaden catches
    or change public tags to align private mechanisms.
-6. **Member unit fixtures live beside member specs.** Put member `*Fixtures.ts` and
+4. **Member unit fixtures live beside member specs.** Put member `*Fixtures.ts` and
    `*Shards.ts` in `tests/unit/dialects/` with their member prefix. This includes the
    deterministic `postgresNativeClientFixtures.ts` mock. Shared helpers stay in
    `tests/unit/helpers/`. Native integration fixtures stay in their integration directory.
-7. **Equivalent private session helpers share verbs.** Use
-   `sameOperationSessionIdentity`, `openNativeLease`, and `closeNativeProvider` in both
-   operation-session implementations. Each member owns storage decisions in its
-   `storage.ts`; do not add a shared abstraction for engine-specific work.
-8. **Direct lowering keeps engine-owned storage validation.** PostgreSQL desired-schema
+5. **Equivalent private session helpers share verbs.** Both operation-session
+   implementations use `sameOperationSessionIdentity`, `openNativeLease` and
+   `closeNativeProvider` to make corresponding responsibilities easy to find.
+6. **Direct lowering keeps engine-owned storage validation.** PostgreSQL desired-schema
    lowering validates scalar override storage, including proven ISO format/storage
    compatibility and serial normalization. SQLite direct lowering selects physical
    storage without its query mapping validator. Client construction validates SQLite
@@ -759,16 +703,19 @@ These decisions preserve existing contracts while resolving authoring difference
 
 Package-supported members are statically imported and listed in `productionDialects` in
 `src/dialects/resolve.ts` by their exact db0 `SQLDialect` id. `createDialectRegistry()`
-validates the complete list. The architecture suite derives member directories from that
-registration and enforces the manifest, shared facet files, facet symbols, and explicit
-public index. Do not add a runtime plugin registry or database-specific logic to Client,
-Schema, Query, Migration, or Operations.
+validates the complete list. Architecture tests compare the registry with the members
+covered by the contract entry points and check each member's runtime exports.
+The public type and registry tests check complete facets, provider identity and Migration
+bindings. Shared Client, Schema, Query, Migration and Operations code must stay free of
+concrete dialect dependencies, engine policy and physical SQL. Driver classification
+belongs to the member. Only the resolver selects a member from the connector.
+Keep registration static and avoid a runtime plugin registry.
 
-Before registering a new member:
+### Registering a new member
 
-1. Implement every `Dialect` facet in the source shape above and assemble it only in
-   `dialect.ts` with `defineDialect()`.
-2. Add the complete member to `productionDialects` and confirm its exact connector id.
+1. Implement every `Dialect` facet and assemble the member with `defineDialect()`.
+2. Add the member to `productionDialects`, confirm its exact connector id and include
+   it in the contract and public export checks in `dialectLocality.test.ts`.
 3. Declare every reusable contract capability and register all required contract shards.
 4. Add native integration coverage for connector selection, queries, transaction routing,
    Migration Plan equality, execution, post-migration state, and cleanup. Document engine
@@ -785,51 +732,29 @@ scenarios and assertions. Adapters supply typed Dialect inputs, narrow physical-
 observations where required, and independent semantic expected results. They cannot
 replace a shared scenario with an adapter-authored test.
 
-Keep member-specific unit specs flat in `tests/unit/dialects/`, named
-`<member><Concern>.test.ts`, such as `postgresSchema.test.ts` and
-`sqliteDesiredSchema.test.ts`. `Schema` covers direct type inference and normalization;
-`DesiredSchema` covers lowering a registered table graph. Shared core behavior stays in
-shared test files. Each member unit spec has exactly one top-level
-`describe('<Database> <concern>')`, where the database is `PostgreSQL` or `SQLite`.
-Behavior-specific suites can nest within it and retain their setup/cleanup scope.
-Parameterized suites count as one suite, regardless of row count.
+Group tests by behavior and choose titles that identify failures. Use the existing
+member and concern names as a guide. For example, `postgresSchema.test.ts` covers type
+inference and normalization and `sqliteDesiredSchema.test.ts` covers lowering a registered
+table graph. Native specs usually follow `<member>.<concern>.test.ts`. Keep shared
+behavior in shared tests. Add engine-specific cases where they apply. The number of
+suites, exact titles and matching files across members are up to the author.
+Both native `valueMapping` suites cover overrides and effective mapping hooks.
+PostgreSQL serial mapping, temporal storage and driver representations and SQLite
+affinity and int64 limits remain engine-specific contracts.
 
-The allowed concern-to-title mapping is:
-
-| File concern         | Suite concern         |
-| -------------------- | --------------------- |
-| Catalog              | catalog               |
-| DefaultCompatibility | default compatibility |
-| DefaultLogicalTypes  | default logical types |
-| DefaultNormalization | default normalization |
-| DesiredSchema        | desired schema        |
-| HistoryRuntime       | history runtime       |
-| LiteralInference     | literal inference     |
-| Mapping              | mapping               |
-| Migration            | migration             |
-| MigrationCompilation | migration compilation |
-| MigrationRuntime     | migration runtime     |
-| Naming               | naming                |
-| OperationSession     | operation session     |
-| PhysicalValueTypes   | physical value types  |
-| Query                | query                 |
-| Schema               | schema                |
-| SqlClassification    | sql classification    |
-| TableProof           | table proof           |
-| Validation           | validation            |
-
-Only `postgresContractKit.test.ts` and `sqliteContractKit.test.ts` are exempt. These
-aggregates register capabilities instead of declaring member concern suites. Shared
-contract runners and fixtures are outside the member-spec rule. New helper concerns
-need an explicit mapping here and in `dialectLocality.test.ts`.
-
-Native integration specs live in `tests/integration/<member>/` and use
-`<member>.<concern>.test.ts`, with `<member>.test.ts` reserved for the registration entry.
-The concern starts with a lowercase letter and uses letters thereafter. Unit and native
-specs of one member must not share a basename. Counterpart behaviors use the same concern
-name. Both native `valueMapping` suites cover overrides and effective mapping hooks.
-PostgreSQL `serialMapping`, temporal storage, driver representations, and SQLite
-affinity/int64 limits remain engine-owned contracts.
+Each production member has two dedicated registration entries. In
+`tests/unit/dialects/<member>ContractKit.test.ts`, call `registerDialectContractMember`
+once at module scope with the database name and shards imported from
+`<member>SharedShards.ts`. In
+`tests/integration/<member>/<member>.test.ts`, call `registerDialectIntegrationScenarios`
+once at module scope with the adapter imported from `<member>Integration.ts`. These entry points
+keep a missing or duplicate registration visible even when other specs still run.
+Keep required production capabilities explicit in `dialectSharedParticipation.test.ts`.
+The contracts exercise the fixture factories when those capabilities are supported.
+Both production integration adapters require lifecycle, query, transaction, migration
+and convergence support. Type checking catches a withdrawal that would otherwise
+remove native scenarios from discovery. Other adapters may declare an unsupported
+capability with a reason.
 
 To run one concern, pass its file to Vitest, for example:
 `pnpm exec vitest run --config vitest.unit.config.ts tests/unit/dialects/postgresDesiredSchema.test.ts`.
@@ -858,9 +783,8 @@ failure-path suites. Coordination accepts only the shared semantic runtime facto
 unsupported reason. Migration accepts a lowering and Semantic Profile validation case plus
 an explicit supported or unsupported lowering-limit case.
 
-An adapter can register facets in several test files when their fixtures differ. Reuse its
-complete capability declaration and export descriptors from each focused fixture file;
-only the aggregate calls `registerDialectContractMember()`. Supply
+An adapter can supply fixtures for different facets in several files. Export their
+descriptors and register them together in the aggregate. Supply
 `lifecycle: { state: 'supported', input: createRuntime }` once. That runner performs
 exactly one public connector-selected smoke for query routing, transaction routing,
 Migration Plan equality, execution, post-migration state, and cleanup. Its expected plan
