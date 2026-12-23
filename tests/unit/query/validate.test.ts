@@ -1,4 +1,5 @@
 import {
+  check,
   flatten,
   getDotPath,
   nullable,
@@ -10,10 +11,14 @@ import {
   transform,
   union,
 } from 'valibot'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ValidationError, column, defineTable } from '@/index'
-import { validateInsertRow, validateUpdatePatch } from '@/query/validate'
+import {
+  validateInsertRow,
+  validateUpdatePatch,
+  validateUpdatePatchWithStructuredValues,
+} from '@/query/validate'
 
 const Rows = defineTable(
   'validation_rows',
@@ -37,7 +42,41 @@ function captureValidationError(operation: () => unknown): ValidationError {
   throw new Error('Expected validation to fail')
 }
 
-describe('insert validation issues', () => {
+it('should apply application defaults once and leave omitted database values to SQL', () => {
+  const makeDefault = vi.fn<() => string>(() => 'new')
+  const format = vi.fn<(value: string) => string>((value) => value + '!')
+  const Defaults = defineTable(
+    'defaults',
+    {
+      id: pipe(number(), column({ generation: { kind: 'identity', mode: 'byDefault' } })),
+      role: pipe(
+        string(),
+        column({ databaseDefault: { kind: 'literal', value: 'reader' } }),
+      ),
+      label: optional(pipe(string(), transform(format)), makeDefault),
+      note: nullable(string()),
+    },
+    { primaryKey: 'id' },
+  )
+
+  expect(validateInsertRow(Defaults, { note: null })).toStrictEqual({
+    note: null,
+    label: 'new!',
+  })
+
+  expect(makeDefault).toHaveBeenCalledTimes(1)
+  expect(format).toHaveBeenCalledTimes(1)
+
+  expect(
+    validateInsertRow(Defaults, { note: null, role: undefined, label: undefined }),
+  ).toStrictEqual({ note: null, role: undefined, label: 'new!' })
+
+  expect(makeDefault).toHaveBeenCalledTimes(2)
+  expect(format).toHaveBeenCalledTimes(2)
+  expect(() => validateInsertRow(Defaults, {})).toThrow(/note:/)
+})
+
+describe('insert validation defaults', () => {
   it('should apply a default on an outer optional composite wrapper', () => {
     const Defaults = defineTable(
       'union_defaults',
@@ -145,6 +184,52 @@ describe('insert issue aggregation', () => {
   })
 })
 
+it('should leave fields removed by a transform out of the validated patch', () => {
+  const patch: { id: string; locked?: string } = { id: 'x', locked: 'y' }
+  const Table = defineTable(
+    'patch_mutation',
+    {
+      id: pipe(
+        string(),
+        transform((value) => {
+          delete patch.locked
+          return value
+        }),
+      ),
+      locked: pipe(string(), column({ readonly: true })),
+    },
+    { primaryKey: 'id' },
+  )
+
+  expect(validateUpdatePatch(Table, patch)).toEqual({ id: 'x' })
+})
+
+it('should skip structured fields, retain authored order and leave omitted defaults out of assignments', () => {
+  const makeDefault = vi.fn<() => string>(() => 'new')
+  const refine = vi.fn<(value: string) => boolean>(() => true)
+  const format = vi.fn<(value: string) => string>((value) => value + '!')
+  const field = optional(pipe(string(), check(refine), transform(format)), makeDefault)
+  const Table = defineTable(
+    'patch_defaults',
+    { id: string(), first: field, omitted: field, last: field },
+    { primaryKey: 'id' },
+  )
+
+  const expression = {}
+  const patch = validateUpdatePatchWithStructuredValues(
+    Table,
+    { last: 'x', first: expression },
+    (value) => value === expression,
+  )
+
+  expect(Object.keys(patch)).toEqual(['last', 'first'])
+  expect(patch.first).toBe(expression)
+  expect(patch.last).toBe('x!')
+  expect(makeDefault).toHaveBeenCalledTimes(1)
+  expect(refine.mock.calls).toEqual([['new'], ['x']])
+  expect(format.mock.calls).toEqual([['new'], ['x']])
+})
+
 describe('update validation issues', () => {
   it.each([
     { patch: null, message: 'expected a plain object patch', path: null },
@@ -192,6 +277,41 @@ describe('update validation issues', () => {
 
   it('should allow undefined update values when another column remains', () => {
     expect(validateUpdatePatch(Rows, { name: undefined, count: 1 })).toEqual({ count: 1 })
+  })
+})
+
+describe('write failure ordering', () => {
+  it('should check insert keys before parsing and update keys after parsing', () => {
+    const invalid = { extra: true, count: 'invalid' }
+    expect(() => validateInsertRow(Rows, invalid)).toThrow(/non-insertable/)
+    expect(() => validateUpdatePatch(Rows, invalid)).toThrow(/count: Invalid type/)
+  })
+
+  it('should propagate exceptions from application transforms by identity', () => {
+    const defect = new Error('broken transform')
+    const Table = defineTable(
+      'defect',
+      {
+        id: pipe(
+          string(),
+          transform(() => {
+            throw defect
+          }),
+        ),
+      },
+      { primaryKey: 'id' },
+    )
+
+    for (const validate of [validateInsertRow, validateUpdatePatch]) {
+      let thrown: unknown
+      try {
+        validate(Table, { id: 'a' })
+      } catch (error) {
+        thrown = error
+      }
+
+      expect(thrown).toBe(defect)
+    }
   })
 })
 

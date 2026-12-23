@@ -202,8 +202,12 @@ describe('client query table handles: recognizes handles created by a reloaded p
   it('should recognize handles created by a reloaded package module', async () => {
     vi.resetModules()
     const { isTableHandle } = await import('@/defineTable')
+    const { validateInsertRow } = await import('@/query/validate')
+    const { ValidationError } = await import('@/utils')
 
     expect(isTableHandle(Accounts)).toBe(true)
+    expect(validateInsertRow(Accounts, { id: 'a' })).toEqual({ id: 'a' })
+    expect(() => validateInsertRow(Accounts, { id: 42 })).toThrow(ValidationError)
   })
 })
 

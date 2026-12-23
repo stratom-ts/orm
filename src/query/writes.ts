@@ -27,7 +27,7 @@ import { prepareWriteScope } from './preparation'
 import { executeQueryOperation, takeFirstOrThrow } from './queryOperation'
 import { recordQueryRelation } from './sourceRelation'
 import { isExcludedRef } from './upsert'
-import { buildInsertSchema, validateUpdatePatchWithStructuredValues } from './validate'
+import { validateUpdatePatchWithStructuredValues, writeColumns } from './validate'
 import type { WhereArguments } from './where'
 import { appendWhere } from './where'
 import type {
@@ -109,7 +109,7 @@ function resolveConflictUpdate<THandle extends TableHandle>(
   patch: ConflictUpdatePatch<THandle>,
 ): Extract<InsertConflictAst['action'], { kind: 'doUpdate' }>['set'] {
   const cleaned = validateUpdatePatchWithStructuredValues(handle, patch, isExcludedRef)
-  const insertable = new Set(Object.keys(buildInsertSchema(handle).entries))
+  const insertable = writeColumns(handle, 'insert')
 
   return Object.entries(cleaned).map(([column, value]) => {
     if (!isExcludedRef(value)) {

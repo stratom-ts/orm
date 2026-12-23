@@ -26,6 +26,8 @@ import {
 import { getLazyReferenceMetadata } from '@/schemas/actions/referenceMetadata'
 import { validateRelationInput } from '@/schemas/actions/relation'
 import { extractStorageFacts } from '@/schemas/valibot'
+import { valibotWriteParser } from '@/schemas/valibot/writeParser'
+import type { WriteParser } from '@/schemas/writeParser'
 import type { StorageDefault } from '@/storage'
 import type {
   ColumnRef,
@@ -49,6 +51,7 @@ const TABLE_HANDLE_REGISTRY_KEY = Symbol.for('stratom.TableHandle.registry.v1')
 type RegisteredTableHandleMethods = {
   getSchema: () => unknown
   getTableMetadata: () => unknown
+  parseWrite?: WriteParser
 }
 
 type GlobalWithTableHandleRegistry = typeof globalThis & {
@@ -63,6 +66,13 @@ const definedTableHandles =
     : new WeakMap<object, RegisteredTableHandleMethods>()
 
 globalWithTableHandleRegistry[TABLE_HANDLE_REGISTRY_KEY] = definedTableHandles
+
+/** Handles from earlier v1 package copies always carry Valibot schemas. */
+function getWriteParser(handle: TableHandle): WriteParser {
+  return (
+    definedTableHandles.get(handle)?.parseWrite ?? valibotWriteParser(handle.getSchema())
+  )
+}
 
 type ReferenceMetadata = ReturnType<typeof getReferenceMetadata>
 
@@ -509,6 +519,7 @@ function buildTableHandle<
   definedTableHandles.set(handle, {
     getSchema: handle.getSchema,
     getTableMetadata: handle.getTableMetadata,
+    parseWrite: valibotWriteParser(schema),
   })
 
   return handle as TableHandle<S, TRelation>
@@ -662,6 +673,7 @@ function aliasTable<
   definedTableHandles.set(handle, {
     getSchema: handle.getSchema,
     getTableMetadata: handle.getTableMetadata,
+    parseWrite: getWriteParser(table),
   })
 
   aliasSources.set(handle, table)
@@ -718,4 +730,4 @@ function occurrenceAlias(relation: RelationIdentityInput): string | undefined {
   return aliasOccurrences.get(relation)
 }
 
-export { defineTable, isTableHandle, alias, baseTable, occurrenceAlias }
+export { defineTable, isTableHandle, alias, baseTable, occurrenceAlias, getWriteParser }
