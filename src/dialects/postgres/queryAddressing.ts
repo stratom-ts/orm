@@ -1,3 +1,4 @@
+import { tableColumns } from '@/defineTable'
 import type { RelationIdentityInput } from '@/schemas'
 import type { TableHandle } from '@/types'
 
@@ -49,9 +50,7 @@ function findPostgresQueryColumnMatches(
   handle: TableHandle,
   column: string,
 ): readonly string[] {
-  return Object.keys(handle.getSchema().entries).filter(
-    (candidate) => candidate === column,
-  )
+  return tableColumns(handle).has(column) ? [column] : []
 }
 
 /**

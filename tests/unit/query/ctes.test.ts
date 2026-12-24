@@ -28,6 +28,23 @@ function setup(dialect: 'postgresql' | 'sqlite' = 'postgresql') {
 }
 
 for (const dialect of ['postgresql', 'sqlite'] as const) {
+  it(`should preserve wildcard property order for aliased ${dialect} CTEs`, () => {
+    const { db } = setup(dialect)
+    const fields = db.cte(
+      'fields',
+      db.from(Rows).select((q) => [q.as(Rows.id, 'label'), q.as(Rows.label, '1')]),
+    )
+
+    const named = alias(fields, 'named')
+    const from = db.with(fields).from(named)
+
+    expect(from.compile().sql).toMatch(/"1", [^,]+ "label" from "fields"/)
+
+    expect(from.select([named.label, named['1']]).compile().sql).toMatch(
+      /"label", [^,]+"1" from "fields"/,
+    )
+  })
+
   it(`should ${dialect}: composes typed ordinary chains, aliases and ordered bindings without executing`, () => {
     const { db, controls } = setup(dialect)
     const first = db.cte(

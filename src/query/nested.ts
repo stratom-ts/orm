@@ -1,6 +1,5 @@
-import { baseTable } from '@/defineTable'
+import { baseTable, tableColumns } from '@/defineTable'
 import type { SelectItemAst } from '@/dialects'
-import { isSqlNullable } from '@/schemas'
 import type { ColumnRef, Prettify, TableHandle } from '@/types'
 import { InvariantError, QueryError } from '@/utils'
 
@@ -83,12 +82,13 @@ function resolveKey(
   }
 
   const names = new Set(columns.map(({ column }) => column))
-  const entries = handle.getSchema().entries
+  const entries = tableColumns(handle)
 
   if (
     names.size !== columns.length ||
     columns.some(
-      ({ handle: owner, column }) => owner !== handle || isSqlNullable(entries[column]),
+      ({ handle: owner, column }) =>
+        owner !== handle || entries.get(column)?.facts.nullable,
     ) ||
     !candidateKeys(handle).some(
       (candidate) =>

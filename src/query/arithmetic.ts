@@ -1,6 +1,5 @@
-import { extractStorageFacts } from '@/schemas/valibot'
+import { tableColumns } from '@/defineTable'
 import type { ColumnRef, InferSelect, InferUpdate, TableHandle } from '@/types'
-import type { AnySchema } from '@/types/schema'
 import { QueryError } from '@/utils'
 
 import type { ValueMapper } from './mapping'
@@ -76,10 +75,11 @@ function prepareUpdatePatch(
     if (!isAddition(value)) continue
 
     const source = value.column.column
+    const columns = tableColumns(handle)
 
     if (
       !source ||
-      !Object.hasOwn(handle.getSchema().entries, source) ||
+      !columns.has(source) ||
       (handle as unknown as Record<string, unknown>)[source] !== value.column
     ) {
       throw new QueryError({
@@ -87,9 +87,8 @@ function prepareUpdatePatch(
       })
     }
 
-    const entries = handle.getSchema().entries as Record<string, AnySchema>
-    const sourceFacts = extractStorageFacts(entries[source])
-    const targetFacts = extractStorageFacts(entries[target])
+    const sourceFacts = columns.get(source)!.facts
+    const targetFacts = columns.get(target)!.facts
 
     if (!mapper) throw new QueryError({ message: 'add requires a numeric value mapper' })
 

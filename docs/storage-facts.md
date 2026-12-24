@@ -46,6 +46,21 @@ object schema, runs it and returns parsed values or the original validation issu
 Inserts retain concrete application defaults. Updates assign only authored fields
 and keep structured assignments out of the parser, including their defaults.
 
-Valibot still supplies metadata authoring and access, native schema access,
-validation issue types and type-level inference. Shared write rules still read
-Valibot column metadata and storage facts directly pending the metadata work in #384.
+## Table and read-source metadata
+
+The private table registry associates each handle with its ordered application
+columns. Table aliases share that information. Each column supplies its local
+metadata, fresh storage facts and eager or deferred reference intent. Table
+definition, write rules, physical naming, query addressing, value mapping and
+migration registration all use this view. A CTE and its aliases expose only
+output names for column lookup. They do not become registered physical tables.
+
+A graph resolves each reused deferred declaration once. The provider checks
+that the selected field belongs to the registered declaration, including when
+a callback returns a raw schema. Graph resolution keeps the target's storage
+separate from the local column's omission rules, nullability and mapping hooks.
+
+Valibot still supplies authoring helpers, native schema access, the write parser,
+validation issue types and type-level inference. Earlier compatible table handles
+without a registered column view use the Valibot adapter. These private runtime
+contracts introduce no public provider API.

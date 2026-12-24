@@ -1,3 +1,4 @@
+import { tableColumns } from '@/defineTable'
 import type {
   Dialect,
   DialectQueryResolution,
@@ -5,12 +6,9 @@ import type {
 } from '@/dialects'
 import { productionDialects } from '@/dialects/resolve'
 import type { ColumnMetadata, ReferenceMetadata, RelationIdentityInput } from '@/schemas'
-import { getColumnMetadata } from '@/schemas'
-import { createReferenceResolver } from '@/schemas/actions/lazyReference'
-import { extractStorageFacts } from '@/schemas/valibot'
+import { createReferenceResolver } from '@/schemas/tableColumns'
 import type { StorageFacts } from '@/storage'
 import type { TableHandle } from '@/types'
-import type { AnySchema } from '@/types/schema'
 import { QueryError, SchemaError, isErrorTag } from '@/utils'
 
 import type { ResultContract, ResultValue } from './result'
@@ -241,18 +239,12 @@ function resolveColumnDataType(
   resolving: readonly { handle: TableHandle; column: string }[],
   resolveReference: ReturnType<typeof createReferenceResolver>,
 ): ColumnValueMapping | undefined {
-  const entries = handle.getSchema().entries as Record<
-    string,
-    { kind?: string } | undefined
-  >
+  const column = tableColumns(handle).get(columnName)
 
-  const columnSchema = entries[columnName]
+  if (!column) return undefined
 
-  if (columnSchema?.kind !== 'schema') return undefined
-
-  const schema = columnSchema as AnySchema
-  const columnMetadata = getColumnMetadata(schema)
-  const referenceMetadata = resolveReference(schema)
+  const columnMetadata = column.metadata
+  const referenceMetadata = resolveReference(column)
 
   if (referenceMetadata) {
     const result = resolveReferenceDataType(
@@ -267,12 +259,12 @@ function resolveColumnDataType(
     const selected = columnMetadata?.physicalType?.[dialect.id]
     return {
       dataType: selected === undefined ? result.dataType : selected,
-      context: { ...result.context, authoredFacts: extractStorageFacts(schema) },
+      context: { ...result.context, authoredFacts: column.facts },
     }
   }
 
   const selected = columnMetadata?.physicalType?.[dialect.id]
-  const facts = extractStorageFacts(schema)
+  const facts = column.facts
 
   try {
     return {
@@ -295,16 +287,7 @@ function resolveColumnDataType(
  * @param columnName - Column name to inspect.
  */
 function columnMeta(handle: TableHandle, columnName: string): ColumnMetadata | undefined {
-  const entries = handle.getSchema().entries as Record<
-    string,
-    { kind?: string } | undefined
-  >
-
-  const columnSchema = entries[columnName]
-
-  if (columnSchema?.kind !== 'schema') return undefined
-
-  return getColumnMetadata(columnSchema as Parameters<typeof getColumnMetadata>[0])
+  return tableColumns(handle).get(columnName)?.metadata
 }
 
 /** Excludes write omission, defaults, and nullability from result compatibility. */
@@ -615,7 +598,7 @@ function cachedColumnTypes(
   const types: Record<string, string> = {}
   const logical: Record<string, DialectValueMappingContext> = {}
 
-  for (const name of Object.keys(handle.getSchema().entries)) {
+  for (const name of tableColumns(handle).keys()) {
     const dt = resolveColumnDataType(handle, name, dialect, query, [], resolveReference)
 
     if (dt === undefined) continue

@@ -1,3 +1,4 @@
+import { tableColumns } from '@/defineTable'
 import type {
   CatalogSnapshot,
   DialectIdentity,
@@ -21,11 +22,10 @@ import type {
 } from '@/migrations'
 import { MigrationOwnershipSchemaError, resolveMigrationOwnership } from '@/migrations'
 import type { NamespaceIdentifierInput } from '@/schemas'
-import { getReferenceMetadata } from '@/schemas'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { columnNamesFingerprint } from '@/schemas/physicalColumn'
+import type { TableColumn } from '@/schemas/tableColumns'
 import type { TableHandle } from '@/types'
-import type { AnySchema } from '@/types/schema'
 import { MigrationError, isErrorTag } from '@/utils'
 
 import { lowerDesiredSchema } from './desiredSchema'
@@ -849,17 +849,8 @@ function validateDesiredNames(
   identities: CanonicalRelationIdentityModule,
   naming: DialectNaming,
 ): void {
-  /**
-   * Validates physical identifiers introduced by a foreign-key reference.
-   *
-   * @param value - Runtime value to validate, normalize, or map.
-   */
-  function validateReferenceName(value: AnySchema | undefined): void {
-    if (value?.kind !== 'schema') return
-
-    const reference = getReferenceMetadata(value)
-
-    if (!reference) return
+  function validateReferenceName({ reference }: TableColumn): void {
+    if (reference?.kind !== 'reference') return
 
     validateCanonicalRelationNames(identities.resolve(reference.target.relation), naming)
     naming.validate(reference.target.column, 'referenced column name')
@@ -869,9 +860,7 @@ function validateDesiredNames(
     const metadata = handle.getTableMetadata()
     validateCanonicalRelationNames(identities.resolve(metadata.relation), naming)
 
-    for (const value of Object.values(handle.getSchema().entries)) {
-      validateReferenceName(value)
-    }
+    for (const column of tableColumns(handle).values()) validateReferenceName(column)
   }
 }
 

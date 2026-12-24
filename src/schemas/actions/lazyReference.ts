@@ -4,7 +4,6 @@ import type { AnySchema } from '@/types/schema'
 import { SchemaError } from '@/utils'
 
 import type { ReferenceOptions, ReferenceTarget } from './reference'
-import { getLazyReferenceMetadata, getReferenceMetadata } from './referenceMetadata'
 import { createRelationInput, sameRelationInput } from './relation'
 import type { ReferenceMetadata } from './types'
 
@@ -94,28 +93,5 @@ function createLazyReferenceMetadata(
   })
 }
 
-/** Resolves declarations once within one complete registration or query graph. */
-function createReferenceResolver(
-  validate?: (source: AnySchema, target: AnySchema, metadata: ReferenceMetadata) => void,
-) {
-  const resolved = new Map<LazyReferenceMetadata, ResolvedLazyReference>()
-  return (schema: AnySchema): ReferenceMetadata | undefined => {
-    const lazy = getLazyReferenceMetadata(schema)
-
-    if (!lazy) return getReferenceMetadata(schema)
-
-    let result = resolved.get(lazy)
-
-    if (!result) {
-      result = lazy.resolve()
-      resolved.set(lazy, result)
-    }
-
-    validate?.(schema, result.schema, result.metadata)
-    return result.metadata
-  }
-}
-
 export type { LazyReferenceMetadata }
-
-export { createLazyReferenceMetadata, createReferenceResolver }
+export { createLazyReferenceMetadata }

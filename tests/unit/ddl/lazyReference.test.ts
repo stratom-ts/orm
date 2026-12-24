@@ -337,3 +337,37 @@ it('should use the nearest reference when eager and lazy declarations are nested
     source.columns.map((c) => c.reference!.targetRelation.relation.spelling),
   ).toEqual(['intermediate', 'other'])
 })
+
+it('should resolve a reused raw target once across package copies and keep local column intent', async () => {
+  const raw = pipe(
+    object({ id: pipe(string(), column({ name: 'target_key', unique: true })) }),
+    title('target'),
+    table({ name: 'target', primaryKey: 'id' }),
+  )
+
+  const target = vi.fn<() => typeof raw>(() => raw)
+  const field = reference(string(), target, 'id')
+  const First = defineTable('first', { id: field }, { primaryKey: 'id' })
+
+  vi.resetModules()
+  const other = await import('@/schema')
+  const Target = other.defineTable('target', raw, { primaryKey: 'id' })
+  const Second = other.defineTable(
+    'second',
+    { id: string(), link: nullable(pipe(field, other.column({ name: 'parent_id' }))) },
+    { primaryKey: 'id' },
+  )
+
+  expect(target).not.toHaveBeenCalled()
+  const { tables } = registerDesiredSchema([Target, First, Second], identities())
+  expect(target).toHaveBeenCalledTimes(1)
+  const [first, second] = tables
+  expect(first.columns[0].metadata).toBeUndefined()
+  expect(first.columns[0].facts.nullable).toBe(false)
+
+  expect(second.columns[1]).toMatchObject({
+    metadata: { name: 'parent_id' },
+    facts: { nullable: true },
+    reference: { targetColumn: { spelling: 'target_key' } },
+  })
+})

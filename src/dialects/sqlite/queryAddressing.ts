@@ -1,3 +1,4 @@
+import { tableColumns } from '@/defineTable'
 import type { RelationIdentityInput } from '@/schemas'
 import type { TableHandle } from '@/types'
 import { QueryError } from '@/utils'
@@ -38,9 +39,7 @@ function findSqliteQueryColumnMatches(
     throw new QueryError({ message: 'SQLite application column must be a string' })
   }
 
-  return Object.keys(handle.getSchema().entries).filter(
-    (candidate) => candidate === column,
-  )
+  return tableColumns(handle).has(column) ? [column] : []
 }
 
 /** Resolves one client registry under SQLite's database:main profile. */

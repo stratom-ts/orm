@@ -1,7 +1,13 @@
-import { baseTable, isTableHandle, occurrenceAlias } from '@/defineTable'
+import {
+  baseTable,
+  isTableHandle,
+  occurrenceAlias,
+  sourceColumnNames,
+  tableColumns,
+} from '@/defineTable'
 import type { DialectQueryResolution, JoinAst, PredicateAst } from '@/dialects'
 import type { RelationIdentityInput } from '@/schemas'
-import { createReferenceResolver } from '@/schemas/actions/lazyReference'
+import { createReferenceResolver } from '@/schemas/tableColumns'
 import type { ReadSource } from '@/types'
 import { QueryError } from '@/utils'
 
@@ -84,7 +90,7 @@ function findColumn(
 ): string {
   const matches = isTableHandle(handle)
     ? query.findColumnMatches(handle, column)
-    : Object.keys(handle.getSchema().entries).filter((name) => name === column)
+    : sourceColumnNames(handle).filter((name) => name === column)
 
   const target = relation
     ? `${formatRelationInput(relation)}.${column}`
@@ -117,8 +123,8 @@ function referenceJoinCandidates(
 
   if (!isTableHandle(source) || !isTableHandle(target)) return candidates
 
-  for (const [column, schema] of Object.entries(source.getSchema().entries)) {
-    const reference = resolveReference(schema)
+  for (const [column, field] of tableColumns(source)) {
+    const reference = resolveReference(field)
 
     if (
       !reference ||

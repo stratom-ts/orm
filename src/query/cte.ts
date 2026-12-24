@@ -1,8 +1,7 @@
-import { unknown } from 'valibot'
-
+import { defineCteSource } from '@/defineTable'
 import type { DialectQueryResolution, SelectAst } from '@/dialects'
 import type { CteHandle, ReadSource } from '@/types'
-import { cteAliases, cteHandles } from '@/types/cte'
+import { cteAliases } from '@/types/cte'
 import { QueryError } from '@/utils'
 
 import type { Combined, Compatible, OutputName, Shape } from './compound'
@@ -81,22 +80,8 @@ function outputHandle(
   recursive: boolean,
 ): CteHandle {
   const names = projection.outputs.map((o) => o.outputName)
-  const relation = { relation: name, cte: true as const }
-  const entries = Object.fromEntries(names.map((n) => [n, unknown()]))
-  const handle = {
-    getSchema: () => ({ entries }),
-    getTableMetadata: () => ({ name, relation }),
-  }
-
-  for (const column of names) {
-    if (Object.hasOwn(handle, column))
-      throw new QueryError({ message: 'Reserved CTE output name' })
-
-    Object.defineProperty(handle, column, {
-      value: { relation, column, __type: undefined },
-      enumerable: true,
-    })
-  }
+  const handle = defineCteSource(name, names)
+  const relation = handle.getTableMetadata().relation
 
   cteOutputSources.set(
     handle,
@@ -114,8 +99,8 @@ function outputHandle(
   )
 
   cteOutputNames.set(relation, projection.outputs)
-  cteHandles.add(handle)
-  return handle as unknown as CteHandle
+
+  return handle
 }
 
 function createCteMethods(

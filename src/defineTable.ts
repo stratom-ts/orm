@@ -6,26 +6,21 @@ import type {
   SchemaWithPipe,
   TitleAction,
 } from 'valibot'
-import { object, pipe, title } from 'valibot'
+import { object, pipe, title, unknown } from 'valibot'
 
 import type {
   ColumnMetadata,
   NamespaceIdentifierInput,
+  ReferenceMetadata,
   RelationIdentityInput,
   TableMetadata,
   TableOptions,
   TableSchema,
 } from '@/schemas'
-import {
-  getColumnMetadata,
-  getReferenceMetadata,
-  getTableMetadata,
-  isSqlNullable,
-  table,
-} from '@/schemas'
-import { getLazyReferenceMetadata } from '@/schemas/actions/referenceMetadata'
+import { getTableMetadata, table } from '@/schemas'
 import { validateRelationInput } from '@/schemas/actions/relation'
-import { extractStorageFacts } from '@/schemas/valibot'
+import type { TableColumn, TableColumns } from '@/schemas/tableColumns'
+import { valibotTableColumns } from '@/schemas/valibot/tableColumns'
 import { valibotWriteParser } from '@/schemas/valibot/writeParser'
 import type { WriteParser } from '@/schemas/writeParser'
 import type { StorageDefault } from '@/storage'
@@ -39,8 +34,7 @@ import type {
 } from '@/types'
 import { TABLE_HANDLE } from '@/types'
 import { cteAliases, cteHandles } from '@/types/cte'
-import type { AnySchema } from '@/types/schema'
-import { SchemaError, assertNonEmptyString } from '@/utils'
+import { QueryError, SchemaError, assertNonEmptyString } from '@/utils'
 
 /** Handle methods that must not collide with column names. */
 const RESERVED_HANDLE_KEYS = new Set(['getSchema', 'getTableMetadata'])
@@ -52,6 +46,7 @@ type RegisteredTableHandleMethods = {
   getSchema: () => unknown
   getTableMetadata: () => unknown
   parseWrite?: WriteParser
+  columns?: TableColumns
 }
 
 type GlobalWithTableHandleRegistry = typeof globalThis & {
@@ -74,25 +69,24 @@ function getWriteParser(handle: TableHandle): WriteParser {
   )
 }
 
-type ReferenceMetadata = ReturnType<typeof getReferenceMetadata>
+function tableColumns(handle: TableHandle): TableColumns {
+  return (
+    definedTableHandles.get(handle)?.columns ?? valibotTableColumns(handle.getSchema())
+  )
+}
 
 /**
  * Asserts that the primary key names one or more declared columns.
  *
  * @example
- *   validatePrimaryKey(schema, { name: 'users', primaryKey: 'id' }, ['id', 'name'])
+ *   validatePrimaryKey(columns, { name: 'users', primaryKey: 'id' })
  *
- * @param schema - Table schema containing the declared columns.
+ * @param columns - The declared table columns.
  * @param metadata - Table metadata containing the primary key definition.
- * @param columnNames - Declared column names on the table.
  *
  * @throws SchemaError - When the key is empty or references an unknown column
  */
-function validatePrimaryKey(
-  schema: TableSchema,
-  metadata: TableMetadata,
-  columnNames: string[],
-): void {
+function validatePrimaryKey(columns: TableColumns, metadata: TableMetadata): void {
   const primaryKeys = Array.isArray(metadata.primaryKey)
     ? metadata.primaryKey
     : [metadata.primaryKey]
@@ -106,7 +100,7 @@ function validatePrimaryKey(
   for (const pk of primaryKeys) {
     assertNonEmptyString(pk, 'primaryKey column')
 
-    if (!columnNames.includes(pk)) {
+    if (!columns.has(pk)) {
       throw new SchemaError({
         message: `primaryKey column "${pk}" is not defined on table "${metadata.name}"`,
       })
@@ -120,7 +114,7 @@ function validatePrimaryKey(
   }
 
   for (const pk of primaryKeys) {
-    if (isSqlNullable(schema.entries[pk])) {
+    if (columns.get(pk)!.facts.nullable) {
       throw new SchemaError({
         message: `primaryKey column "${pk}" on table "${metadata.name}" cannot be nullable`,
       })
@@ -218,20 +212,20 @@ function validateIndexes(metadata: TableMetadata, columnNames: string[]): void {
  * Asserts dialect-independent column option combinations are valid.
  *
  * @example
- *   validateColumnOptions('users', 'name', stringSchema)
+ *   validateColumnOptions('users', 'name', column)
  *
  * @param tableName - Table name for error context.
  * @param columnName - Column name for error context.
- * @param colSchema - Column schema to validate.
+ * @param column - Local column evidence.
  *
  * @throws SchemaError - When contradictory column options are set
  */
 function validateColumnOptions(
   tableName: string,
   columnName: string,
-  colSchema: AnySchema,
+  column: TableColumn,
 ): void {
-  const metadata = getColumnMetadata(colSchema)
+  const { metadata } = column
 
   if (!metadata) return
 
@@ -245,7 +239,7 @@ function validateColumnOptions(
   }
 
   if (
-    !isSqlNullable(colSchema) &&
+    !column.facts.nullable &&
     metadata.databaseDefault?.kind === 'literal' &&
     metadata.databaseDefault.value === null
   ) {
@@ -269,10 +263,6 @@ function validateColumnOptions(
  * @throws SchemaError - When the reference target relation or column is invalid
  */
 function validateColumnReference(columnName: string, ref: ReferenceMetadata): void {
-  if (!ref) {
-    return
-  }
-
   const target = ref.target as unknown
 
   if (typeof target !== 'object' || target === null) {
@@ -323,24 +313,24 @@ function hasValueSource(
  * Asserts optional NOT NULL columns have a default or generated value.
  *
  * @example
- *   validateOptionalColumn('users', 'status', optional(string()))
+ *   validateOptionalColumn('users', 'status', column)
  *
  * @param tableName - Table name for error context.
  * @param columnName - Column name for error context.
- * @param colSchema - Column schema to validate.
+ * @param column - Local column evidence.
  *
  * @throws SchemaError - When an optional NOT NULL column lacks a value source
  */
 function validateOptionalColumn(
   tableName: string,
   columnName: string,
-  colSchema: AnySchema,
+  column: TableColumn,
 ): void {
-  const analysis = extractStorageFacts(colSchema)
+  const analysis = column.facts
 
   if (!analysis.omitOnInsert || analysis.nullable) return
 
-  const metadata = getColumnMetadata(colSchema)
+  const { metadata } = column
   const schemaDefault = analysis.schemaDefault
 
   if (
@@ -364,23 +354,25 @@ function validateOptionalColumn(
  * Asserts every declared column's portable reference/storage rules are valid.
  *
  * @example
- *   validateColumns(schema, 'users')
+ *   validateColumns(columns, 'users')
  *
- * @param schema - Valibot object schema with column entries.
+ * @param columns - The declared table columns.
  * @param tableName - Table name for error context.
  *
  * @throws SchemaError - When portable column structure is invalid
  */
-function validateColumns(schema: TableSchema, tableName: string): void {
-  for (const [columnName, colSchema] of Object.entries(schema.entries)) {
-    const lazy = getLazyReferenceMetadata(colSchema)
-    const ref = getReferenceMetadata(colSchema)
-    validateOptionalColumn(tableName, columnName, colSchema)
-    validateColumnOptions(tableName, columnName, colSchema)
-    validateColumnReference(columnName, ref)
-    const actions = [(lazy ?? ref)?.onDelete, (lazy ?? ref)?.onUpdate]
+function validateColumns(columns: TableColumns, tableName: string): void {
+  for (const [columnName, column] of columns) {
+    const { reference } = column
+    validateOptionalColumn(tableName, columnName, column)
+    validateColumnOptions(tableName, columnName, column)
 
-    if (actions.includes('set null') && !isSqlNullable(colSchema)) {
+    if (!reference) continue
+    if (reference.kind === 'reference') validateColumnReference(columnName, reference)
+
+    const actions = [reference.onDelete, reference.onUpdate]
+
+    if (actions.includes('set null') && !column.facts.nullable) {
       throw new SchemaError({
         message: `reference on "${tableName}.${columnName}" uses SET NULL but local storage is NOT NULL`,
       })
@@ -388,7 +380,7 @@ function validateColumns(schema: TableSchema, tableName: string): void {
 
     if (
       actions.includes('set default') &&
-      getColumnMetadata(colSchema)?.databaseDefault === undefined
+      column.metadata?.databaseDefault === undefined
     ) {
       throw new SchemaError({
         message: `reference on "${tableName}.${columnName}" uses SET DEFAULT without a database default`,
@@ -404,26 +396,20 @@ function validateColumns(schema: TableSchema, tableName: string): void {
  * portable column structure against the declared columns.
  *
  * @example
- *   validateTableMetadata(schema, metadata, ['id', 'name'])
+ *   validateTableMetadata(columns, metadata)
  *
- * @param schema - Valibot object schema whose entries hold the column schemas.
+ * @param columns - The declared table columns.
  * @param metadata - Resolved `table()` metadata (relation, primaryKey, indexes)
- * @param columnNames - Declared column names that primary keys and indexes must
- *   reference.
  *
  * @throws SchemaError - When any name, key, index, or portable column rule is invalid
  */
-function validateTableMetadata(
-  schema: TableSchema,
-  metadata: TableMetadata,
-  columnNames: string[],
-): void {
+function validateTableMetadata(columns: TableColumns, metadata: TableMetadata): void {
   assertNonEmptyString(metadata.name, 'table name')
   validateRelationInput(metadata.relation)
 
-  validatePrimaryKey(schema, metadata, columnNames)
-  validateIndexes(metadata, columnNames)
-  validateColumns(schema, metadata.name)
+  validatePrimaryKey(columns, metadata)
+  validateIndexes(metadata, [...columns.keys()])
+  validateColumns(columns, metadata.name)
 }
 
 /**
@@ -492,9 +478,8 @@ function buildTableHandle<
     })
   }
 
-  const entries = schema.entries
-
-  const columnNames = Object.keys(entries)
+  const fields = valibotTableColumns(schema)
+  const columnNames = [...fields.keys()]
 
   if (columnNames.length === 0) {
     throw new SchemaError({
@@ -510,7 +495,7 @@ function buildTableHandle<
     }
   }
 
-  validateTableMetadata(schema, metadata, columnNames)
+  validateTableMetadata(fields, metadata)
 
   const columns = {} as Record<string, ColumnRef>
 
@@ -520,6 +505,7 @@ function buildTableHandle<
     getSchema: handle.getSchema,
     getTableMetadata: handle.getTableMetadata,
     parseWrite: valibotWriteParser(schema),
+    columns: fields,
   })
 
   return handle as TableHandle<S, TRelation>
@@ -643,6 +629,40 @@ function isTableHandle(value: unknown): value is TableHandle {
   }
 }
 
+/**
+ * Keep the native schema available for compatibility while registering only
+ * output names. A CTE never enters the physical table registry.
+ */
+function defineCteSource(name: string, names: readonly string[]): CteHandle {
+  const relation = { relation: name, cte: true as const }
+  const entries = Object.fromEntries(names.map((column) => [column, unknown()]))
+  const handle = {
+    getSchema: () => ({ entries }),
+    getTableMetadata: () => ({ name, relation }),
+  }
+
+  for (const column of names) {
+    if (Object.hasOwn(handle, column))
+      throw new QueryError({ message: 'Reserved CTE output name' })
+
+    Object.defineProperty(handle, column, {
+      value: { relation, column, __type: undefined },
+      enumerable: true,
+    })
+  }
+
+  // Wildcards use property order, which sorts integer keys before other names.
+  cteHandles.set(handle, Object.keys(entries))
+  return handle as unknown as CteHandle
+}
+
+/** CTEs expose output names without acquiring physical table authority. */
+function sourceColumnNames(source: ReadSource): readonly string[] {
+  return isTableHandle(source)
+    ? [...tableColumns(source).keys()]
+    : (cteHandles.get(source) ?? [])
+}
+
 const aliasSources = new WeakMap<object, TableHandle>()
 const aliasOccurrences = new WeakMap<object, string>()
 
@@ -663,7 +683,8 @@ function aliasTable<
     getTableMetadata: () => ({ ...metadata, relation }),
   }
 
-  for (const column of Object.keys(table.getSchema().entries)) {
+  const columns = tableColumns(table)
+  for (const column of columns.keys()) {
     Object.defineProperty(handle, column, {
       value: { relation, column, __type: undefined },
       enumerable: true,
@@ -674,6 +695,7 @@ function aliasTable<
     getSchema: handle.getSchema,
     getTableMetadata: handle.getTableMetadata,
     parseWrite: getWriteParser(table),
+    columns,
   })
 
   aliasSources.set(handle, table)
@@ -707,12 +729,13 @@ function alias(table: unknown, name: string): unknown {
       getTableMetadata: () => ({ ...source.getTableMetadata(), relation }),
     }
 
-    for (const column of Object.keys(source.getSchema().entries))
+    const names = sourceColumnNames(source)
+    for (const column of names)
       Object.defineProperty(handle, column, {
         value: { relation, column, __type: undefined },
         enumerable: true,
       })
-    cteHandles.add(handle)
+    cteHandles.set(handle, names)
     cteAliases.set(handle, source)
     aliasOccurrences.set(relation, name)
     return handle
@@ -730,4 +753,14 @@ function occurrenceAlias(relation: RelationIdentityInput): string | undefined {
   return aliasOccurrences.get(relation)
 }
 
-export { defineTable, isTableHandle, alias, baseTable, occurrenceAlias, getWriteParser }
+export {
+  defineTable,
+  defineCteSource,
+  isTableHandle,
+  alias,
+  baseTable,
+  occurrenceAlias,
+  getWriteParser,
+  tableColumns,
+  sourceColumnNames,
+}
