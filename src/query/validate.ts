@@ -1,6 +1,4 @@
-import { getWriteParser } from '@/defineTable'
-import { getColumnMetadata } from '@/schemas'
-import { extractStorageFacts } from '@/schemas/valibot'
+import { getWriteParser, tableColumns } from '@/defineTable'
 import type { WriteColumns } from '@/schemas/writeParser'
 import type { TableHandle } from '@/types'
 import type { ValidationOperation } from '@/utils'
@@ -9,8 +7,8 @@ import { ValidationError } from '@/utils'
 /** Writable columns in schema order, with omission rules for this operation. */
 function writeColumns(handle: TableHandle, operation: ValidationOperation): WriteColumns {
   const columns = new Map<string, 'required' | 'optional'>()
-  for (const [name, schema] of Object.entries(handle.getSchema().entries)) {
-    const metadata = getColumnMetadata(schema)
+  for (const [name, column] of tableColumns(handle)) {
+    const { metadata } = column
     const generation = metadata?.generation
 
     if (
@@ -23,7 +21,7 @@ function writeColumns(handle: TableHandle, operation: ValidationOperation): Writ
 
     const optional =
       operation === 'update' ||
-      extractStorageFacts(schema).omitOnInsert ||
+      column.facts.omitOnInsert ||
       (generation?.kind === 'identity' && generation.mode === 'byDefault') ||
       metadata?.databaseDefault !== undefined
 

@@ -1,3 +1,4 @@
+import { tableColumns } from '@/defineTable'
 import type {
   DeleteAst,
   Dialect,
@@ -43,13 +44,12 @@ import type {
 /** Resolves one conflict target column and rejects foreign references. */
 function resolveConflictColumn<THandle extends TableHandle>(
   handle: THandle,
-  entries: Record<string, unknown>,
   tableName: string,
   column: TableColumnInput<THandle>,
 ): string {
   const name = columnName(column)
 
-  if (!Object.hasOwn(entries, name)) {
+  if (!tableColumns(handle).has(name)) {
     throw new QueryError({
       message: `onConflict(...) on "${tableName}" references unknown column "${name}"`,
     })
@@ -77,10 +77,7 @@ function resolveConflictTarget<THandle extends TableHandle>(
     })
   }
 
-  const entries = handle.getSchema().entries as Record<string, unknown>
-  const target = columns.map((column) =>
-    resolveConflictColumn(handle, entries, tableName, column),
-  )
+  const target = columns.map((column) => resolveConflictColumn(handle, tableName, column))
 
   if (new Set(target).size !== target.length) {
     throw new QueryError({
@@ -117,9 +114,7 @@ function resolveConflictUpdate<THandle extends TableHandle>(
     }
 
     const source = value.column.column
-    const ownedReference =
-      Object.hasOwn(handle.getSchema().entries, source) &&
-      handle[source as keyof THandle] === value.column
+    const ownedReference = handle[source as keyof THandle] === value.column
 
     if (!ownedReference || !insertable.has(source)) {
       throw new QueryError({

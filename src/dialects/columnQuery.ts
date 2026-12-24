@@ -1,4 +1,4 @@
-import { isTableHandle } from '@/defineTable'
+import { isTableHandle, tableColumns } from '@/defineTable'
 import {
   cteOutputNames,
   outputAliases,
@@ -95,7 +95,7 @@ class ColumnQuery {
       return output ? { ...ref, column: output.sqlName } : ref
     }
 
-    if (!Object.hasOwn(handle.getSchema().entries, ref.column))
+    if (!tableColumns(handle).has(ref.column))
       throw new QueryError({
         message: `Unknown application column ${JSON.stringify(ref.column)}`,
       })
@@ -195,9 +195,7 @@ class ColumnQuery {
     if (!handle) return returning
 
     const names =
-      returning.kind === 'all'
-        ? Object.keys(handle.getSchema().entries)
-        : [...returning.columns]
+      returning.kind === 'all' ? [...tableColumns(handle).keys()] : [...returning.columns]
 
     const outputs = outputAliases(names)
     projection?.push(

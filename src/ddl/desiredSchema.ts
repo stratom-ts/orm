@@ -1,3 +1,4 @@
+import { tableColumns } from '@/defineTable'
 import type {
   AuthoredDesiredColumn,
   AuthoredDesiredSchema,
@@ -14,13 +15,11 @@ import type {
 } from '@/migrations'
 import type { ValueMapConfig } from '@/query'
 import type { ReferenceMetadata } from '@/schemas'
-import { getColumnMetadata } from '@/schemas'
-import { createReferenceResolver } from '@/schemas/actions/lazyReference'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { physicalColumnName } from '@/schemas/physicalColumn'
-import { extractStorageFacts } from '@/schemas/valibot'
+import type { ResolvedReference, TableColumn } from '@/schemas/tableColumns'
+import { createReferenceResolver } from '@/schemas/tableColumns'
 import type { TableHandle } from '@/types'
-import type { AnySchema } from '@/types/schema'
 import { MigrationError, isErrorTag } from '@/utils'
 
 type DesiredSchemaPolicy = Pick<DialectSchema, 'lowerDesiredSchema' | 'normalizeDataType'>
@@ -120,10 +119,10 @@ function assertUniqueColumnNames(
 function validateLazyReference(
   handles: readonly TableHandle[],
   identities: CanonicalRelationIdentityModule,
-  source: AnySchema,
-  selected: AnySchema,
-  reference: ReferenceMetadata,
+  source: TableColumn,
+  selected: ResolvedReference,
 ): void {
+  const reference = selected.metadata
   const relation = identities.resolve(reference.target.relation)
   const matches = handles.filter((handle) =>
     identities.equals(identities.resolve(handle.getTableMetadata().relation), relation),
@@ -137,15 +136,15 @@ function validateLazyReference(
           : `Lazy reference targets ambiguous relation ${identities.format(relation)}`,
     })
 
-  const registered = matches[0].getSchema().entries[reference.target.column]
+  const registered = tableColumns(matches[0]).get(reference.target.column)
 
-  if (registered !== selected)
+  if (!registered || !selected.matchesDeclaration(matches[0]))
     throw new MigrationError({
       message: 'Lazy reference target column differs from the registered declaration',
     })
 
-  const sourceFacts = extractStorageFacts(source)
-  const targetFacts = extractStorageFacts(selected)
+  const sourceFacts = source.facts
+  const targetFacts = registered.facts
 
   if (
     sourceFacts.outputKind === undefined ||
@@ -308,7 +307,7 @@ function resolveReferenceIdentifier(
       message: `Reference targets unregistered relation ${identities.format(relation)}`,
     })
 
-  if (!Object.hasOwn(target.getSchema().entries, reference.target.column))
+  if (!tableColumns(target).has(reference.target.column))
     throw new MigrationError({
       message: `Reference targets missing application column ${JSON.stringify(reference.target.column)}`,
     })
@@ -338,16 +337,16 @@ function registerDesiredTable(
   const identity = identities.resolve(metadata.relation)
   const columns: AuthoredDesiredColumn[] = []
 
-  const entries = Object.entries(handle.getSchema().entries)
+  const entries = tableColumns(handle)
   const references = new Map(
     [...entries]
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([name, schema]) => [name, resolveReference(schema)]),
+      .map(([name, column]) => [name, resolveReference(column)]),
   )
 
-  for (const [name, schema] of entries) {
+  for (const [name, column] of entries) {
     const reference = references.get(name)
-    const columnMetadata = getColumnMetadata(schema)
+    const columnMetadata = column.metadata
     const identifier = identities.member(
       'column',
       physicalColumnName(handle, name, columnNames),
@@ -356,7 +355,7 @@ function registerDesiredTable(
     columns.push({
       name,
       identifier,
-      facts: extractStorageFacts(schema),
+      facts: column.facts,
       ...(columnMetadata === undefined ? {} : { metadata: columnMetadata }),
       ...(reference === undefined
         ? {}
@@ -423,8 +422,8 @@ function registerDesiredSchema(
   columnNames?: ResolvedColumnNames,
 ): AuthoredDesiredSchema {
   const registry = identities.createRegistry<AuthoredDesiredTable>()
-  const resolveReference = createReferenceResolver((source, selected, reference) =>
-    validateLazyReference(handles, identities, source, selected, reference),
+  const resolveReference = createReferenceResolver((source, selected) =>
+    validateLazyReference(handles, identities, source, selected),
   )
 
   const tables = registerDesiredTables(

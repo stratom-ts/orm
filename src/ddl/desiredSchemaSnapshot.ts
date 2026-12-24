@@ -1,4 +1,4 @@
-import { isTableHandle } from '@/defineTable'
+import { isTableHandle, tableColumns } from '@/defineTable'
 import type {
   Dialect,
   LoweredDatabaseDefault,
@@ -104,7 +104,7 @@ function snapshotTable(
   const { dialect, identities, columnNames, ownership } = options
   const { handle, identity, primaryKey } = table
   const properties = new Map(
-    Object.keys(handle.getSchema().entries).map((property) => [
+    [...tableColumns(handle).keys()].map((property) => [
       columnNames(handle, property),
       property,
     ]),

@@ -1,10 +1,9 @@
+import { tableColumns } from '@/defineTable'
 import type { Dialect } from '@/dialects'
 import type { CanonicalRelationIdentityModule } from '@/migrations'
 import type { ColumnNamingFunction } from '@/naming'
 import type { TableHandle } from '@/types'
 import { SchemaError } from '@/utils'
-
-import { getColumnMetadata } from './actions'
 
 /** Client-owned lookup of stored physical names by authored relation and property. */
 type ResolvedColumnNames = (handle: TableHandle, property: string) => string
@@ -17,12 +16,14 @@ function physicalColumnName(
 ): string {
   if (resolved) return resolved(handle, property)
 
-  if (!Object.hasOwn(handle.getSchema().entries, property))
+  const column = tableColumns(handle).get(property)
+
+  if (!column)
     throw new SchemaError({
       message: `Unknown application column ${JSON.stringify(property)} on ${handle.getTableMetadata().name}`,
     })
 
-  const metadata = getColumnMetadata(handle.getSchema().entries[property])
+  const { metadata } = column
 
   if (!metadata || !Object.hasOwn(metadata, 'name')) return property
 
@@ -52,7 +53,7 @@ function nameColumn(
   property: string,
   naming?: ColumnNamingFunction,
 ): unknown {
-  const metadata = getColumnMetadata(handle.getSchema().entries[property])
+  const metadata = tableColumns(handle).get(property)?.metadata
 
   if (metadata && Object.hasOwn(metadata, 'name'))
     return physicalColumnName(handle, property)
@@ -111,7 +112,7 @@ function resolveColumnNames(
     const table = handle.getTableMetadata().name
     const columns = new Map<string, string>()
     const registry = dialect.naming.createRegistry()
-    for (const property of Object.keys(handle.getSchema().entries)) {
+    for (const property of tableColumns(handle).keys()) {
       const returned = nameColumn(handle, property, naming)
       const description = `application column ${JSON.stringify(property)} (physical ${formatName(returned)}) on ${table}`
 
@@ -159,7 +160,7 @@ function columnNamesFingerprint(
     return JSON.stringify([
       identity.namespace.map(({ role, identifier }) => [role, identifier.comparisonKey]),
       identity.relation.comparisonKey,
-      Object.keys(handle.getSchema().entries)
+      [...tableColumns(handle).keys()]
         .sort()
         .map((property) => [property, resolved(handle, property)]),
     ])

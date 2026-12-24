@@ -1,4 +1,4 @@
-import { baseTable, isTableHandle } from '@/defineTable'
+import { baseTable, isTableHandle, sourceColumnNames } from '@/defineTable'
 import type {
   DialectQueryResolution,
   SelectAst,
@@ -136,7 +136,7 @@ function expandSelection(
       if (!handles.every((handle) => handle !== undefined)) return [item]
 
       return handles.flatMap((handle, index) =>
-        Object.keys(handle.getSchema().entries).map((column) => ({
+        sourceColumnNames(handle).map((column) => ({
           kind: 'column' as const,
           relation: selected[index],
           column,

@@ -18,7 +18,7 @@ type CteHandle<
     : { readonly [K in keyof R & string]: ColumnRef<N, K, R[K], TRelation> })
 
 const cteAliases = new WeakMap<object, ReadSource>()
-const cteHandles = new WeakSet()
+const cteHandles = new WeakMap<object, readonly string[]>()
 
 export type { CteHandle, CteRow }
 export { cteAliases, cteHandles }
