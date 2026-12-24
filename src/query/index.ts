@@ -74,9 +74,4 @@ export {
   type TracingOptions,
 } from './observation'
 export { excluded, type ExcludedRef } from './upsert'
-export {
-  buildInsertSchema,
-  buildUpdateSchema,
-  validateInsertRow,
-  validateUpdatePatch,
-} from './validate'
+export { validateInsertRow, validateUpdatePatch } from './validate'

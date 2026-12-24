@@ -40,7 +40,12 @@ Native-purpose helpers remain where schema authoring or validation still needs t
 `defaultJsonShape` retains the existing database-default compatibility rule based on the input's array or tuple shape.
 These distinctions preserve existing storage policy rather than introduce new inference rules.
 
-Valibot still supplies runtime validation, metadata authoring and access, native public schema access, and type-level inference.
-Operation-aware validation and metadata access are the next extraction, outside this change.
-This completes only the first storage-analysis milestone of #384.
-It does not establish complete provider independence or add another provider.
+Each table privately supplies its write parser. Stratom chooses the writable columns
+and their omission rules for each operation. The Valibot parser builds the native
+object schema, runs it and returns parsed values or the original validation issues.
+Inserts retain concrete application defaults. Updates assign only authored fields
+and keep structured assignments out of the parser, including their defaults.
+
+Valibot still supplies metadata authoring and access, native schema access,
+validation issue types and type-level inference. Shared write rules still read
+Valibot column metadata and storage facts directly pending the metadata work in #384.
