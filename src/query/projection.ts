@@ -6,8 +6,8 @@ import type {
   SqlExprAst,
 } from '@/dialects'
 import type { RelationIdentityInput } from '@/schemas'
-import type { ReadSource } from '@/types'
 import { cteAliases } from '@/types/cte'
+import type { AnySource } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
 import type { ValueMapper } from './mapping'
@@ -21,7 +21,7 @@ const cteOutputSources = new WeakMap<
   ReadonlyMap<string, ResultValue | undefined>
 >()
 
-function mappingSource(handle: ReadSource, column: string): ResultValue | undefined {
+function mappingSource(handle: AnySource, column: string): ResultValue | undefined {
   const alias = cteAliases.get(handle)
 
   if (alias) return mappingSource(alias, column)
@@ -97,7 +97,7 @@ function outputAliases(names: readonly string[], discard = false): OutputName[] 
 function sourceHandle(
   query: DialectQueryResolution,
   relation: RelationIdentityInput,
-): ReadSource | undefined {
+): AnySource | undefined {
   const source = queryRelationSource(relation)
 
   if (source) return source

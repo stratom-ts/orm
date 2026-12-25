@@ -8,7 +8,7 @@ import {
 import type { DialectQueryResolution, JoinAst, PredicateAst } from '@/dialects'
 import type { RelationIdentityInput } from '@/schemas'
 import { createReferenceResolver } from '@/schemas/tableColumns'
-import type { ReadSource } from '@/types'
+import type { AnySource } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
 type JoinCandidate = {
@@ -44,9 +44,9 @@ function formatRelationInput(relation: RelationIdentityInput): string {
  */
 function findHandle(
   query: DialectQueryResolution,
-  handles: readonly ReadSource[],
+  handles: readonly AnySource[],
   relation: RelationIdentityInput | undefined,
-): ReadSource {
+): AnySource {
   if (!relation) return handles[0]
 
   const matches =
@@ -84,7 +84,7 @@ function findHandle(
  */
 function findColumn(
   query: DialectQueryResolution,
-  handle: ReadSource,
+  handle: AnySource,
   column: string,
   relation: RelationIdentityInput | undefined,
 ): string {
@@ -115,8 +115,8 @@ function findColumn(
  */
 function referenceJoinCandidates(
   query: DialectQueryResolution,
-  source: ReadSource,
-  target: ReadSource,
+  source: AnySource,
+  target: AnySource,
   resolveReference: ReturnType<typeof createReferenceResolver>,
 ): JoinCandidate[] {
   const candidates: JoinCandidate[] = []
@@ -161,8 +161,8 @@ function referenceJoinCandidates(
 /** Infers one directed reference edge between the new occurrence and visible relations. */
 function inferJoin(
   query: DialectQueryResolution,
-  visible: readonly ReadSource[],
-  table: ReadSource,
+  visible: readonly AnySource[],
+  table: AnySource,
 ): Pick<JoinAst, 'on' | 'reference'> {
   const resolveReference = createReferenceResolver()
   const candidates: JoinCandidate[] = []

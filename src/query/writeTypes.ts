@@ -8,6 +8,7 @@ import type {
   Prettify,
   TableHandle,
 } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 
 import type { UpdatePatch } from './arithmetic'
 import type { CompiledQuery } from './compiled'
@@ -28,7 +29,7 @@ type NoReturning = typeof noReturning
 // Insert builder
 // ---------------------------------------------------------------------------
 
-type InsertBuilder<THandle extends TableHandle = TableHandle, TResult = NoReturning> = {
+type InsertBuilder<THandle extends AnyTable = TableHandle, TResult = NoReturning> = {
   /** Selects an authored candidate key to handle insert conflicts. */
   onConflict(
     columns: readonly TableColumnInput<THandle>[],
@@ -92,18 +93,18 @@ type InsertBuilder<THandle extends TableHandle = TableHandle, TResult = NoReturn
   executeTakeFirstOrThrow(): Promise<TResult extends NoReturning ? WriteResult : TResult>
 }
 
-type TableColumnName<THandle extends TableHandle> = keyof InferSelect<THandle> & string
+type TableColumnName<THandle extends AnyTable> = keyof InferSelect<THandle> & string
 
-type TableColumnRef<THandle extends TableHandle> = Extract<
+type TableColumnRef<THandle extends AnyTable> = Extract<
   THandle[TableColumnName<THandle> & keyof THandle],
   ColumnRef
 >
 
-type TableColumnInput<THandle extends TableHandle> =
+type TableColumnInput<THandle extends AnyTable> =
   | TableColumnName<THandle>
   | TableColumnRef<THandle>
 
-type InsertableColumnRef<THandle extends TableHandle> = Extract<
+type InsertableColumnRef<THandle extends AnyTable> = Extract<
   THandle[keyof InferInsert<THandle> & keyof THandle],
   ColumnRef
 >
@@ -115,7 +116,7 @@ type CompatibleExcludedRef<TColumn, TValue> =
       : never
     : never
 
-type ConflictUpdatePatch<THandle extends TableHandle> = {
+type ConflictUpdatePatch<THandle extends AnyTable> = {
   [K in keyof InferUpdate<THandle>]?:
     | InferUpdate<THandle>[K]
     | CompatibleExcludedRef<InsertableColumnRef<THandle>, InferUpdate<THandle>[K]>
@@ -123,7 +124,7 @@ type ConflictUpdatePatch<THandle extends TableHandle> = {
 
 /** Action-only state entered after selecting an insert conflict target. */
 type InsertConflictBuilder<
-  THandle extends TableHandle = TableHandle,
+  THandle extends AnyTable = TableHandle,
   TResult = NoReturning,
 > = {
   /** Ignores a row that conflicts with the selected candidate key. */
@@ -136,7 +137,7 @@ type InsertConflictBuilder<
 // Insert-values builder (db.insert(table).values(row))
 // ---------------------------------------------------------------------------
 
-type InsertValuesBuilder<THandle extends TableHandle = TableHandle> = {
+type InsertValuesBuilder<THandle extends AnyTable = TableHandle> = {
   /**
    * Supplies insert rows for schema validation and SQL compilation.
    *
@@ -155,7 +156,7 @@ type InsertValuesBuilder<THandle extends TableHandle = TableHandle> = {
 // Update builder
 // ---------------------------------------------------------------------------
 
-type UpdateSetBuilder<THandle extends TableHandle = TableHandle> = {
+type UpdateSetBuilder<THandle extends AnyTable = TableHandle> = {
   /**
    * Supplies the column patch for schema validation and update compilation.
    *
@@ -169,7 +170,7 @@ type UpdateSetBuilder<THandle extends TableHandle = TableHandle> = {
   set(patch: UpdatePatch<THandle>): UpdateBuilder<THandle, InferSelect<THandle>>
 }
 
-type UpdateBuilder<THandle extends TableHandle = TableHandle, TResult = NoReturning> = {
+type UpdateBuilder<THandle extends AnyTable = TableHandle, TResult = NoReturning> = {
   /**
    * Adds a filter and combines it with any existing predicate using AND.
    *
@@ -266,7 +267,7 @@ type UpdateBuilder<THandle extends TableHandle = TableHandle, TResult = NoReturn
 // Delete builder
 // ---------------------------------------------------------------------------
 
-type DeleteBuilder<THandle extends TableHandle = TableHandle, TResult = NoReturning> = {
+type DeleteBuilder<THandle extends AnyTable = TableHandle, TResult = NoReturning> = {
   /**
    * Adds a filter and combines it with any existing predicate using AND.
    *

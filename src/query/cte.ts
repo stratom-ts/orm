@@ -1,7 +1,8 @@
 import { defineCteSource } from '@/defineTable'
 import type { DialectQueryResolution, SelectAst } from '@/dialects'
-import type { CteHandle, ReadSource } from '@/types'
+import type { CteHandle } from '@/types'
 import { cteAliases } from '@/types/cte'
+import type { AnySource } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
 import type { Combined, Compatible, OutputName, Shape } from './compound'
@@ -15,16 +16,16 @@ type Definition = {
   owner: object
   initial: object
   recursive?: object
-  self?: ReadSource
+  self?: AnySource
   union?: 'all' | 'distinct'
   name: string
 }
 
-const cteAttachments = new WeakMap<object, readonly ReadSource[]>()
+const cteAttachments = new WeakMap<object, readonly AnySource[]>()
 const recursiveSelfHandles = new WeakSet()
 const cteDefinitions = new WeakMap<object, Definition>()
 
-function cteBase(source: ReadSource): ReadSource {
+function cteBase(source: AnySource): AnySource {
   const base = cteAliases.get(source)
   return base ? cteBase(base) : source
 }

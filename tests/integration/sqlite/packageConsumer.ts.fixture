@@ -1,15 +1,17 @@
 import { createDatabase } from '@stratom/orm'
 import { snakeCase } from '@stratom/orm/naming'
-import { defineTable } from '@stratom/orm/schema'
+import { alias, defineTable } from '@stratom/orm/schema'
 import nodeSqliteConnector from 'db0/connectors/node-sqlite'
 import { number, string } from 'valibot'
 import { expectTypeOf } from 'vitest'
 
-const Records = defineTable(
+export const Records = defineTable(
   'package_records',
   { userId: number(), fullName: string() },
   { primaryKey: 'userId' },
 )
+
+export const NamedRecords = alias(Records, 'named_records')
 
 const db = createDatabase({
   connector: nodeSqliteConnector({ name: ':memory:' }),

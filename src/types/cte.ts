@@ -1,6 +1,6 @@
 import type { RelationIdentityInput } from '@/schemas'
 
-import type { ColumnRef, ReadSource } from './tableHandle'
+import type { AnySource, ColumnRef, ReadSource } from './tableHandle'
 
 declare const cteRow: unique symbol
 
@@ -17,7 +17,7 @@ type CteHandle<
     ? unknown
     : { readonly [K in keyof R & string]: ColumnRef<N, K, R[K], TRelation> })
 
-const cteAliases = new WeakMap<object, ReadSource>()
+const cteAliases = new WeakMap<object, AnySource>()
 const cteHandles = new WeakMap<object, readonly string[]>()
 
 export type { CteHandle, CteRow }

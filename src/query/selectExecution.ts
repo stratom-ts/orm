@@ -1,6 +1,7 @@
 import { isTableHandle } from '@/defineTable'
 import type { SelectAst } from '@/dialects'
-import type { Prettify, ReadSource } from '@/types'
+import type { Prettify } from '@/types'
+import type { AnySource } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
 import type { CompiledQuery } from './compiled'
@@ -48,7 +49,7 @@ function resultMapper<Row>(context: SelectContext, prepared: SelectAst) {
 
 /** Executes and shapes one select with identity taken from raw database values. */
 async function executeNestedSelect<const T extends NestedProjection>(
-  options: SelectContext & { handle: ReadSource; state: SelectState },
+  options: SelectContext & { handle: AnySource; state: SelectState },
   projection: T,
 ): Promise<NestedResult<T>[]> {
   const { handle, query, state } = options
