@@ -1,3 +1,4 @@
+import { tableColumns } from '@/defineTable'
 import type { Dialect, SqlAst } from '@/dialects'
 
 /**
@@ -35,7 +36,7 @@ export function exactQueryAddressing(
         },
         /** Finds column names equal under the selected query rules. */
         findColumnMatches(handle, column) {
-          return Object.keys(handle.getSchema().entries).filter(
+          return [...tableColumns(handle).keys()].filter(
             (candidate) => candidate === column,
           )
         },

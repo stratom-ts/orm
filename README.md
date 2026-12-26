@@ -2,6 +2,7 @@
 
 A schema-first TypeScript ORM for PostgreSQL and SQLite. Define tables with
 [Valibot](https://valibot.dev/), reconcile the database schema, and run typed queries.
+For required string and boolean columns, see the [Zod 4 quick start](docs/zod.md).
 Connections use [db0](https://db0.unjs.io/).
 
 ## Installation

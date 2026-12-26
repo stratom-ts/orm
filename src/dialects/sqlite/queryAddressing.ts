@@ -1,6 +1,6 @@
 import { tableColumns } from '@/defineTable'
 import type { RelationIdentityInput } from '@/schemas'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
 import type { DialectQueryResolution, DialectQueryResolveOptions } from '../types'
@@ -8,15 +8,15 @@ import type { DialectQueryResolution, DialectQueryResolveOptions } from '../type
 import { compileSqliteQuery, createSqliteQueryRelationResolver } from './compile'
 
 type ResolvedRelation = ReturnType<ReturnType<typeof createSqliteQueryRelationResolver>>
-type RegisteredRelation = Readonly<{ handle: TableHandle; relation: ResolvedRelation }>
+type RegisteredRelation = Readonly<{ handle: AnyTable; relation: ResolvedRelation }>
 
 /** Finds handles matching the authored relation under SQLite query rules. */
 function findSqliteQueryRelationMatches(
   relation: RelationIdentityInput,
-  candidates: readonly TableHandle[] | undefined,
+  candidates: readonly AnyTable[] | undefined,
   registered: readonly RegisteredRelation[],
   resolveRelation: ReturnType<typeof createSqliteQueryRelationResolver>,
-): readonly TableHandle[] {
+): readonly AnyTable[] {
   const expected = resolveRelation(relation)
   const available = candidates
     ? candidates.map((handle) => ({
@@ -32,7 +32,7 @@ function findSqliteQueryRelationMatches(
 
 /** Finds column names equal under SQLite query rules. */
 function findSqliteQueryColumnMatches(
-  handle: TableHandle,
+  handle: AnyTable,
   column: string,
 ): readonly string[] {
   if (typeof column !== 'string') {
@@ -44,7 +44,7 @@ function findSqliteQueryColumnMatches(
 
 /** Resolves one client registry under SQLite's database:main profile. */
 export function resolveSqliteQuery(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   options?: DialectQueryResolveOptions,
 ): DialectQueryResolution {
   const resolveRelation = createSqliteQueryRelationResolver(options?.registrationDefault)
@@ -60,7 +60,7 @@ export function resolveSqliteQuery(
     },
     findRelationMatches(
       relation: RelationIdentityInput,
-      candidates?: readonly TableHandle[],
+      candidates?: readonly AnyTable[],
     ) {
       return findSqliteQueryRelationMatches(
         relation,

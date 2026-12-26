@@ -7,7 +7,7 @@ import type {
 } from '@/migrations'
 import { resolveMigrationOwnership } from '@/migrations'
 import type { NamespaceIdentifierInput } from '@/schemas'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { MigrationError } from '@/utils'
 
 import { lowerDesiredSchema } from './desiredSchema'
@@ -18,7 +18,7 @@ import type {
 } from './migrationPlan'
 
 /** Explicit physical column mapping. Neither name is an application property key. */
-type MigrationColumnRename = Readonly<{ table: TableHandle; from: string; to: string }>
+type MigrationColumnRename = Readonly<{ table: AnyTable; from: string; to: string }>
 type RenameStep = Extract<MigrationStep, { kind: 'rename_column' }>
 type ColumnMapping = Pick<RenameStep, 'target' | 'from'>
 
@@ -220,7 +220,7 @@ class RenameProjection {
   readonly desired
 
   constructor(
-    readonly schemas: readonly TableHandle[],
+    readonly schemas: readonly AnyTable[],
     readonly catalog: CatalogSnapshot,
     readonly planning: MigrationPlanningContext,
     readonly options: RenameOptions,
@@ -449,7 +449,7 @@ function projectCatalog(
 
 /** Resolves the entire intent set before projecting any member. */
 function projectColumnRenames(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   catalog: CatalogSnapshot,
   planning: MigrationPlanningContext,
   options: RenameOptions,

@@ -8,13 +8,13 @@ import { productionDialects } from '@/dialects/resolve'
 import type { ColumnMetadata, ReferenceMetadata, RelationIdentityInput } from '@/schemas'
 import { createReferenceResolver } from '@/schemas/tableColumns'
 import type { StorageFacts } from '@/storage'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { QueryError, SchemaError, isErrorTag } from '@/utils'
 
 import type { ResultContract, ResultValue } from './result'
 
 type ColumnValueMapping = { dataType: string; context: DialectValueMappingContext }
-type MappingContexts = WeakMap<TableHandle, Record<string, DialectValueMappingContext>>
+type MappingContexts = WeakMap<AnyTable, Record<string, DialectValueMappingContext>>
 
 /** CreateDatabase-level value mapping overrides. */
 type ValueMapConfig = {
@@ -46,10 +46,10 @@ type ValueMapper = {
   assertComparable(left: ResultValue, right: ResultValue): void
 
   /** Proves native numeric storage and standard mappings for an update operand. */
-  numericAssignmentType(handle: TableHandle, column: string): 'integer' | 'float'
+  numericAssignmentType(handle: AnyTable, column: string): 'integer' | 'float'
 
   /** SQL data type per column name for a table. */
-  columnTypes(handle: TableHandle): Record<string, string>
+  columnTypes(handle: AnyTable): Record<string, string>
   /**
    * Maps a column parameter using column, client, then dialect overrides.
    *
@@ -59,7 +59,7 @@ type ValueMapper = {
    *
    * @returns The value mapped by the first applicable override, or the unchanged value.
    */
-  mapParam(handle: TableHandle, column: string, value: unknown): unknown
+  mapParam(handle: AnyTable, column: string, value: unknown): unknown
   /**
    * Maps a database result value into its declared JavaScript representation.
    *
@@ -69,7 +69,7 @@ type ValueMapper = {
    *
    * @returns The mapped result value, or the unchanged value when no mapper applies.
    */
-  mapResultValue(handle: TableHandle, column: string, value: unknown): unknown
+  mapResultValue(handle: AnyTable, column: string, value: unknown): unknown
   /**
    * Maps recognized result-column values while preserving the row's other fields.
    *
@@ -78,7 +78,7 @@ type ValueMapper = {
    *
    * @returns Recognized result-column values while preserving the row's other fields.
    */
-  mapResultRow(handle: TableHandle, row: Record<string, unknown>): Record<string, unknown>
+  mapResultRow(handle: AnyTable, row: Record<string, unknown>): Record<string, unknown>
   /**
    * Maps result objects while preserving result values that are not objects.
    *
@@ -87,7 +87,7 @@ type ValueMapper = {
    *
    * @returns Result objects while preserving result values that are not objects.
    */
-  mapResultRows(handle: TableHandle, rows: unknown[]): unknown[]
+  mapResultRows(handle: AnyTable, rows: unknown[]): unknown[]
 }
 
 /**
@@ -116,7 +116,7 @@ function formatRelationInput(relation: RelationIdentityInput): string {
 function resolveReferencedHandle(
   query: DialectQueryResolution,
   relation: RelationIdentityInput,
-): TableHandle {
+): AnyTable {
   const matches = query.findRelationMatches(relation)
 
   if (matches.length === 1) return matches[0]
@@ -144,7 +144,7 @@ function resolveReferencedHandle(
  */
 function resolveColumnName(
   query: DialectQueryResolution,
-  handle: TableHandle,
+  handle: AnyTable,
   columnName: string,
   relation?: RelationIdentityInput,
 ): string {
@@ -181,7 +181,7 @@ function resolveColumnName(
 function resolveReferenceDataType(
   query: DialectQueryResolution,
   referenceMetadata: ReferenceMetadata,
-  resolving: readonly { handle: TableHandle; column: string }[],
+  resolving: readonly { handle: AnyTable; column: string }[],
   resolveReference: ReturnType<typeof createReferenceResolver>,
   dialect: Dialect,
   resolveColumn: typeof resolveColumnDataType,
@@ -232,11 +232,11 @@ function resolveReferenceDataType(
  * @param resolving - Reference targets currently being resolved.
  */
 function resolveColumnDataType(
-  handle: TableHandle,
+  handle: AnyTable,
   columnName: string,
   dialect: Dialect,
   query: DialectQueryResolution,
-  resolving: readonly { handle: TableHandle; column: string }[],
+  resolving: readonly { handle: AnyTable; column: string }[],
   resolveReference: ReturnType<typeof createReferenceResolver>,
 ): ColumnValueMapping | undefined {
   const column = tableColumns(handle).get(columnName)
@@ -286,7 +286,7 @@ function resolveColumnDataType(
  * @param handle - Table containing the column.
  * @param columnName - Column name to inspect.
  */
-function columnMeta(handle: TableHandle, columnName: string): ColumnMetadata | undefined {
+function columnMeta(handle: AnyTable, columnName: string): ColumnMetadata | undefined {
   return tableColumns(handle).get(columnName)?.metadata
 }
 
@@ -316,7 +316,7 @@ function resultFacts(facts: StorageFacts) {
 
 /** Compares only facts that determine the native result representation. */
 function compoundResultContract(
-  handle: TableHandle,
+  handle: AnyTable,
   column: string,
   dialect: Dialect,
   map: ValueMapConfig | undefined,
@@ -465,7 +465,7 @@ function assertComparableResults(
 
 /** Proves native storage and rejects effective custom mappings without invoking hooks. */
 function numericAssignmentType(
-  handle: TableHandle,
+  handle: AnyTable,
   column: string,
   dialect: Dialect,
   map: ValueMapConfig | undefined,
@@ -507,7 +507,7 @@ function numericAssignmentType(
  * @returns The value mapped by the first applicable override, or the unchanged value.
  */
 function mapParam(
-  handle: TableHandle,
+  handle: AnyTable,
   column: string,
   value: unknown,
   dialect: Dialect,
@@ -550,7 +550,7 @@ function mapParam(
  * @returns The mapped result value, or the unchanged value when no mapper applies.
  */
 function mapResultValue(
-  handle: TableHandle,
+  handle: AnyTable,
   column: string,
   value: unknown,
   dialect: Dialect,
@@ -583,8 +583,8 @@ function mapResultValue(
  * @param handle - Table whose column types should be resolved.
  */
 function cachedColumnTypes(
-  handle: TableHandle,
-  typeCache: WeakMap<TableHandle, Record<string, string>>,
+  handle: AnyTable,
+  typeCache: WeakMap<AnyTable, Record<string, string>>,
   dialect: Dialect,
   query: DialectQueryResolution,
   contexts: MappingContexts,
@@ -633,13 +633,9 @@ function cachedColumnTypes(
  * @param row - Result row to map.
  */
 function mapObjectRow(
-  handle: TableHandle,
+  handle: AnyTable,
   row: Record<string, unknown>,
-  mapResultValueForColumn: (
-    handle: TableHandle,
-    column: string,
-    value: unknown,
-  ) => unknown,
+  mapResultValueForColumn: (handle: AnyTable, column: string, value: unknown) => unknown,
 ): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [
@@ -656,10 +652,10 @@ function mapObjectRow(
  * @param rows - Result values to map.
  */
 function mapRows(
-  handle: TableHandle,
+  handle: AnyTable,
   rows: unknown[],
   mapResultRow: (
-    handle: TableHandle,
+    handle: AnyTable,
     row: Record<string, unknown>,
   ) => Record<string, unknown>,
 ): unknown[] {
@@ -689,14 +685,14 @@ function mapRows(
 function createValueMapper(
   dialect: Dialect,
   map?: ValueMapConfig,
-  registered: readonly TableHandle[] = [],
+  registered: readonly AnyTable[] = [],
   query: DialectQueryResolution = dialect.query.resolve(registered),
 ): ValueMapper {
   const resolveReference = createReferenceResolver()
-  const typeCache = new WeakMap<TableHandle, Record<string, string>>()
+  const typeCache = new WeakMap<AnyTable, Record<string, string>>()
   const contexts: MappingContexts = new WeakMap()
   /** Returns physical SQL types keyed by the table's authored column names. */
-  const columnTypes = (handle: TableHandle) =>
+  const columnTypes = (handle: AnyTable) =>
     cachedColumnTypes(handle, typeCache, dialect, query, contexts, map, resolveReference)
 
   /**
@@ -706,11 +702,11 @@ function createValueMapper(
    * @param column - Column that produced the value.
    * @param value - SQL result value to map.
    */
-  const mapResultValueForColumn = (handle: TableHandle, column: string, value: unknown) =>
+  const mapResultValueForColumn = (handle: AnyTable, column: string, value: unknown) =>
     mapResultValue(handle, column, value, dialect, map, columnTypes, contexts)
 
   /** Maps recognized result-column values while preserving the row's other fields. */
-  const mapResultRow = (handle: TableHandle, row: Record<string, unknown>) =>
+  const mapResultRow = (handle: AnyTable, row: Record<string, unknown>) =>
     mapObjectRow(handle, row, mapResultValueForColumn)
 
   for (const handle of registered) columnTypes(handle)

@@ -23,6 +23,10 @@
       "types": "./dist/schema.d.ts",
       "default": "./dist/schema.js"
     },
+    "./zod": {
+      "types": "./dist/zod.d.ts",
+      "default": "./dist/zod.js"
+    },
     "./naming": {
       "types": "./dist/naming.d.ts",
       "default": "./dist/naming.js"
@@ -70,7 +74,16 @@
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vite-plugin-dts": "^5.1.2",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "zod": "^4.6.7"
+  },
+  "peerDependenciesMeta": {
+    "zod": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=22.5"

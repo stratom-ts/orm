@@ -1,5 +1,5 @@
 import { tableColumns } from '@/defineTable'
-import type { ColumnRef, InferSelect, InferUpdate, TableHandle } from '@/types'
+import type { ColumnRef, InferSelect, InferUpdate } from '@/types'
 import type { AnyTable } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
@@ -67,7 +67,7 @@ type UpdatePatch<T extends AnyTable> = {
 
 /** Validates addition ownership and compatibility without parsing computed values. */
 function prepareUpdatePatch(
-  handle: TableHandle,
+  handle: AnyTable,
   patch: unknown,
   mapper: ValueMapper | undefined,
 ): Record<string, unknown> {

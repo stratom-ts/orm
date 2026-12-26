@@ -11,8 +11,7 @@ import type {
   SqlExprAst,
 } from '@/dialects'
 import type { RelationIdentityInput } from '@/schemas'
-import type { TableHandle } from '@/types'
-import type { AnySource } from '@/types/tableHandle'
+import type { AnySource, AnyTable } from '@/types/tableHandle'
 import { InvariantError, QueryError } from '@/utils'
 
 import {
@@ -760,7 +759,7 @@ function prepareStatement(root: SelectAst, owner: object): SelectAst {
  */
 function prepareWriteScope(
   query: DialectQueryResolution,
-  handle: TableHandle,
+  handle: AnyTable,
   mapper: ValueMapper | undefined,
   owner: object,
   where: PredicateAst,

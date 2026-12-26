@@ -24,18 +24,11 @@ import { valibotTableColumns } from '@/schemas/valibot/tableColumns'
 import { valibotWriteParser } from '@/schemas/valibot/writeParser'
 import type { WriteParser } from '@/schemas/writeParser'
 import type { StorageDefault } from '@/storage'
-import type {
-  ColumnRef,
-  ColumnRefsOf,
-  CteHandle,
-  ReadSource,
-  SchemaNameOf,
-  TableHandle,
-} from '@/types'
+import type { ColumnRef, CteHandle, ReadSource, TableHandle } from '@/types'
 import { TABLE_HANDLE } from '@/types'
 import type { ColumnTypes, WithColumnTypes } from '@/types/columnTypes'
 import { cteAliases, cteHandles } from '@/types/cte'
-import type { AnySource, TypedTable } from '@/types/tableHandle'
+import type { AnySource, AnyTable, TypedTable } from '@/types/tableHandle'
 import { QueryError, SchemaError, assertNonEmptyString } from '@/utils'
 
 /** Handle methods that must not collide with column names. */
@@ -65,15 +58,17 @@ const definedTableHandles =
 globalWithTableHandleRegistry[TABLE_HANDLE_REGISTRY_KEY] = definedTableHandles
 
 /** Handles from earlier v1 package copies always carry Valibot schemas. */
-function getWriteParser(handle: TableHandle): WriteParser {
+function getWriteParser(handle: AnyTable): WriteParser {
   return (
-    definedTableHandles.get(handle)?.parseWrite ?? valibotWriteParser(handle.getSchema())
+    definedTableHandles.get(handle)?.parseWrite ??
+    valibotWriteParser(handle.getSchema() as TableSchema)
   )
 }
 
-function tableColumns(handle: TableHandle): TableColumns {
+function tableColumns(handle: AnyTable): TableColumns {
   return (
-    definedTableHandles.get(handle)?.columns ?? valibotTableColumns(handle.getSchema())
+    definedTableHandles.get(handle)?.columns ??
+    valibotTableColumns(handle.getSchema() as TableSchema)
   )
 }
 
@@ -414,73 +409,13 @@ function validateTableMetadata(columns: TableColumns, metadata: TableMetadata): 
   validateColumns(columns, metadata.name)
 }
 
-/**
- * Builds typed column references from the validated table metadata.
- *
- * @param columnNames - Declared column spellings used to validate member references.
- * @param columns - Ordered column names, references, or observations used by this
- *   operation.
- * @param metadata - Authored schema metadata used for validation and storage rules.
- * @param schema - Valibot schema used to read validation, storage, and metadata facts.
- *
- * @returns Typed column references from the validated table metadata.
- */
-function createColumnRefs<
-  S extends TableSchema,
-  TRelation extends RelationIdentityInput = RelationIdentityInput,
->(
-  columnNames: string[],
-  columns: Record<string, ColumnRef>,
+/** Shared registration boundary for the built-in schema providers. */
+function buildTableHandle(
+  schema: unknown,
   metadata: TableMetadata,
-  schema: S,
-) {
-  for (const columnName of columnNames) {
-    columns[columnName] = {
-      relation: metadata.relation,
-      column: columnName,
-      __type: undefined,
-    }
-  }
-
-  // Column refs first; reserved handle methods win if a column reuses those names.
-  const handle = {
-    ...(columns as ColumnRefsOf<S, TRelation>),
-    [TABLE_HANDLE]: true as const,
-    /** Returns the original table schema. */
-    getSchema: () => schema,
-    /** Returns the validated table metadata. */
-    getTableMetadata: () => metadata as TableMetadata<SchemaNameOf<S>>,
-  }
-
-  return handle
-}
-
-/**
- * Validates Valibot table metadata and returns a table handle with typed column refs.
- *
- * @example
- *   const handle = buildTableHandle(schema)
- *   handle.getSchema() // the original schema
- *
- * @param schema - Valibot object schema with `title()` and `table()` metadata.
- *
- * @returns Table handle for registration, queries, and column references
- *
- * @throws SchemaError - When metadata is missing or invalid
- */
-function buildTableHandle<
-  S extends TableSchema,
-  TRelation extends RelationIdentityInput = RelationIdentityInput,
->(schema: S): TableHandle<S, TRelation> {
-  const metadata = getTableMetadata(schema)
-
-  if (!metadata) {
-    throw new SchemaError({
-      message: 'defineTable requires table() metadata (name, primaryKey) on the schema',
-    })
-  }
-
-  const fields = valibotTableColumns(schema)
+  fields: TableColumns,
+  parseWrite: WriteParser,
+): AnyTable {
   const columnNames = [...fields.keys()]
 
   if (columnNames.length === 0) {
@@ -499,18 +434,24 @@ function buildTableHandle<
 
   validateTableMetadata(fields, metadata)
 
-  const columns = {} as Record<string, ColumnRef>
-
-  const handle = createColumnRefs<S, TRelation>(columnNames, columns, metadata, schema)
+  const columns = Object.create(null) as Record<string, ColumnRef>
+  for (const column of columnNames)
+    columns[column] = { relation: metadata.relation, column, __type: undefined }
+  const handle = {
+    ...columns,
+    [TABLE_HANDLE]: true as const,
+    getSchema: () => schema,
+    getTableMetadata: () => metadata,
+  }
 
   definedTableHandles.set(handle, {
     getSchema: handle.getSchema,
     getTableMetadata: handle.getTableMetadata,
-    parseWrite: valibotWriteParser(schema),
+    parseWrite,
     columns: fields,
   })
 
-  return handle as TableHandle<S, TRelation>
+  return handle
 }
 
 type RelationForNamespace<
@@ -590,7 +531,19 @@ function defineTable<
   ) as TCols
 
   const schema = pipe(object(entries), title(name), table({ name, ...options }))
-  return buildTableHandle<typeof schema, RelationForNamespace<TName, TNamespace>>(schema)
+  const metadata = getTableMetadata(schema)
+
+  if (!metadata)
+    throw new SchemaError({
+      message: 'defineTable requires table() metadata (name, primaryKey) on the schema',
+    })
+
+  return buildTableHandle(
+    schema,
+    metadata,
+    valibotTableColumns(schema),
+    valibotWriteParser(schema),
+  ) as TableHandle<typeof schema, RelationForNamespace<TName, TNamespace>>
 }
 
 /**
@@ -605,7 +558,7 @@ function defineTable<
  *
  * @returns `true` if `value` is a table handle from `defineTable`
  */
-function isTableHandle(value: unknown): value is TableHandle {
+function isTableHandle(value: unknown): value is AnyTable {
   if (typeof value !== 'object' || value === null) {
     return false
   }
@@ -665,14 +618,10 @@ function sourceColumnNames(source: AnySource): readonly string[] {
     : (cteHandles.get(source) ?? [])
 }
 
-const aliasSources = new WeakMap<object, TableHandle>()
+const aliasSources = new WeakMap<object, AnyTable>()
 const aliasOccurrences = new WeakMap<object, string>()
 
-function aliasTable<
-  S extends TableSchema,
-  R extends RelationIdentityInput,
-  const N extends string,
->(table: TableHandle<S, R>, name: N): TableHandle<S, R & { readonly alias: N }> {
+function aliasTable(table: unknown, name: string) {
   if (!isTableHandle(table))
     throw new SchemaError({ message: 'alias requires a defined table' })
 
@@ -702,7 +651,7 @@ function aliasTable<
 
   aliasSources.set(handle, table)
   aliasOccurrences.set(relation, name)
-  return handle as TableHandle<S, R & { readonly alias: N }>
+  return handle
 }
 
 /** A distinct occurrence of a registered table in a query. */
@@ -755,10 +704,10 @@ function alias(table: unknown, name: string): unknown {
     return handle
   }
 
-  return aliasTable(table as TableHandle, name)
+  return aliasTable(table, name)
 }
 
-function baseTable(handle: TableHandle): TableHandle {
+function baseTable(handle: AnyTable): AnyTable {
   const base = aliasSources.get(handle)
   return base ? baseTable(base) : handle
 }
@@ -767,7 +716,9 @@ function occurrenceAlias(relation: RelationIdentityInput): string | undefined {
   return aliasOccurrences.get(relation)
 }
 
+export type { RelationForNamespace }
 export {
+  buildTableHandle,
   defineTable,
   defineCteSource,
   isTableHandle,

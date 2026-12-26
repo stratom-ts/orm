@@ -4,14 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 
-import type {
-  CreateDatabaseConfig,
-  Db,
-  MigrationOwnershipDeclaration,
-  TableHandle,
-} from '@/index'
+import type { CreateDatabaseConfig, Db, MigrationOwnershipDeclaration } from '@/index'
 import { createDatabase } from '@/index'
 import type { ValueMapConfig } from '@/query'
+import type { AnyTable } from '@/types/tableHandle'
 
 import type { DialectIntegrationAdapter } from '../support/dialectIntegrationContract'
 
@@ -30,7 +26,7 @@ type CallbackSettlement<T> =
   | Readonly<{ status: 'fulfilled'; value: T }>
   | Readonly<{ status: 'rejected'; reason: unknown }>
 
-type SqliteDatabaseContext<TSchemas extends readonly TableHandle[]> = Readonly<{
+type SqliteDatabaseContext<TSchemas extends readonly AnyTable[]> = Readonly<{
   connector: ReturnType<typeof nodeSqliteConnector>
   db: Db<TSchemas>
   /** Use only during the callback, sequentially with public db operations. */
@@ -102,7 +98,7 @@ async function cleanupSqliteDatabase(
 }
 
 /** Owns one native SQLite connection and, when requested, its temporary database file. */
-async function withSqliteDatabase<const TSchemas extends readonly TableHandle[], TResult>(
+async function withSqliteDatabase<const TSchemas extends readonly AnyTable[], TResult>(
   schemas: TSchemas,
   callback: (context: SqliteDatabaseContext<TSchemas>) => Promise<TResult>,
   options: SqliteDatabaseOptions = {},

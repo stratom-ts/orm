@@ -1,5 +1,5 @@
 import ts from '@typescript/typescript6'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import dts from 'vite-plugin-dts'
@@ -16,6 +16,29 @@ export default defineConfig({
     dts({
       include: ['src/**/*.ts'],
       async afterBuild(files) {
+        // Keep the optional provider's type imports pointing at the root handle brand.
+        const entry = resolve(import.meta.dirname, 'src/zod.ts')
+        const source = await readFile(entry, 'utf8')
+        const zod = ts.transpileDeclaration(source, {
+          fileName: entry,
+          reportDiagnostics: true,
+        })
+
+        if (zod.diagnostics?.length)
+          throw new Error(
+            zod.diagnostics
+              .map((diagnostic) =>
+                ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
+              )
+              .join('\n'),
+          )
+
+        const zodPath = [...files.keys()].find((file) => file.endsWith('/zod.d.ts'))
+
+        if (!zodPath) throw new Error('Missing Zod declarations')
+
+        await writeFile(zodPath, zod.outputText)
+
         // Both entries must refer to the same unique-symbol table-handle brand.
         const path = [...files.keys()].find((file) => file.endsWith('/schema.d.ts'))
 
@@ -88,7 +111,12 @@ export default defineConfig({
   },
   build: {
     lib: {
-      entry: { index: 'src/index.ts', naming: 'src/naming.ts', schema: 'src/schema.ts' },
+      entry: {
+        index: 'src/index.ts',
+        naming: 'src/naming.ts',
+        schema: 'src/schema.ts',
+        zod: 'src/zod.ts',
+      },
       fileName: (_format, entryName) =>
         `${entryName === 'index' ? 'stratom' : entryName}.js`,
       formats: ['es'],
@@ -96,6 +124,7 @@ export default defineConfig({
     rollupOptions: {
       external: [
         'valibot',
+        'zod',
         'db0',
         'node:async_hooks',
         'node:crypto',

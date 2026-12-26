@@ -1,6 +1,5 @@
 import { isTableHandle } from '@/defineTable'
 import type { RelationIdentityInput } from '@/schemas'
-import type { TableHandle } from '@/types'
 import type { AnySource, AnyTable } from '@/types/tableHandle'
 import { SchemaError } from '@/utils'
 
@@ -22,7 +21,7 @@ function formatAuthoredRelation(relation: RelationIdentityInput): string {
 }
 
 /** Exact authored relation key used before dialect/session resolution. */
-function authoredRelationKey(info: ReturnType<TableHandle['getTableMetadata']>): string {
+function authoredRelationKey(info: ReturnType<AnyTable['getTableMetadata']>): string {
   return JSON.stringify([
     info.relation.namespace?.map((segment) => [segment.role, segment.spelling]),
     info.relation.relation,
@@ -31,8 +30,6 @@ function authoredRelationKey(info: ReturnType<TableHandle['getTableMetadata']>):
 
 /**
  * Asserts that all schemas are valid table handles with unique keys.
- * Only Valibot handles can be registered at runtime today, so this boundary
- * narrows the provider-independent query types to the current runtime contract.
  *
  * @example
  *   assertHandles(config)
@@ -41,9 +38,7 @@ function authoredRelationKey(info: ReturnType<TableHandle['getTableMetadata']>):
  *
  * @throws SchemaError - When a value is not a table handle or keys are duplicated.
  */
-function assertHandles(
-  config: CreateDatabaseConfig<readonly AnyTable[]>,
-): asserts config is CreateDatabaseConfig {
+function assertHandles(config: CreateDatabaseConfig<readonly AnyTable[]>): void {
   const { schemas } = config
   const seen = new Set<string>()
 
@@ -69,8 +64,8 @@ function assertHandles(
 
 /** Checks registration by exact authored relation identity. */
 function createRegistrationCheck(
-  schemas: readonly TableHandle[],
-): (handle: TableHandle) => boolean {
+  schemas: readonly AnyTable[],
+): (handle: AnyTable) => boolean {
   const registry = new Set<string>()
 
   for (const handle of schemas) {
@@ -83,7 +78,7 @@ function createRegistrationCheck(
    *
    * @param handle - Table handle to check.
    */
-  const isRegistered = (handle: TableHandle): boolean => {
+  const isRegistered = (handle: AnyTable): boolean => {
     const info = handle.getTableMetadata()
     return registry.has(authoredRelationKey(info))
   }
@@ -102,8 +97,8 @@ function createRegistrationCheck(
 function assertRegisteredHandle(
   handle: AnySource,
   method: 'from' | 'insert' | 'update' | 'delete',
-  isRegistered: (handle: TableHandle) => boolean,
-): asserts handle is TableHandle {
+  isRegistered: (handle: AnyTable) => boolean,
+): asserts handle is AnyTable {
   if (!isTableHandle(handle)) {
     throw new SchemaError({
       message: `db.${method}() expects a table handle from defineTable()`,

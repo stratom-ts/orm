@@ -1,6 +1,6 @@
 import { tableColumns } from '@/defineTable'
 import type { RelationIdentityInput } from '@/schemas'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 
 import type { ColumnQueryResolution } from '../columnQuery'
 import { statementResolution } from '../columnQuery'
@@ -24,10 +24,10 @@ import { recordRequirement, relationSessionRequirement } from './sessionRequirem
  *   session evidence.
  */
 function findPostgresQueryRelationMatches(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   relation: RelationIdentityInput,
   resolveRelation: PostgresQueryRelationResolver,
-): readonly Readonly<{ handle: TableHandle; requirement: SessionRequirement }>[] {
+): readonly Readonly<{ handle: AnyTable; requirement: SessionRequirement }>[] {
   const expected = resolveRelation(relation)
 
   return handles.flatMap((handle) => {
@@ -47,7 +47,7 @@ function findPostgresQueryRelationMatches(
  * @param column - Authored column spelling to resolve.
  */
 function findPostgresQueryColumnMatches(
-  handle: TableHandle,
+  handle: AnyTable,
   column: string,
 ): readonly string[] {
   return tableColumns(handle).has(column) ? [column] : []
@@ -58,7 +58,7 @@ function findPostgresQueryColumnMatches(
  * copy of its requirements, discarded even when lowering or compilation throws.
  */
 function resolvePostgresQuery(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   options?: DialectQueryResolveOptions,
 ): ColumnQueryResolution {
   const registered = [...handles]

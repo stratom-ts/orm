@@ -9,13 +9,8 @@ import type {
   ReturningAst,
   UpdateAst,
 } from '@/dialects'
-import type {
-  ColumnRef,
-  InferSelect,
-  InferSelectedColumns,
-  Prettify,
-  TableHandle,
-} from '@/types'
+import type { ColumnRef, InferSelect, InferSelectedColumns, Prettify } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { InvariantError, QueryError } from '@/utils'
 
 import { isAddition } from './arithmetic'
@@ -42,7 +37,7 @@ import type {
 } from './writeTypes'
 
 /** Resolves one conflict target column and rejects foreign references. */
-function resolveConflictColumn<THandle extends TableHandle>(
+function resolveConflictColumn<THandle extends AnyTable>(
   handle: THandle,
   tableName: string,
   column: TableColumnInput<THandle>,
@@ -65,7 +60,7 @@ function resolveConflictColumn<THandle extends TableHandle>(
 }
 
 /** Resolves and validates one candidate-key conflict target. */
-function resolveConflictTarget<THandle extends TableHandle>(
+function resolveConflictTarget<THandle extends AnyTable>(
   handle: THandle,
   columns: readonly TableColumnInput<THandle>[],
 ): string[] {
@@ -101,7 +96,7 @@ function resolveConflictTarget<THandle extends TableHandle>(
 }
 
 /** Validates and structures a conflict update patch in authored property order. */
-function resolveConflictUpdate<THandle extends TableHandle>(
+function resolveConflictUpdate<THandle extends AnyTable>(
   handle: THandle,
   patch: ConflictUpdatePatch<THandle>,
 ): Extract<InsertConflictAst['action'], { kind: 'doUpdate' }>['set'] {
@@ -128,7 +123,7 @@ function resolveConflictUpdate<THandle extends TableHandle>(
 
 /** Maps only bound values in a structured conflict action. */
 function mapConflictParams(
-  handle: TableHandle,
+  handle: AnyTable,
   mapper: ValueMapper | undefined,
   conflict: InsertConflictAst,
 ): InsertConflictAst {
@@ -153,7 +148,7 @@ function mapConflictParams(
   }
 }
 
-type InsertBuilderOptions<THandle extends TableHandle> = {
+type InsertBuilderOptions<THandle extends AnyTable> = {
   handle: THandle
   dialect: Dialect
   query?: DialectQueryResolution
@@ -164,7 +159,7 @@ type InsertBuilderOptions<THandle extends TableHandle> = {
   returning?: ReturningAst
 }
 
-type UpdateBuilderOptions<THandle extends TableHandle> = {
+type UpdateBuilderOptions<THandle extends AnyTable> = {
   handle: THandle
   dialect: Dialect
   query?: DialectQueryResolution
@@ -176,7 +171,7 @@ type UpdateBuilderOptions<THandle extends TableHandle> = {
   returning?: ReturningAst
 }
 
-type DeleteBuilderOptions<THandle extends TableHandle> = {
+type DeleteBuilderOptions<THandle extends AnyTable> = {
   handle: THandle
   dialect: Dialect
   query?: DialectQueryResolution
@@ -214,7 +209,7 @@ function resolveReturningColumns(columns: readonly (ColumnRef | string)[]): stri
  * @returns Mapped row values
  */
 function mapWriteParams(
-  handle: TableHandle,
+  handle: AnyTable,
   mapper: ValueMapper | undefined,
   columns: readonly string[],
   values: readonly (readonly unknown[])[],
@@ -236,7 +231,7 @@ function mapWriteParams(
  *
  * @returns An insert AST with ordered columns and mapped row values.
  */
-function buildInsertAst<THandle extends TableHandle>(
+function buildInsertAst<THandle extends AnyTable>(
   options: InsertBuilderOptions<THandle>,
 ): InsertAst {
   const { handle, mapper, rows, conflict, returning } = options
@@ -291,7 +286,7 @@ function buildInsertAst<THandle extends TableHandle>(
 async function runWrite(
   query: DialectQueryResolution,
   executor: Executor,
-  handle: TableHandle,
+  handle: AnyTable,
   mapper: ValueMapper | undefined,
   ast: InsertAst | UpdateAst | DeleteAst,
 ): Promise<unknown[] | WriteResult> {
@@ -321,7 +316,7 @@ async function runWrite(
 function writeTerminals<Row>(
   query: DialectQueryResolution,
   executor: Executor,
-  handle: TableHandle,
+  handle: AnyTable,
   mapper: ValueMapper | undefined,
   operation: 'insert' | 'update' | 'delete',
   build: () => InsertAst | UpdateAst | DeleteAst,
@@ -358,7 +353,7 @@ function createWriteFilters<Builder>(
   }
 }
 
-type WriteBuilders<H extends TableHandle, Row> = {
+type WriteBuilders<H extends AnyTable, Row> = {
   insert: InsertBuilder<H, Row>
   update: UpdateBuilder<H, Row>
   delete: DeleteBuilder<H, Row>
@@ -366,7 +361,7 @@ type WriteBuilders<H extends TableHandle, Row> = {
 
 /** Only RETURNING changes the row type. Keep the write kind across each transition. */
 function createWriteReturning<
-  H extends TableHandle,
+  H extends AnyTable,
   Kind extends keyof WriteBuilders<H, unknown>,
 >(
   next: <Row>(changes: {
@@ -402,7 +397,7 @@ function createWriteReturning<
  *
  * @returns Insert builder with `returning`, `compile`, and `execute` methods
  */
-function insertBuilder<THandle extends TableHandle, Row>(
+function insertBuilder<THandle extends AnyTable, Row>(
   options: InsertBuilderOptions<THandle>,
 ): InsertBuilder<THandle, Row> {
   const { handle, dialect, executor, mapper, rows, returning, conflict } = options
@@ -452,7 +447,7 @@ function insertBuilder<THandle extends TableHandle, Row>(
  *
  * @returns An update AST after enforcing explicit full-table permission or a filter.
  */
-function buildUpdateAst<THandle extends TableHandle>(
+function buildUpdateAst<THandle extends AnyTable>(
   options: UpdateBuilderOptions<THandle>,
   query: DialectQueryResolution,
 ): UpdateAst {
@@ -509,7 +504,7 @@ function buildUpdateAst<THandle extends TableHandle>(
  * @returns Update builder with `where`, `all`, `returning`, `compile`, and `execute`
  *   methods.
  */
-function updateBuilder<THandle extends TableHandle, Row>(
+function updateBuilder<THandle extends AnyTable, Row>(
   options: UpdateBuilderOptions<THandle>,
 ): UpdateBuilder<THandle, Row> {
   const { handle, dialect, executor, mapper, patch, where, allowAll, returning } = options
@@ -552,7 +547,7 @@ function updateBuilder<THandle extends TableHandle, Row>(
  *
  * @returns A delete AST after enforcing explicit full-table permission or a filter.
  */
-function buildDeleteAst<THandle extends TableHandle>(
+function buildDeleteAst<THandle extends AnyTable>(
   options: DeleteBuilderOptions<THandle>,
   query: DialectQueryResolution,
 ): DeleteAst {
@@ -601,7 +596,7 @@ function buildDeleteAst<THandle extends TableHandle>(
  * @returns Delete builder with `where`, `all`, `returning`, `compile`, and `execute`
  *   methods.
  */
-function deleteBuilder<THandle extends TableHandle, Row>(
+function deleteBuilder<THandle extends AnyTable, Row>(
   options: DeleteBuilderOptions<THandle>,
 ): DeleteBuilder<THandle, Row> {
   const { handle, dialect, executor, mapper, where, allowAll, returning } = options
@@ -635,19 +630,19 @@ function deleteBuilder<THandle extends TableHandle, Row>(
   }
 }
 
-function createInsertBuilder<H extends TableHandle>(
+function createInsertBuilder<H extends AnyTable>(
   options: InsertBuilderOptions<H>,
 ): InsertBuilder<H, unknown> {
   return insertBuilder<H, unknown>(options)
 }
 
-function createUpdateBuilder<H extends TableHandle>(
+function createUpdateBuilder<H extends AnyTable>(
   options: UpdateBuilderOptions<H>,
 ): UpdateBuilder<H, unknown> {
   return updateBuilder<H, unknown>(options)
 }
 
-function createDeleteBuilder<H extends TableHandle>(
+function createDeleteBuilder<H extends AnyTable>(
   options: DeleteBuilderOptions<H>,
 ): DeleteBuilder<H, unknown> {
   return deleteBuilder<H, unknown>(options)

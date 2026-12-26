@@ -25,7 +25,7 @@ import type { NamespaceIdentifierInput } from '@/schemas'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { columnNamesFingerprint } from '@/schemas/physicalColumn'
 import type { TableColumn } from '@/schemas/tableColumns'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { MigrationError, isErrorTag } from '@/utils'
 
 import { lowerDesiredSchema } from './desiredSchema'
@@ -512,8 +512,8 @@ function comparePlanningIssues(
  * @param identities - Identity module used to resolve and compare handles.
  */
 function compareTableHandles(
-  left: TableHandle,
-  right: TableHandle,
+  left: AnyTable,
+  right: AnyTable,
   identities: CanonicalRelationIdentityModule,
 ): number {
   const leftInfo = left.getTableMetadata()
@@ -845,7 +845,7 @@ type PlannedMigration = {
 
 /** Validates authored relation, column, and reference names before lowering. */
 function validateDesiredNames(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   identities: CanonicalRelationIdentityModule,
   naming: DialectNaming,
 ): void {
@@ -905,7 +905,7 @@ function appendDroppedColumns(
 
 type DroppedTablePlanning = Readonly<{
   catalogTables: readonly CatalogTable[]
-  registered: CanonicalRelationRegistry<TableHandle>
+  registered: CanonicalRelationRegistry<AnyTable>
   ownership: ReturnType<typeof resolveMigrationOwnership>
   steps: MigrationStep[]
   issues: PlanningIssue[]
@@ -961,8 +961,8 @@ type CreatedTablePlanning = ConstraintReservations &
 
 type DesiredTablePreparation = Readonly<{
   planning: MigrationPlanningContext
-  handle: TableHandle
-  registered: CanonicalRelationRegistry<TableHandle>
+  handle: AnyTable
+  registered: CanonicalRelationRegistry<AnyTable>
   existing: CanonicalRelationRegistry<CatalogTable>
   desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>
   ownership: ReturnType<typeof resolveMigrationOwnership>
@@ -972,7 +972,7 @@ type DesiredTablePreparation = Readonly<{
 }>
 
 type PreparedDesiredTable = Readonly<{
-  info: ReturnType<TableHandle['getTableMetadata']>
+  info: ReturnType<AnyTable['getTableMetadata']>
   identity: CanonicalRelationIdentity
   live: CatalogTable | undefined
   desired: LoweredDesiredTable
@@ -1122,7 +1122,7 @@ function completeMigrationPlan(
   identities: CanonicalRelationIdentityModule,
   desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>,
   planningCatalog: PlanningCatalog,
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
 ): PlannedMigration {
   return {
     plan: { steps: steps.sort(compareMigrationSteps) },
@@ -1158,7 +1158,7 @@ function completeMigrationPlan(
  * @returns Desired table registrations indexed under canonical relation identity.
  */
 function registerLoweredTables(
-  sortedSchemas: TableHandle[],
+  sortedSchemas: AnyTable[],
   identities: CanonicalRelationIdentityModule,
   planning: MigrationPlanningContext,
   forRelation: (identity: CanonicalRelationIdentity) => CanonicalRelationIdentityModule,
@@ -1202,8 +1202,8 @@ function migrationPlanningError(cause: unknown): unknown {
 type DesiredTableReconciliation = ConstraintReservations & {
   indexRepairs: IndexRepair[]
   names: RankedNames
-  sortedSchemas: TableHandle[]
-  registered: CanonicalRelationRegistry<TableHandle>
+  sortedSchemas: AnyTable[]
+  registered: CanonicalRelationRegistry<AnyTable>
   existing: CanonicalRelationRegistry<CatalogTable>
   desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>
   ownership: ResolvedMigrationOwnership
@@ -1282,7 +1282,7 @@ function validateCatalogNames(
  * @returns Validated planning catalog and resolved migration ownership.
  */
 function resolvePlanningCatalog(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   ownershipDeclarations: readonly MigrationOwnershipDeclaration[],
   identities: CanonicalRelationIdentityModule,
   catalog: CatalogSnapshot,
@@ -1515,7 +1515,7 @@ function createPlanningReservations(
   names: RankedNames,
 ) {
   const ensuredSchemas = [...planningCatalog.namespaces]
-  const registered = identities.createRegistry<TableHandle>()
+  const registered = identities.createRegistry<AnyTable>()
   const physicalNames = naming.createRegistry()
 
   for (const identity of [...ownership.explicitRelations, ...ownership.absentRelations]) {
@@ -1566,7 +1566,7 @@ function createPlanningReservations(
  *   planning.
  */
 function initializeDesiredPlanning(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   catalog: CatalogSnapshot,
   planning: MigrationPlanningContext,
   registrationDefault: readonly NamespaceIdentifierInput[] | undefined,
@@ -1636,7 +1636,7 @@ function initializeDesiredPlanning(
  * @returns Desired schema, catalog evidence, ownership, and shared planning accumulators.
  */
 function createPlanningState(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   catalog: CatalogSnapshot,
   planning: MigrationPlanningContext,
   registrationDefault?: readonly NamespaceIdentifierInput[],
@@ -1692,9 +1692,9 @@ function createPlanningState(
  *   evidence.
  */
 function requireRegisteredDesiredTable(
-  registered: CanonicalRelationRegistry<TableHandle>,
+  registered: CanonicalRelationRegistry<AnyTable>,
   identity: CanonicalRelationIdentity,
-  handle: TableHandle,
+  handle: AnyTable,
   desiredTables: CanonicalRelationRegistry<LoweredDesiredTable>,
   identities: CanonicalRelationIdentityModule,
   issues: PlanningIssue[],
@@ -1811,7 +1811,7 @@ function collectOpaqueObjectIssues(
  * @param input - Desired table reconciliation inputs and shared accumulators.
  */
 function reconcileDesiredTable(
-  handle: TableHandle,
+  handle: AnyTable,
   input: DesiredTableReconciliation,
 ): void {
   const identityForNames = input.identities.resolve(handle.getTableMetadata().relation)
@@ -1876,7 +1876,7 @@ function reconcileDesiredTables(input: DesiredTableReconciliation) {
  * @param ownershipDeclarations - Explicit relation and namespace authority declarations.
  */
 function buildMigrationPlan(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   catalog: CatalogSnapshot,
   planning: MigrationPlanningContext,
   registrationDefault?: readonly NamespaceIdentifierInput[],
@@ -1927,7 +1927,7 @@ function buildMigrationPlan(
  *   fails, including unsupported schema drift.
  */
 function planMigration(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   catalog: CatalogSnapshot,
   planning: MigrationPlanningContext,
   options: {

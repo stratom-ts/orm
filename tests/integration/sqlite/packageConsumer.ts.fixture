@@ -1,9 +1,11 @@
 import { createDatabase } from '@stratom/orm'
 import { snakeCase } from '@stratom/orm/naming'
 import { alias, defineTable } from '@stratom/orm/schema'
+import { column, defineTable as zodTable } from '@stratom/orm/zod'
 import nodeSqliteConnector from 'db0/connectors/node-sqlite'
 import { number, string } from 'valibot'
 import { expectTypeOf } from 'vitest'
+import { z } from 'zod'
 
 export const Records = defineTable(
   'package_records',
@@ -13,11 +15,27 @@ export const Records = defineTable(
 
 export const NamedRecords = alias(Records, 'named_records')
 
+export const Accounts = zodTable(
+  'accounts',
+  { id: z.string(), active: column(z.boolean(), { name: 'is_active' }) },
+  { primaryKey: 'id' },
+)
+export const NamedAccounts = alias(Accounts, 'a')
+
 const db = createDatabase({
   connector: nodeSqliteConnector({ name: ':memory:' }),
-  schemas: [Records],
+  schemas: [Records, Accounts],
   naming: { columns: snakeCase },
 })
 
 const rows = await db.from(Records).execute()
 expectTypeOf(rows).toEqualTypeOf<{ userId: number; fullName: string }[]>()
+
+const accounts = await db.from(NamedAccounts).where(NamedAccounts.active, 'eq', true).execute()
+expectTypeOf(accounts).toEqualTypeOf<{ id: string; active: boolean }[]>()
+
+// @ts-expect-error Only booleans can be written to active.
+db.insert(Accounts).values({ id: 'a', active: 'yes' })
+
+// @ts-expect-error Updates cannot name unknown keys.
+db.update(Accounts).set({ missing: true })
