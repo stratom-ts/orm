@@ -9,6 +9,6 @@ type WriteParser = (request: {
   input: Record<string, unknown>
 }) =>
   | { success: true; output: Record<string, unknown> }
-  | { success: false; issues: ValidationError['issues'] }
+  | { success: false; issues: ValidationError['issues']; cause?: unknown }
 
 export type { WriteColumns, WriteParser }

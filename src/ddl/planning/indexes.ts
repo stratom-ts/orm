@@ -7,7 +7,7 @@ import type {
 } from '@/migrations'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { physicalColumnName } from '@/schemas/physicalColumn'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { MigrationError } from '@/utils'
 
 import type { PlanningCatalogIndex as CatalogIndex } from '../planningCatalog'
@@ -57,7 +57,7 @@ type IndexReconciliation = IndexPlanning &
  * @param naming - Selected member's physical naming rules.
  */
 function desiredIndexes(
-  handle: TableHandle,
+  handle: AnyTable,
   identity: CanonicalRelationIdentity,
   naming: DialectNaming,
   identities: CanonicalRelationIdentityModule,

@@ -19,7 +19,7 @@ import {
   prepareUpdatePatch,
   validateInsertRow,
 } from '@/query'
-import type { CteHandle, InferSelect, TableHandle } from '@/types'
+import type { CteHandle, InferSelect } from '@/types'
 import type { AnySource, AnyTable } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
@@ -29,7 +29,7 @@ import type { Db } from './types'
 type ClientQueryContext = Omit<Parameters<typeof createTableBuilder>[0], 'handle'> & {
   query: DialectQueryResolution
   ensureClientOpen: () => void
-  isRegistered: (handle: TableHandle) => boolean
+  isRegistered: (handle: AnyTable) => boolean
 }
 
 /**

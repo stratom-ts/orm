@@ -1,9 +1,9 @@
 import type { DialectExpressionKind, DialectExpressionResult } from '@/dialects'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 
 /** Private provenance survives nesting without storing conversions in SQL AST nodes. */
 export type ResultValue = (
-  | { kind: 'column'; handle: TableHandle; column: string }
+  | { kind: 'column'; handle: AnyTable; column: string }
   | { kind: DialectExpressionKind; operand?: ResultValue }
 ) & { bypassNull?: boolean }
 

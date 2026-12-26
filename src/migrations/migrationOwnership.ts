@@ -1,7 +1,7 @@
 import { isTableHandle } from '@/defineTable'
 import type { CatalogRequest } from '@/dialects'
 import type { NamespaceIdentifierInput, RelationIdentityInput } from '@/schemas'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { SchemaError } from '@/utils'
 
 import type {
@@ -13,7 +13,7 @@ import type {
 
 type MigrationRelationShape = 'complete' | 'additive'
 
-type MigrationOwnershipRelation = RelationIdentityInput | TableHandle
+type MigrationOwnershipRelation = RelationIdentityInput | AnyTable
 
 type MigrationOwnershipDeclaration =
   | Readonly<{
@@ -128,7 +128,7 @@ function compareIdentitySpelling(
  *
  * @param handle - Registered table handle.
  */
-function relationInput(handle: TableHandle): RelationIdentityInput {
+function relationInput(handle: AnyTable): RelationIdentityInput {
   return handle.getTableMetadata().relation
 }
 
@@ -143,7 +143,7 @@ function relationInput(handle: TableHandle): RelationIdentityInput {
  * @param registrationDefault - Optional namespace for unqualified registrations.
  */
 function createCatalogRequest(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   declarations: readonly MigrationOwnershipDeclaration[],
   registrationDefault?: readonly NamespaceIdentifierInput[],
 ): CatalogRequest {
@@ -317,7 +317,7 @@ function createOwnershipView(
  */
 function applyRelationDeclarations(
   resolvedRelations: ResolvedRelationDeclarations,
-  registered: CanonicalRelationRegistry<TableHandle>,
+  registered: CanonicalRelationRegistry<AnyTable>,
   identities: CanonicalRelationIdentityModule,
   explicitlyShaped: CanonicalRelationRegistry<true>,
   absent: CanonicalRelationRegistry<true>,
@@ -425,11 +425,11 @@ function resolveCompleteNamespaces(
  * @param identities - Canonical relation identity module.
  */
 function resolveMigrationOwnership(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   declarations: readonly MigrationOwnershipDeclaration[],
   identities: CanonicalRelationIdentityModule,
 ): ResolvedMigrationOwnership {
-  const registered = identities.createRegistry<TableHandle>()
+  const registered = identities.createRegistry<AnyTable>()
   const shapes = identities.createRegistry<MigrationRelationShape>()
   const explicitlyShaped = identities.createRegistry<true>()
   const absent = identities.createRegistry<true>()

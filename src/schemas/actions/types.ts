@@ -1,5 +1,4 @@
 import type { SQLDialect } from 'db0'
-import type { ObjectEntries } from 'valibot'
 
 import type { NamespaceIdentifierInput, RelationIdentityInput } from './relation'
 
@@ -41,11 +40,11 @@ export type TableMetadata<
   indexes?: TableIndex[]
 }
 
-/** Column property names of a table's Valibot entries. */
-export type ColumnKey<TCols extends ObjectEntries> = keyof TCols & string
+/** Column property names of a table's fields. */
+export type ColumnKey<TCols extends object> = keyof TCols & string
 
 /** Named or composite index definition constrained to a table's own columns. */
-export type IndexConfigOf<TCols extends ObjectEntries> = {
+export type IndexConfigOf<TCols extends object> = {
   /** Explicit index name; dialect may generate one when omitted. */
   name?: string
   /** Columns participating in the index (order preserved) */
@@ -55,14 +54,14 @@ export type IndexConfigOf<TCols extends ObjectEntries> = {
 }
 
 /** Index definition constrained to a table's own columns. */
-export type TableIndexOf<TCols extends ObjectEntries> = IndexConfigOf<TCols>
+export type TableIndexOf<TCols extends object> = IndexConfigOf<TCols>
 
 /**
  * Table-level options passed to `defineTable(name, columns, options)`.
  * `primaryKey` and index `columns` are constrained to the declared columns.
  */
 export type TableOptions<
-  TCols extends ObjectEntries,
+  TCols extends object,
   TNamespace extends readonly NamespaceIdentifierInput[] | undefined =
     | readonly NamespaceIdentifierInput[]
     | undefined,

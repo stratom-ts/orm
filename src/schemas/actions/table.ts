@@ -14,6 +14,21 @@ type TableActionConfig = {
   namespace?: readonly NamespaceIdentifierInput[]
 }
 
+export function createTableMetadata(config: TableActionConfig): TableMetadata {
+  const relation = createRelationInput(config.name, config.namespace)
+  const primaryKey = Array.isArray(config.primaryKey)
+    ? [...(config.primaryKey as readonly string[])]
+    : (config.primaryKey as string)
+
+  return {
+    kind: 'table',
+    name: config.name,
+    relation,
+    primaryKey,
+    ...(config.indexes !== undefined ? { indexes: config.indexes } : {}),
+  }
+}
+
 /**
  * Attaches table metadata to a Valibot object schema for migrations.
  *
@@ -36,18 +51,10 @@ type TableActionConfig = {
 export function table<TInput = unknown, const TName extends string = string>(
   config: TableActionConfig & { name: TName },
 ): MetadataAction<TInput, TableMetadata<TName>> {
-  const relation = createRelationInput(config.name, config.namespace)
-  const primaryKey = Array.isArray(config.primaryKey)
-    ? [...(config.primaryKey as readonly string[])]
-    : config.primaryKey
-
-  return metadata({
-    kind: 'table',
-    name: config.name,
-    relation,
-    primaryKey,
-    ...(config.indexes !== undefined ? { indexes: config.indexes } : {}),
-  }) as MetadataAction<TInput, TableMetadata<TName>>
+  return metadata(createTableMetadata(config)) as MetadataAction<
+    TInput,
+    TableMetadata<TName>
+  >
 }
 
 /**

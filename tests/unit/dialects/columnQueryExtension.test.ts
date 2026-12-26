@@ -1,14 +1,15 @@
-﻿import { pipe, string } from 'valibot'
+import { pipe, string } from 'valibot'
 import { expect, it } from 'vitest'
 
+import { tableColumns } from '@/defineTable'
 import { defineDialect } from '@/dialects/defineDialect'
 import type { DialectQuery, DialectQueryResolution, SqlAst } from '@/dialects/types'
 import { column, defineTable, postgresDialect } from '@/index'
 import type { RelationIdentityInput } from '@/schemas'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 
 class ClassResolution implements DialectQueryResolution {
-  constructor(readonly handles: readonly TableHandle[]) {}
+  constructor(readonly handles: readonly AnyTable[]) {}
   compile(node: SqlAst) {
     return { sql: JSON.stringify(node), params: [] }
   }
@@ -17,14 +18,14 @@ class ClassResolution implements DialectQueryResolution {
       (handle) => handle.getTableMetadata().name === relation.relation,
     )
   }
-  findColumnMatches(handle: TableHandle, column: string) {
-    return Object.keys(handle.getSchema().entries).filter((name) => name === column)
+  findColumnMatches(handle: AnyTable, column: string) {
+    return [...tableColumns(handle).keys()].filter((name) => name === column)
   }
 }
 
 class ClassQuery implements DialectQuery {
   #prefix = 'class'
-  resolve(handles: readonly TableHandle[]) {
+  resolve(handles: readonly AnyTable[]) {
     return new ClassResolution(handles)
   }
   mapParamValue(_type: string, value: unknown) {

@@ -8,9 +8,9 @@ import type {
   MigrationOwnershipDeclaration,
   OperationSession,
   OperationSessionProvider,
-  TableHandle,
 } from '@/index'
 import { createDatabase, createDb0PostgresOperationSessionProvider } from '@/index'
+import type { AnyTable } from '@/types/tableHandle'
 
 import type { DialectIntegrationAdapter } from '../support/dialectIntegrationContract'
 
@@ -59,7 +59,7 @@ type CallbackSettlement<T> =
   | Readonly<{ status: 'fulfilled'; value: T }>
   | Readonly<{ status: 'rejected'; reason: unknown }>
 
-type PostgresDatabaseContext<TSchemas extends readonly TableHandle[]> = Readonly<{
+type PostgresDatabaseContext<TSchemas extends readonly AnyTable[]> = Readonly<{
   db: Db<TSchemas>
   schema: string
   alternateSchema: string
@@ -76,7 +76,7 @@ type PostgresDatabaseContext<TSchemas extends readonly TableHandle[]> = Readonly
    * @returns And registers cleanup for an additional client in the isolated integration
    *   namespace.
    */
-  createDatabase<const TAdditionalSchemas extends readonly TableHandle[]>(
+  createDatabase<const TAdditionalSchemas extends readonly AnyTable[]>(
     schemas: TAdditionalSchemas,
     options?: PostgresClientOptions,
   ): Db<TAdditionalSchemas>
@@ -168,7 +168,7 @@ function observeSessionProvider(
  *
  * @returns The database client bound to the isolated namespace and observation hooks.
  */
-function createPostgresDatabase<const TSchemas extends readonly TableHandle[]>(
+function createPostgresDatabase<const TSchemas extends readonly AnyTable[]>(
   connector: PostgresConnector,
   schema: string,
   schemas: TSchemas,
@@ -317,11 +317,11 @@ async function cleanupPostgresDatabase(
   return cleanupErrors
 }
 
-type PostgresTestDatabaseState<TSchemas extends readonly TableHandle[]> = {
+type PostgresTestDatabaseState<TSchemas extends readonly AnyTable[]> = {
   db: Db<TSchemas> | undefined
 }
 
-type PostgresCallbackSetup<TSchemas extends readonly TableHandle[], TResult> = {
+type PostgresCallbackSetup<TSchemas extends readonly AnyTable[], TResult> = {
   url: string
   schemas: TSchemas
   callback: (context: PostgresDatabaseContext<TSchemas>) => Promise<TResult>
@@ -343,7 +343,7 @@ type PostgresCallbackSetup<TSchemas extends readonly TableHandle[], TResult> = {
  * @returns The test client and exposes additional clients under the same isolated
  *   namespace.
  */
-function createPostgresCallbackContext<TSchemas extends readonly TableHandle[], TResult>(
+function createPostgresCallbackContext<TSchemas extends readonly AnyTable[], TResult>(
   input: PostgresCallbackSetup<TSchemas, TResult>,
 ): PostgresDatabaseContext<TSchemas> {
   const {
@@ -390,7 +390,7 @@ function createPostgresCallbackContext<TSchemas extends readonly TableHandle[], 
  *
  * @returns The callback value after the operation and required cleanup complete.
  */
-async function runPostgresCallback<TSchemas extends readonly TableHandle[], TResult>(
+async function runPostgresCallback<TSchemas extends readonly AnyTable[], TResult>(
   input: PostgresCallbackSetup<TSchemas, TResult>,
 ): Promise<CallbackSettlement<TResult>> {
   const { callback, options, schema, alternateSchema, admin, connector, cleanup } = input
@@ -414,10 +414,7 @@ async function runPostgresCallback<TSchemas extends readonly TableHandle[], TRes
 }
 
 /** Runs a callback with a unique namespace and retains callback and cleanup errors. */
-async function withPostgresDatabase<
-  const TSchemas extends readonly TableHandle[],
-  TResult,
->(
+async function withPostgresDatabase<const TSchemas extends readonly AnyTable[], TResult>(
   schemas: TSchemas,
   callback: (context: PostgresDatabaseContext<TSchemas>) => Promise<TResult>,
   options: PostgresDatabaseOptions = {},

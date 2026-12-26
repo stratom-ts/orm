@@ -8,8 +8,8 @@ import { queryRelationSource } from '@/query/sourceRelation'
 import type { RelationIdentityInput } from '@/schemas'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { physicalColumnName } from '@/schemas/physicalColumn'
-import type { TableHandle } from '@/types'
 import { cteAliases } from '@/types/cte'
+import type { AnyTable } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
 import { isCteRelation } from './cteQuery'
@@ -57,7 +57,7 @@ class ColumnQuery {
    *
    * @returns The registered handle, or undefined when the relation is unknown.
    */
-  handle(relation: RelationIdentityInput): TableHandle | undefined {
+  handle(relation: RelationIdentityInput): AnyTable | undefined {
     if (isCteRelation(relation)) return undefined
 
     const source = queryRelationSource(relation)

@@ -5,13 +5,14 @@ import type { Dialect } from '@/dialects'
 import type { OperationCoordinator } from '@/operations'
 import type { Executor, QueryTracing, ValueMapConfig } from '@/query'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
+import type { AnyTable } from '@/types/tableHandle'
 import { MigrationError } from '@/utils'
 
 import type { TransactionScope } from './transactionScope'
 import type { CreateDatabaseConfig, Db } from './types'
 
 type MigrationContext = {
-  config: CreateDatabaseConfig
+  config: CreateDatabaseConfig<readonly AnyTable[]>
   dialect: Dialect
   columnNames: ResolvedColumnNames
   coordinator: OperationCoordinator

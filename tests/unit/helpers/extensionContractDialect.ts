@@ -2,6 +2,7 @@ import type { Connector } from 'db0'
 
 import type { MigrationSemanticProfile } from '@/ddl/migrationPlan'
 import type { MigrationProgram } from '@/ddl/migrationProgram'
+import { tableColumns } from '@/defineTable'
 import type {
   CatalogFact,
   CatalogNamespace,
@@ -44,7 +45,7 @@ import type {
   RelationIdentityInput,
 } from '@/schemas'
 import { physicalColumnName } from '@/schemas/physicalColumn'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { InvariantError } from '@/utils/error'
 
 /** Real db0 selector used only to prove the test member contract; not production support. */
@@ -255,10 +256,10 @@ function validateContractSelectClauses(node: SelectAst) {
  * @returns Handles whose resolved relation identity matches the authored query relation.
  */
 function findContractQueryRelationMatches(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   relation: RelationIdentityInput,
   registrationDefault?: readonly NamespaceIdentifierInput[],
-): readonly TableHandle[] {
+): readonly AnyTable[] {
   const expected = resolveContractQueryRelation(relation, registrationDefault)
 
   return handles.filter((handle) => {
@@ -280,18 +281,18 @@ function findContractQueryRelationMatches(
  * @returns Authored column names equal under the extension identity policy.
  */
 function findContractQueryColumnMatches(
-  handle: TableHandle,
+  handle: AnyTable,
   column: string,
 ): readonly string[] {
-  return Object.keys(handle.getSchema().entries).filter((property) => property === column)
+  return [...tableColumns(handle).keys()].filter((property) => property === column)
 }
 
 /** Matches already-resolved storage names in the compiler's separate lookup domain. */
 function findContractPhysicalColumnMatches(
-  handle: TableHandle,
+  handle: AnyTable,
   column: string,
 ): readonly string[] {
-  return Object.keys(handle.getSchema().entries)
+  return [...tableColumns(handle).keys()]
     .map((property) => physicalColumnName(handle, property))
     .filter(
       (name) =>
@@ -312,11 +313,11 @@ function findContractPhysicalColumnMatches(
  */
 function compileContractPredicate(
   node: SelectAst,
-  registered: readonly TableHandle[],
+  registered: readonly AnyTable[],
   registrationDefault:
     | readonly Readonly<{ role: NamespaceRole; spelling: string }>[]
     | undefined,
-  handle: TableHandle,
+  handle: AnyTable,
 ) {
   const params: unknown[] = []
   const parameterColumns: string[] = []
@@ -368,14 +369,14 @@ function compileContractPredicate(
  */
 function compileContractSelection(
   node: SelectAst,
-  handle: TableHandle,
-  registered: readonly TableHandle[],
+  handle: AnyTable,
+  registered: readonly AnyTable[],
   registrationDefault:
     | readonly Readonly<{ role: NamespaceRole; spelling: string }>[]
     | undefined,
 ) {
   return node.selection.length === 1 && node.selection[0]?.kind === 'all'
-    ? Object.keys(handle.getSchema().entries).map((column) => ({
+    ? [...tableColumns(handle).keys()].map((column) => ({
         output: column,
         physical: identityPolicy.comparisonKey(column),
       }))
@@ -415,7 +416,7 @@ function compileContractSelection(
 /** Compiles the fixture subset from the same case-folded/defaulted resolution. */
 function compileContractQuery(
   node: SqlAst,
-  registered: readonly TableHandle[],
+  registered: readonly AnyTable[],
   registrationDefault?: readonly NamespaceIdentifierInput[],
 ): { sql: string; params: readonly unknown[] } {
   if (node.kind !== 'select') {
@@ -778,7 +779,7 @@ function createExtensionSchemaFacet(calls: ExtensionContractCalls) {
 function createContractQueryFacet(calls: ExtensionContractCalls) {
   return {
     /** Binds query compilation and matching to the registered table handles. */
-    resolve(registered: readonly TableHandle[], options?: DialectQueryResolveOptions) {
+    resolve(registered: readonly AnyTable[], options?: DialectQueryResolveOptions) {
       calls.events.push('query.resolve')
       const resolved = {
         /** Compiles the current query or command into SQL and ordered bound parameters. */
@@ -790,7 +791,7 @@ function createContractQueryFacet(calls: ExtensionContractCalls) {
         /** Finds handles matching the authored relation under query rules. */
         findRelationMatches(
           relation: RelationIdentityInput,
-          handles: readonly TableHandle[] = registered,
+          handles: readonly AnyTable[] = registered,
         ) {
           calls.events.push('query.findRelationMatches')
           return findContractQueryRelationMatches(
@@ -800,7 +801,7 @@ function createContractQueryFacet(calls: ExtensionContractCalls) {
           )
         },
         /** Finds column names equal under the selected query rules. */
-        findColumnMatches(handle: TableHandle, column: string) {
+        findColumnMatches(handle: AnyTable, column: string) {
           calls.events.push('query.findColumnMatches')
           return findContractQueryColumnMatches(handle, column)
         },

@@ -24,8 +24,10 @@ function columnReference(schema: AnySchema): TableColumn['reference'] {
       const { metadata, schema: selected } = lazy.resolve()
       return {
         metadata,
-        matchesDeclaration: (handle) =>
-          handle.getSchema().entries[metadata.target.column] === selected,
+        matchesDeclaration(handle) {
+          const target = handle.getSchema() as Partial<TableSchema>
+          return target.entries?.[metadata.target.column] === selected
+        },
       }
     },
   }

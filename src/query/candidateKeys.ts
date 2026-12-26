@@ -1,8 +1,8 @@
 import { tableColumns } from '@/defineTable'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 
 /** Lists declared primary and unique keys in their authored column order. */
-function candidateKeys(handle: TableHandle): string[][] {
+function candidateKeys(handle: AnyTable): string[][] {
   const { primaryKey, indexes } = handle.getTableMetadata()
   return [
     Array.isArray(primaryKey) ? primaryKey : [primaryKey],

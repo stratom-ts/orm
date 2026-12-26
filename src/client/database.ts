@@ -39,7 +39,7 @@ import type { CreateDatabaseConfig, Db } from './types'
 
 type DatabaseClientContext<TSchemas extends readonly AnyTable[]> = {
   tracing: QueryTracing | undefined
-  config: CreateDatabaseConfig
+  config: CreateDatabaseConfig<TSchemas>
   dialect: Dialect
   schemas: TSchemas
   columnNames: ResolvedColumnNames
@@ -48,7 +48,7 @@ type DatabaseClientContext<TSchemas extends readonly AnyTable[]> = {
   coordinator: OperationCoordinator
   ensureOpen: () => void
   close: () => Promise<void>
-  isRegistered: (handle: TableHandle) => boolean
+  isRegistered: (handle: AnyTable) => boolean
   rootExecutor: Executor
 }
 

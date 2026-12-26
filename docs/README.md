@@ -16,6 +16,7 @@ query output rules, and migration behavior.
 
 ## User guides
 
+- [Zod 4 tables](zod.md) with a SQLite quick start and supported schema subset.
 - [Schemas and relations](schemas.md): table definitions, references, and shared browser schemas.
 - [Column types and value mapping](column-types.md): inference, defaults, storage overrides, and mapping hooks.
 - [Application and physical column names](column-names.md): column names and client naming rules.

@@ -19,7 +19,7 @@ import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { physicalColumnName } from '@/schemas/physicalColumn'
 import type { ResolvedReference, TableColumn } from '@/schemas/tableColumns'
 import { createReferenceResolver } from '@/schemas/tableColumns'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { MigrationError, isErrorTag } from '@/utils'
 
 type DesiredSchemaPolicy = Pick<DialectSchema, 'lowerDesiredSchema' | 'normalizeDataType'>
@@ -117,7 +117,7 @@ function assertUniqueColumnNames(
 
 /** Rejects deferred targets that disagree with registered columns or local storage. */
 function validateLazyReference(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   identities: CanonicalRelationIdentityModule,
   source: TableColumn,
   selected: ResolvedReference,
@@ -293,7 +293,7 @@ function assertDesiredReference(
 /** Resolves reference properties exactly, then takes the target storage identifier. */
 function resolveReferenceIdentifier(
   reference: ReferenceMetadata,
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   identities: CanonicalRelationIdentityModule,
   columnNames?: ResolvedColumnNames,
 ): CanonicalIdentifier {
@@ -327,8 +327,8 @@ function resolveReferenceIdentifier(
  * @returns One canonical registration containing metadata and logical storage facts.
  */
 function registerDesiredTable(
-  handle: TableHandle,
-  handles: readonly TableHandle[],
+  handle: AnyTable,
+  handles: readonly AnyTable[],
   resolveReference: ReturnType<typeof createReferenceResolver>,
   identities: CanonicalRelationIdentityModule,
   columnNames?: ResolvedColumnNames,
@@ -379,7 +379,7 @@ function registerDesiredTable(
 
 /** Registers ordered handles with their per-relation identifier rules. */
 function registerDesiredTables(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   resolveReference: ReturnType<typeof createReferenceResolver>,
   identities: CanonicalRelationIdentityModule,
   forRelation: (identity: CanonicalRelationIdentity) => CanonicalRelationIdentityModule,
@@ -414,7 +414,7 @@ function registerDesiredTables(
  * @param identities - Identity module used to resolve and validate relations.
  */
 function registerDesiredSchema(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   identities: CanonicalRelationIdentityModule,
   forRelation: (
     identity: CanonicalRelationIdentity,
@@ -476,7 +476,7 @@ function registerDesiredSchema(
  * @returns Desired tables with dialect-specific physical storage and resolved references.
  */
 function lowerDesiredSchema(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   identities: CanonicalRelationIdentityModule,
   lowerer: AuthoredDesiredSchemaLowerer,
   forRelation?: (identity: CanonicalRelationIdentity) => CanonicalRelationIdentityModule,
@@ -485,7 +485,7 @@ function lowerDesiredSchema(
   try {
     const graph = registerDesiredSchema(handles, identities, forRelation, columnNames)
     const lowered = lowerer.lowerDesiredSchema(graph)
-    const registry = identities.createRegistry<TableHandle>()
+    const registry = identities.createRegistry<AnyTable>()
     for (const handle of handles)
       registry.set(identities.resolve(handle.getTableMetadata().relation), handle)
     return Object.freeze({

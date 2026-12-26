@@ -34,8 +34,9 @@ import {
   variant,
 } from 'valibot'
 import { beforeAll, describe, expect, expectTypeOf, it } from 'vitest'
+import { z } from 'zod'
 
-import type { Db, InferInsert, InferSelect, InferUpdate, TableHandle } from '@/index'
+import type { Db, InferInsert, InferSelect, InferUpdate } from '@/index'
 import {
   DriverError,
   ValidationError,
@@ -51,6 +52,8 @@ import {
   reference,
   scalar,
 } from '@/index'
+import type { AnyTable } from '@/types/tableHandle'
+import { column as zodColumn, defineTable as zodTable } from '@/zod'
 
 const integrationCapabilityNames = [
   'lifecycle',
@@ -84,7 +87,7 @@ interface DialectIntegrationAdapter {
    *
    * @returns The callback value after the operation and required cleanup complete.
    */
-  withDatabase<const TSchemas extends readonly TableHandle[], TResult>(
+  withDatabase<const TSchemas extends readonly AnyTable[], TResult>(
     schemas: TSchemas,
     callback: (
       context: Readonly<{
@@ -2064,12 +2067,81 @@ function registerCrudIntegration(adapter: DialectIntegrationAdapter) {
   )
 }
 
+const ZodUsers = zodTable(
+  'zod_users',
+  z.object({
+    id: z.string(),
+    displayName: zodColumn(z.string().trim().min(1), { name: 'display_name' }),
+    enabled: z.boolean(),
+  }),
+  { primaryKey: 'id', indexes: [{ columns: ['displayName'], unique: true }] },
+)
+
+const ValibotUsers = defineTable(
+  'valibot_users',
+  {
+    id: string(),
+    displayName: pipe(string(), column({ name: 'display_name' })),
+    enabled: boolean(),
+  },
+  { primaryKey: 'id', indexes: [{ columns: ['displayName'], unique: true }] },
+)
+
+function registerZodIntegration(adapter: DialectIntegrationAdapter): void {
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration', 'convergence'],
+    'should round-trip a native Zod table with the same storage as Valibot',
+    async () => {
+      await adapter.withDatabase(
+        [ZodUsers, ValibotUsers],
+        async ({ db, readColumnTypes }) => {
+          await db.migrate().execute()
+          const types = await readColumnTypes('zod_users')
+          expect(types).toHaveProperty('display_name')
+          expect(types).toEqual(await readColumnTypes('valibot_users'))
+          const user = { id: 'one', displayName: 'Alice', enabled: true }
+          expect(() => db.insert(ZodUsers).values({ ...user, displayName: ' ' })).toThrow(
+            ValidationError,
+          )
+
+          expect(() => db.update(ZodUsers).set({ displayName: '' })).toThrow(
+            ValidationError,
+          )
+
+          await db
+            .insert(ZodUsers)
+            .values({ ...user, displayName: ' Alice ' })
+            .execute()
+
+          await expect(
+            db.from(ZodUsers).where({ enabled: true }).execute(),
+          ).resolves.toEqual([user])
+
+          await db.update(ZodUsers).set({ enabled: false }).where({ id: 'one' }).execute()
+          const u = alias(ZodUsers, 'u')
+          const rows = await db
+            .from(u)
+            .where(u.enabled, 'eq', false)
+            .select([u.displayName, u.enabled])
+            .execute()
+
+          expectTypeOf(rows).toEqualTypeOf<{ displayName: string; enabled: boolean }[]>()
+          expect(rows).toEqual([{ displayName: 'Alice', enabled: false }])
+          await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
+        },
+      )
+    },
+  )
+}
+
 /** Registers public, reusable integration behavior for one complete Dialect member. */
 function registerDialectIntegrationScenarios(adapter: DialectIntegrationAdapter): void {
   describe(`${adapter.name} shared integration scenarios`, () => {
     validateDialectIntegrationCapabilities(adapter.capabilities)
     registerLifecycleIntegration(adapter)
     registerCrudIntegration(adapter)
+    registerZodIntegration(adapter)
     registerTemporalIntegration(adapter)
     registerCompositeIntegrations(adapter)
     registerWriteCountIntegration(adapter)

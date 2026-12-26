@@ -2,15 +2,15 @@ import { tableColumns } from '@/defineTable'
 import type { Dialect } from '@/dialects'
 import type { CanonicalRelationIdentityModule } from '@/migrations'
 import type { ColumnNamingFunction } from '@/naming'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { SchemaError } from '@/utils'
 
 /** Client-owned lookup of stored physical names by authored relation and property. */
-type ResolvedColumnNames = (handle: TableHandle, property: string) => string
+type ResolvedColumnNames = (handle: AnyTable, property: string) => string
 
 /** Resolves storage spelling without treating physical names as application aliases. */
 function physicalColumnName(
-  handle: TableHandle,
+  handle: AnyTable,
   property: string,
   resolved?: ResolvedColumnNames,
 ): string {
@@ -49,7 +49,7 @@ function validateName(value: unknown, description: string): string {
 
 /** Applies explicit precedence and keeps callback failures as their original cause. */
 function nameColumn(
-  handle: TableHandle,
+  handle: AnyTable,
   property: string,
   naming?: ColumnNamingFunction,
 ): unknown {
@@ -71,7 +71,7 @@ function nameColumn(
 }
 
 /** Serializes authored relation structure without dotted-name ambiguity. */
-function relationKey(handle: TableHandle): string {
+function relationKey(handle: AnyTable): string {
   const relation = handle.getTableMetadata().relation
   return JSON.stringify([
     (relation.namespace ?? []).map(({ role, spelling }) => [role, spelling]),
@@ -103,7 +103,7 @@ function formatName(value: unknown): string {
 
 /** Takes a client-owned snapshot before a session provider is created. */
 function resolveColumnNames(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   dialect: Dialect,
   naming?: ColumnNamingFunction,
 ): ResolvedColumnNames {
@@ -145,13 +145,13 @@ function resolveColumnNames(
 }
 
 /** Validates physical mappings with the selected member before any session is acquired. */
-function validateColumnNames(handles: readonly TableHandle[], dialect: Dialect): void {
+function validateColumnNames(handles: readonly AnyTable[], dialect: Dialect): void {
   resolveColumnNames(handles, dialect)
 }
 
 /** Fingerprints effective storage names in canonical relation and property order. */
 function columnNamesFingerprint(
-  handles: readonly TableHandle[],
+  handles: readonly AnyTable[],
   identities: CanonicalRelationIdentityModule,
   resolved: ResolvedColumnNames,
 ): string {

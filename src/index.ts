@@ -98,3 +98,7 @@ export type {
   StratomError,
   ValidationOperation,
 } from './utils'
+
+export type { TypedTable as NativeTableHandle } from './types/tableHandle'
+
+export type { RelationForNamespace } from './defineTable'

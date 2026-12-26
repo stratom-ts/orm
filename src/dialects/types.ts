@@ -19,7 +19,7 @@ import type {
 } from '@/schemas'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import type { StorageFacts } from '@/storage'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import type { DriverErrorClassifier } from '@/utils'
 
 import type { CatalogIntrospector } from './catalog'
@@ -135,7 +135,7 @@ export type LoweredDesiredColumn = Readonly<{
 
 /** One physically resolved desired table. */
 export type LoweredDesiredTable = Readonly<{
-  handle: TableHandle
+  handle: AnyTable
   identity: CanonicalRelationIdentity
   columns: readonly LoweredDesiredColumn[]
   primaryKey: readonly CanonicalIdentifier[]
@@ -241,8 +241,8 @@ export type DialectQueryResolution = Readonly<{
    */
   findRelationMatches(
     relation: RelationIdentityInput,
-    handles?: readonly TableHandle[],
-  ): readonly TableHandle[]
+    handles?: readonly AnyTable[],
+  ): readonly AnyTable[]
   /**
    * Finds columns compatible with an authored name under the selected query rules.
    *
@@ -251,7 +251,7 @@ export type DialectQueryResolution = Readonly<{
    *
    * @returns Columns compatible with an authored name under the selected query rules.
    */
-  findColumnMatches(handle: TableHandle, column: string): readonly string[]
+  findColumnMatches(handle: AnyTable, column: string): readonly string[]
 }>
 
 /** Client registration context consumed by one selected Query member. */
@@ -340,7 +340,7 @@ export type DialectQuery = Readonly<{
    * @returns Query compilation and matching operations for the resolved registry.
    */
   resolve(
-    handles: readonly TableHandle[],
+    handles: readonly AnyTable[],
     options?: DialectQueryResolveOptions,
   ): DialectQueryResolution
   /**

@@ -1,11 +1,15 @@
 import { spawnSync } from 'node:child_process'
 import { copyFile, rm, unlink } from 'node:fs/promises'
+import { isBuiltin } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { integer, nullable, number, pipe, string } from 'valibot'
+import { build } from 'vite'
 import { expect, it, onTestFinished } from 'vitest'
+import { z } from 'zod'
 
 import type { createDatabase, defineTable, generateMigrationReview } from '@/index'
 import type { snakeCase } from '@/naming'
+import type { defineTable as zodTable } from '@/zod'
 
 import { assertGuardedReview } from '../support/migrationReviewContract'
 
@@ -157,5 +161,74 @@ it('should expose snakeCase only through the naming subpath and use it from the 
       ).toEqual([{ user_id: 1, full_name: 'Ada' }])
     },
     { library, naming: { columns: naming.snakeCase } },
+  )
+})
+
+it('should bundle the Zod entry for a browser without Node built-ins', async () => {
+  const output = await build({
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [
+      {
+        name: 'forbid-node',
+        enforce: 'pre',
+        resolveId(id) {
+          if (isBuiltin(id)) throw new Error('Unexpected Node dependency ' + id)
+        },
+      },
+    ],
+    build: {
+      write: false,
+      lib: {
+        entry: fileURLToPath(import.meta.resolve('@stratom/orm/zod')),
+        formats: ['es'],
+      },
+    },
+  })
+
+  expect(output).toBeDefined()
+})
+
+it('should load the main and schema entries without resolving Zod', () => {
+  const loader = `export function resolve(id, context, next) {
+  if(id==='zod'||id.startsWith('zod/'))throw new Error('Zod not installed')
+  return next(id,context)
+ }`
+
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--experimental-loader',
+      'data:text/javascript,' + encodeURIComponent(loader),
+      '--input-type=module',
+      '--eval',
+      "import '@stratom/orm'; import '@stratom/orm/schema'",
+    ],
+    { encoding: 'utf8' },
+  )
+
+  expect(result.status, result.stderr).toBe(0)
+})
+
+it('should use a built Zod handle with the root client', async () => {
+  const root = '@stratom/orm'
+  const entry = '@stratom/orm/zod'
+  const library = (await import(root)) as { createDatabase: typeof createDatabase }
+  const provider = (await import(entry)) as { defineTable: typeof zodTable }
+  const Rows = provider.defineTable(
+    'package_zod',
+    { id: z.string(), enabled: z.boolean() },
+    { primaryKey: 'id' },
+  )
+
+  await withSqliteDatabase(
+    [Rows],
+    async ({ db }) => {
+      await db.migrate().execute()
+      const row = { id: 'a', enabled: true }
+      await db.insert(Rows).values(row).execute()
+      expect(await db.from(Rows).execute()).toEqual([row])
+    },
+    { library },
   )
 })

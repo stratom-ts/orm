@@ -6,5 +6,5 @@ export type {
   NamespaceRole,
   RelationIdentityInput,
 } from './relation'
-export * from './table'
+export { table, isTableMetadata, getTableMetadata } from './table'
 export type * from './types'

@@ -6,7 +6,7 @@ import type { Executor } from '@/query'
 import { withQuerySource } from '@/query'
 import type { NamespaceIdentifierInput } from '@/schemas'
 import { columnNamesFingerprint } from '@/schemas/physicalColumn'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import type { MigrationExecutionStage } from '@/utils'
 import { MigrationError, SchemaError, attempt, attemptSync, isErrorTag } from '@/utils'
 
@@ -456,7 +456,7 @@ type MigrationObservationOptions = Pick<
 
 /** Resolves the executing profile independently from the planned registrations. */
 function expectedMigrationProfile(
-  schemas: readonly TableHandle[],
+  schemas: readonly AnyTable[],
   catalog: Parameters<typeof planMigration>[1],
   planning: Parameters<typeof planMigration>[2],
   defaultNamespace: readonly NamespaceIdentifierInput[] | undefined,
@@ -648,7 +648,7 @@ type MigrateBuilderOptions = {
   concurrentIndexes?: boolean
   allowPartialApplication?: boolean
   renames?: readonly MigrationColumnRename[]
-  schemas: readonly TableHandle[]
+  schemas: readonly AnyTable[]
   migration: DialectMigrationAdapter
   /**
    * Runs migration work on one pinned operation session.

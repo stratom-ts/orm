@@ -373,7 +373,7 @@ function formatValidationIssues(issues: ValidationErrorArgs['issues']): string {
 }
 
 /**
- * Error thrown when insert or update payloads fail Valibot validation.
+ * Error thrown when insert or update payloads fail validation.
  *
  * @example
  *   throw new ValidationError({ table: 'users', operation: 'insert', issues })

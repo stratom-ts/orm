@@ -1,11 +1,11 @@
 import { getWriteParser, tableColumns } from '@/defineTable'
 import type { WriteColumns } from '@/schemas/writeParser'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import type { ValidationOperation } from '@/utils'
 import { ValidationError } from '@/utils'
 
 /** Writable columns in schema order, with omission rules for this operation. */
-function writeColumns(handle: TableHandle, operation: ValidationOperation): WriteColumns {
+function writeColumns(handle: AnyTable, operation: ValidationOperation): WriteColumns {
   const columns = new Map<string, 'required' | 'optional'>()
   for (const [name, column] of tableColumns(handle)) {
     const { metadata } = column
@@ -32,7 +32,7 @@ function writeColumns(handle: TableHandle, operation: ValidationOperation): Writ
 }
 
 function parseWrite(
-  handle: TableHandle,
+  handle: AnyTable,
   operation: ValidationOperation,
   columns: WriteColumns,
   input: Record<string, unknown>,
@@ -44,6 +44,7 @@ function parseWrite(
       table: handle.getTableMetadata().name,
       operation,
       issues: result.issues,
+      cause: result.cause,
     })
   }
 
@@ -169,7 +170,7 @@ function assertWritableKeys(
  *
  * @throws ValidationError - When the row fails validation
  */
-function validateInsertRow(handle: TableHandle, row: unknown): Record<string, unknown> {
+function validateInsertRow(handle: AnyTable, row: unknown): Record<string, unknown> {
   const table = handle.getTableMetadata().name
   assertObjectInput(table, 'insert', row)
   const columns = writeColumns(handle, 'insert')
@@ -191,7 +192,7 @@ function validateInsertRow(handle: TableHandle, row: unknown): Record<string, un
 
 /** Validates an update patch while preserving caller-owned structured values. */
 function validateUpdatePatchWithStructuredValues(
-  handle: TableHandle,
+  handle: AnyTable,
   patch: unknown,
   isStructuredValue: (value: unknown) => boolean,
 ): Record<string, unknown> {
@@ -255,10 +256,7 @@ function validateUpdatePatchWithStructuredValues(
  *
  * @throws ValidationError - When the patch fails validation
  */
-function validateUpdatePatch(
-  handle: TableHandle,
-  patch: unknown,
-): Record<string, unknown> {
+function validateUpdatePatch(handle: AnyTable, patch: unknown): Record<string, unknown> {
   return validateUpdatePatchWithStructuredValues(handle, patch, () => false)
 }
 

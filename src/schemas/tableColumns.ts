@@ -1,11 +1,11 @@
 import type { StorageFacts } from '@/storage'
-import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 
 import type { ColumnMetadata, ReferenceMetadata } from './actions/types'
 
 type ResolvedReference = Readonly<{
   metadata: ReferenceMetadata
-  matchesDeclaration(handle: TableHandle): boolean
+  matchesDeclaration(handle: AnyTable): boolean
 }>
 
 type DeferredReference = Pick<ReferenceMetadata, 'onDelete' | 'onUpdate'> & {

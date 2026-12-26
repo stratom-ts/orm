@@ -1,6 +1,7 @@
 import { baseTable, tableColumns } from '@/defineTable'
 import type { SelectItemAst } from '@/dialects'
-import type { ColumnRef, Prettify, TableHandle } from '@/types'
+import type { ColumnRef, Prettify } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { InvariantError, QueryError } from '@/utils'
 
 import { candidateKeys } from './candidateKeys'
@@ -44,7 +45,7 @@ type NestedResult<T> = T extends { readonly select: infer Fields }
       >
   : never
 
-type ResolvedColumn = { handle: TableHandle; column: string }
+type ResolvedColumn = { handle: AnyTable; column: string }
 type ResolveColumn = (ref: ColumnRef) => ResolvedColumn
 type AddColumn = (source: ResolvedColumn) => string
 type Row = Record<string, unknown>
@@ -54,7 +55,7 @@ type PreparedField = { name: string; alias: string; column: string }
 type PreparedChild = { name: string; many: boolean; node: PreparedNode }
 
 type PreparedNode = {
-  handle: TableHandle
+  handle: AnyTable
   key: string[]
   fields: PreparedField[]
   children: PreparedChild[]
@@ -64,8 +65,8 @@ type PreparedNode = {
 function resolveKey(
   key: NestedProjection['key'],
   resolve: ResolveColumn,
-  root: TableHandle | undefined,
-): { handle: TableHandle; columns: ResolvedColumn[] } {
+  root: AnyTable | undefined,
+): { handle: AnyTable; columns: ResolvedColumn[] } {
   if (!Array.isArray(key) || key.length === 0 || !key.every(isColumnRef)) {
     throw new QueryError({
       message: 'executeNested requires a nonempty key of column references',
@@ -109,7 +110,7 @@ function prepareNode(
   input: NestedProjection,
   resolve: ResolveColumn,
   addColumn: AddColumn,
-  root?: TableHandle,
+  root?: AnyTable,
 ): PreparedNode {
   const { handle, columns } = resolveKey(input.key, resolve, root)
 
@@ -275,14 +276,14 @@ function materializeRows(
 /** Builds one SQL projection with private aliases and records how to shape its rows. */
 function prepareNestedProjection(
   projection: NestedProjection,
-  root: TableHandle,
+  root: AnyTable,
   resolve: ResolveColumn,
 ): {
   selection: SelectItemAst[]
   materialize: (rows: unknown[], mapper?: ValueMapper) => Row[]
 } {
   const selection: SelectItemAst[] = []
-  const aliases = new Map<TableHandle, Map<string, string>>()
+  const aliases = new Map<AnyTable, Map<string, string>>()
 
   const addColumn = ({ handle, column }: ResolvedColumn) => {
     const columns = aliases.get(handle) ?? new Map<string, string>()
