@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { copyFile, unlink } from 'node:fs/promises'
+import { copyFile, rm, unlink } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { integer, nullable, number, pipe, string } from 'valibot'
 import { expect, it, onTestFinished } from 'vitest'
@@ -17,6 +17,8 @@ it('should infer selected rows across the built schema, naming and main entries'
   const consumer = new URL('../../../dist/packageConsumer.ts', import.meta.url)
   await copyFile(fixture, consumer)
   onTestFinished(() => unlink(consumer))
+  const declaration = new URL('./packageConsumer.d.ts', consumer)
+  onTestFinished(() => rm(declaration, { force: true }))
 
   // Compile separately from the repository tsconfig so only package exports resolve.
   const tsc = new URL('./bin/tsc', import.meta.resolve('typescript/package.json'))
@@ -26,7 +28,11 @@ it('should infer selected rows across the built schema, naming and main entries'
       fileURLToPath(tsc),
       '--ignoreConfig',
       '--strict',
-      '--noEmit',
+      // Exported handles and aliases must not expose private symbols.
+      '--declaration',
+      '--emitDeclarationOnly',
+      '--rootDir',
+      '.',
       // db0 also declares optional drivers that the SQLite profile doesn't install.
       '--skipLibCheck',
       '--module',

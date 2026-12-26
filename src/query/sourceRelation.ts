@@ -1,12 +1,12 @@
 import type { RelationIdentityInput } from '@/schemas'
-import type { ReadSource } from '@/types'
+import type { AnySource } from '@/types/tableHandle'
 
-const sources = new WeakMap<RelationIdentityInput, ReadSource>()
+const sources = new WeakMap<RelationIdentityInput, AnySource>()
 
 /** Retains the exact table selected before SQL occurrence aliases are assigned. */
 export function recordQueryRelation(
   relation: RelationIdentityInput,
-  handle: ReadSource,
+  handle: AnySource,
 ): void {
   sources.set(relation, handle)
 }
@@ -14,6 +14,6 @@ export function recordQueryRelation(
 /** Reads source provenance without resolving the occurrence against another scope. */
 export function queryRelationSource(
   relation: RelationIdentityInput,
-): ReadSource | undefined {
+): AnySource | undefined {
   return sources.get(relation)
 }

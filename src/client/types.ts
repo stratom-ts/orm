@@ -15,7 +15,8 @@ import type {
 } from '@/query'
 import type { NamespaceIdentifierInput } from '@/schemas'
 import type { SqlTag } from '@/sql'
-import type { CteHandle, InferSelect, ReadSource, TableHandle } from '@/types'
+import type { CteHandle, InferSelect, TableHandle } from '@/types'
+import type { AnySource, AnyTable } from '@/types/tableHandle'
 
 /** Options established before a root transaction runs its first query. */
 type TransactionOptions =
@@ -23,39 +24,41 @@ type TransactionOptions =
   | Readonly<{ behavior: 'immediate'; isolationLevel?: never }>
 
 /** Options for {@link createDatabase}. */
-type CreateDatabaseConfig<
-  TSchemas extends readonly TableHandle[] = readonly TableHandle[],
-> = {
-  /** Db0 connector (e.g. postgresql from `db0/connectors/postgresql`). */
-  connector: Connector
-  /** Physical names for columns without an explicit column name. Resolved once per client. */
-  naming?: { columns?: ColumnNamingFunction }
-  /** Registered table handles; may be empty. */
-  schemas: TSchemas
-  /** Explicit default namespace for migration registrations with omitted namespaces. */
-  defaultNamespace?: readonly NamespaceIdentifierInput[]
-  /** Explicit provider for a custom connector. It owns its sessions and shutdown. */
-  operationSessionProvider?: OperationSessionProvider
-  /** Stable application identity for migration coordination and history. */
-  applicationId?: string
-  /** Optional explicit migration authority beyond exact complete registered relations. */
-  migrationOwnership?: readonly MigrationOwnershipDeclaration[]
-  /** Record acknowledged migrations and allow reads of this application's history. */
-  migrationHistory?: boolean
-  /**
-   * Global JS↔SQL value mapping overrides (applied after column metadata,
-   * before dialect defaults when column overrides are absent).
-   */
-  map?: ValueMapConfig
-}
+type CreateDatabaseConfig<TSchemas extends readonly AnyTable[] = readonly TableHandle[]> =
+  {
+    /** Db0 connector (e.g. postgresql from `db0/connectors/postgresql`). */
+    connector: Connector
+    /**
+     * Physical names for columns without an explicit column name. Resolved once per
+     * client.
+     */
+    naming?: { columns?: ColumnNamingFunction }
+    /** Registered table handles; may be empty. */
+    schemas: TSchemas
+    /** Explicit default namespace for migration registrations with omitted namespaces. */
+    defaultNamespace?: readonly NamespaceIdentifierInput[]
+    /** Explicit provider for a custom connector. It owns its sessions and shutdown. */
+    operationSessionProvider?: OperationSessionProvider
+    /** Stable application identity for migration coordination and history. */
+    applicationId?: string
+    /** Optional explicit migration authority beyond exact complete registered relations. */
+    migrationOwnership?: readonly MigrationOwnershipDeclaration[]
+    /** Record acknowledged migrations and allow reads of this application's history. */
+    migrationHistory?: boolean
+    /**
+     * Global JS↔SQL value mapping overrides (applied after column metadata,
+     * before dialect defaults when column overrides are absent).
+     */
+    map?: ValueMapConfig
+  }
 
 /**
  * Stratom client: owns the db0 database lifecycle and table registry.
  * Transaction clients (`trx`) share the same query and execution surface.
  */
-type Db<TSchemas extends readonly TableHandle[] = readonly TableHandle[]> = CteMethods & {
+type Db<TSchemas extends readonly AnyTable[] = readonly TableHandle[]> = CteMethods & {
   with(...sources: readonly CteHandle<unknown>[]): {
-    from<T extends ReadSource>(source: T): QueryBuilder<T>
+    from<T extends AnySource>(source: T): QueryBuilder<T>
   }
   /** Registered table handles from `createDatabase`. */
   readonly schemas: TSchemas
@@ -78,21 +81,21 @@ type Db<TSchemas extends readonly TableHandle[] = readonly TableHandle[]> = CteM
   readonly sql: SqlTag
   /** Start a query rooted on a registered table handle. */
   from<THandle extends CteHandle<unknown>>(handle: THandle): QueryBuilder<THandle>
-  from<THandle extends TableHandle>(handle: THandle): QueryBuilder<THandle>
+  from<THandle extends AnyTable>(handle: THandle): QueryBuilder<THandle>
   /**
    * Insert rows into a registered table.
    *
    * @example
    *   await db.insert(User).values({ name: 'Alice' }).executeTakeFirstOrThrow()
    */
-  insert<THandle extends TableHandle>(handle: THandle): InsertValuesBuilder<THandle>
+  insert<THandle extends AnyTable>(handle: THandle): InsertValuesBuilder<THandle>
   /**
    * Update rows in a registered table.
    *
    * @example
    *   await db.update(User).set({ name: 'Bob' }).where(User.id, 'eq', 1).execute()
    */
-  update<THandle extends TableHandle>(handle: THandle): UpdateSetBuilder<THandle>
+  update<THandle extends AnyTable>(handle: THandle): UpdateSetBuilder<THandle>
   /**
    * Delete rows from a registered table.
    * Returns all deleted rows by default.
@@ -103,7 +106,7 @@ type Db<TSchemas extends readonly TableHandle[] = readonly TableHandle[]> = CteM
    *     .where(User.id, 'eq', 1)
    *     .executeTakeFirstOrThrow()
    */
-  delete<THandle extends TableHandle>(
+  delete<THandle extends AnyTable>(
     handle: THandle,
   ): DeleteBuilder<THandle, InferSelect<THandle>>
   /** Desired-state migrations for registered table handles. */

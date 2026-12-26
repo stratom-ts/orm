@@ -1,7 +1,10 @@
 import { isTableHandle } from '@/defineTable'
 import type { RelationIdentityInput } from '@/schemas'
-import type { ReadSource, TableHandle } from '@/types'
+import type { TableHandle } from '@/types'
+import type { AnySource, AnyTable } from '@/types/tableHandle'
 import { SchemaError } from '@/utils'
+
+import type { CreateDatabaseConfig } from './types'
 
 /**
  * Formats a structured authored relation for diagnostics.
@@ -28,15 +31,20 @@ function authoredRelationKey(info: ReturnType<TableHandle['getTableMetadata']>):
 
 /**
  * Asserts that all schemas are valid table handles with unique keys.
+ * Only Valibot handles can be registered at runtime today, so this boundary
+ * narrows the provider-independent query types to the current runtime contract.
  *
  * @example
- *   assertHandles([User, Post])
+ *   assertHandles(config)
  *
- * @param schemas - Array of table handles to validate.
+ * @param config - Database options with the handles to validate.
  *
  * @throws SchemaError - When a value is not a table handle or keys are duplicated.
  */
-function assertHandles(schemas: readonly TableHandle[]): void {
+function assertHandles(
+  config: CreateDatabaseConfig<readonly AnyTable[]>,
+): asserts config is CreateDatabaseConfig {
+  const { schemas } = config
   const seen = new Set<string>()
 
   for (const schema of schemas) {
@@ -90,29 +98,24 @@ function createRegistrationCheck(
  * @param method - Public client method named in invalid-handle diagnostics.
  * @param isRegistered - Predicate checking whether the table handle belongs to this
  *   client.
- *
- * @returns Metadata for the registered table.
  */
 function assertRegisteredHandle(
-  handle: ReadSource,
+  handle: AnySource,
   method: 'from' | 'insert' | 'update' | 'delete',
   isRegistered: (handle: TableHandle) => boolean,
-): ReturnType<TableHandle['getTableMetadata']> {
+): asserts handle is TableHandle {
   if (!isTableHandle(handle)) {
     throw new SchemaError({
       message: `db.${method}() expects a table handle from defineTable()`,
     })
   }
 
-  const info = handle.getTableMetadata()
-
   if (!isRegistered(handle)) {
+    const info = handle.getTableMetadata()
     throw new SchemaError({
       message: `table ${formatAuthoredRelation(info.relation)} is not registered on this client; pass it in createDatabase({ schemas })`,
     })
   }
-
-  return info
 }
 
 export { assertHandles, assertRegisteredHandle, createRegistrationCheck }

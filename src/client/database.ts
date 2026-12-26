@@ -20,6 +20,7 @@ import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { resolveColumnNames } from '@/schemas/physicalColumn'
 import { createSqlTag } from '@/sql'
 import type { TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { QueryError, attempt } from '@/utils'
 
 import {
@@ -36,9 +37,9 @@ import { runClientTransaction } from './transactions'
 import type { TransactionScope } from './transactionScope'
 import type { CreateDatabaseConfig, Db } from './types'
 
-type DatabaseClientContext<TSchemas extends readonly TableHandle[]> = {
+type DatabaseClientContext<TSchemas extends readonly AnyTable[]> = {
   tracing: QueryTracing | undefined
-  config: CreateDatabaseConfig<TSchemas>
+  config: CreateDatabaseConfig
   dialect: Dialect
   schemas: TSchemas
   columnNames: ResolvedColumnNames
@@ -58,10 +59,10 @@ type DatabaseClientContext<TSchemas extends readonly TableHandle[]> = {
  *
  * @returns The connector's dialect, registered handles, and value mapping once.
  */
-function createDatabaseContext<TSchemas extends readonly TableHandle[]>(
+function createDatabaseContext<TSchemas extends readonly AnyTable[]>(
   config: CreateDatabaseConfig<TSchemas>,
 ): DatabaseClientContext<TSchemas> {
-  assertHandles(config.schemas)
+  assertHandles(config)
 
   if (config.applicationId !== undefined) validateApplicationId(config.applicationId)
 
@@ -118,7 +119,7 @@ function createDatabaseContext<TSchemas extends readonly TableHandle[]>(
  *
  * @returns A database client bound to its executor and transaction scope.
  */
-function createScopedClient<TSchemas extends readonly TableHandle[]>(
+function createScopedClient<TSchemas extends readonly AnyTable[]>(
   context: DatabaseClientContext<TSchemas>,
   executor: Executor,
   transactionScope: TransactionScope | undefined,
@@ -172,7 +173,7 @@ const tracingFactories = new WeakMap<object, (tracing: QueryTracing) => object>(
 const tracedClients = new WeakSet()
 
 /** Returns an isolated tracing view sharing the client's sessions and close lifecycle. */
-function withTracing<TSchemas extends readonly TableHandle[]>(
+function withTracing<TSchemas extends readonly AnyTable[]>(
   db: Db<TSchemas>,
   options: TracingOptions = {},
 ): Db<TSchemas> {
@@ -190,7 +191,7 @@ function withTracing<TSchemas extends readonly TableHandle[]>(
   return factory(tracing) as Db<TSchemas>
 }
 
-function createTracedClient<TSchemas extends readonly TableHandle[]>(
+function createTracedClient<TSchemas extends readonly AnyTable[]>(
   context: DatabaseClientContext<TSchemas>,
   executor: Executor,
   transactionScope: TransactionScope | undefined,
@@ -242,7 +243,7 @@ function createTracedClient<TSchemas extends readonly TableHandle[]>(
  * @throws {QueryError} The connector or session provider lacks required capabilities.
  */
 function createDatabase<
-  const TSchemas extends readonly TableHandle[] = readonly TableHandle[],
+  const TSchemas extends readonly AnyTable[] = readonly TableHandle[],
 >(config: CreateDatabaseConfig<TSchemas>): Db<TSchemas> {
   const context = createDatabaseContext(config)
 
@@ -279,7 +280,7 @@ function createDatabase<
  * @returns A ready client that the caller owns and closes.
  */
 async function createMigratedDatabase<
-  const TSchemas extends readonly TableHandle[] = readonly TableHandle[],
+  const TSchemas extends readonly AnyTable[] = readonly TableHandle[],
 >(
   config: CreateDatabaseConfig<TSchemas>,
   options?: Pick<MigrationExecuteOptions, 'signal' | 'lockTimeoutMs'>,

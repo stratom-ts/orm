@@ -18,11 +18,11 @@ import type {
   MergeSelection,
   NullableFields,
   Prettify,
-  ReadSource,
   RightJoinStarResult,
   TableHandle,
   TableIdentityOf,
 } from '@/types'
+import type { AnySource } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
 import type { CompiledQuery } from './compiled'
@@ -77,7 +77,7 @@ function resolveOn(on: JoinOnInput): PredicateAst {
  *
  * @returns Join AST node
  */
-function toJoinAst(type: JoinAst['type'], table: ReadSource, on: JoinOnInput): JoinAst {
+function toJoinAst(type: JoinAst['type'], table: AnySource, on: JoinOnInput): JoinAst {
   const info = table.getTableMetadata()
   recordQueryRelation(info.relation, table)
   return {
@@ -163,7 +163,7 @@ type JoinedSide<T> = { readonly joinedSide: TableIdentityOf<T> }
 type PriorJoinedSides<N> = N extends { readonly joinedSide: infer I } ? I : never
 
 type SelectBuilder<
-  THandle extends ReadSource = TableHandle,
+  THandle extends AnySource = TableHandle,
   TResult = InferSelect<THandle>,
   HasSelection extends boolean = false,
   /** Schema-and-table identities whose selected columns are outer-join nullable. */
@@ -197,7 +197,7 @@ type SelectBuilder<
    *
    * @returns A fresh select builder including all columns of the selected table.
    */
-  selectAll<TSide extends ReadSource>(
+  selectAll<TSide extends AnySource>(
     handle: TSide,
   ): SelectBuilder<
     THandle,
@@ -363,7 +363,7 @@ type SelectBuilder<
    * @returns A fresh select builder with the inner join and its relation handle
    *   registered.
    */
-  innerJoin<TSide extends ReadSource>(
+  innerJoin<TSide extends AnySource>(
     table: TSide,
     on?: JoinOnInput,
   ): SelectBuilder<
@@ -382,7 +382,7 @@ type SelectBuilder<
    * @returns A fresh select builder with the left join and its relation handle
    *   registered.
    */
-  leftJoin<TSide extends ReadSource>(
+  leftJoin<TSide extends AnySource>(
     table: TSide,
     on?: JoinOnInput,
   ): SelectBuilder<
@@ -410,7 +410,7 @@ type SelectBuilder<
    * @returns A fresh select builder with the right join and its relation handle
    *   registered.
    */
-  rightJoin<TSide extends ReadSource>(
+  rightJoin<TSide extends AnySource>(
     table: TSide,
     on?: JoinOnInput,
   ): SelectBuilder<
@@ -499,13 +499,13 @@ function patchSelectState(state: SelectState, patch: Partial<SelectState>): Sele
  * A join changes the inferred wildcard and nullable sides, which the runtime state
  * stores as handles. Only the join overloads know that type transition.
  */
-function createSelectJoins<THandle extends ReadSource>(
+function createSelectJoins<THandle extends AnySource>(
   handle: THandle,
   query: DialectQueryResolution,
   state: SelectState,
   next: (patch: Partial<SelectState>) => SelectBuilder<THandle>,
 ): Pick<SelectBuilder<THandle>, 'innerJoin' | 'leftJoin' | 'rightJoin'> {
-  const join = (type: JoinAst['type'], table: ReadSource, on?: JoinOnInput): JoinAst => {
+  const join = (type: JoinAst['type'], table: AnySource, on?: JoinOnInput): JoinAst => {
     if (on !== undefined) return toJoinAst(type, table, on)
 
     const inferred = inferJoin(query, [handle, ...state.joinedHandles], table)
@@ -553,7 +553,7 @@ function createSelectJoins<THandle extends ReadSource>(
 }
 
 /** Creates ordering and pagination clauses for a select query. */
-function createSelectPagination<THandle extends ReadSource>(
+function createSelectPagination<THandle extends AnySource>(
   state: SelectState,
   next: (patch: Partial<SelectState>) => SelectBuilder<THandle>,
 ): Pick<SelectBuilder<THandle>, 'orderBy' | 'limit' | 'offset'> {
@@ -605,7 +605,7 @@ function createSelectPagination<THandle extends ReadSource>(
  * Fluent query builder rooted on a registered table handle.
  * Default terminal path is `select *`; use insert/update/delete for writes.
  */
-type QueryBuilder<THandle extends ReadSource = TableHandle> = SetOperations<
+type QueryBuilder<THandle extends AnySource = TableHandle> = SetOperations<
   InferSelect<THandle>,
   WildcardProjection<InferSelect<THandle>>
 > & {
@@ -662,7 +662,7 @@ type QueryBuilder<THandle extends ReadSource = TableHandle> = SetOperations<
    *
    * @returns A fresh select builder including all columns of the selected table.
    */
-  selectAll<TSide extends ReadSource>(
+  selectAll<TSide extends AnySource>(
     handle: TSide,
   ): SelectBuilder<
     THandle,
@@ -707,7 +707,7 @@ type QueryBuilder<THandle extends ReadSource = TableHandle> = SetOperations<
    * @returns A fresh select builder with the inner join and its relation handle
    *   registered.
    */
-  innerJoin<TSide extends ReadSource>(
+  innerJoin<TSide extends AnySource>(
     table: TSide,
     on?: JoinOnInput,
   ): SelectBuilder<
@@ -726,7 +726,7 @@ type QueryBuilder<THandle extends ReadSource = TableHandle> = SetOperations<
    * @returns A fresh select builder with the left join and its relation handle
    *   registered.
    */
-  leftJoin<TSide extends ReadSource>(
+  leftJoin<TSide extends AnySource>(
     table: TSide,
     on?: JoinOnInput,
   ): SelectBuilder<
@@ -745,7 +745,7 @@ type QueryBuilder<THandle extends ReadSource = TableHandle> = SetOperations<
    * @returns A fresh select builder with the right join and its relation handle
    *   registered.
    */
-  rightJoin<TSide extends ReadSource>(
+  rightJoin<TSide extends AnySource>(
     table: TSide,
     on?: JoinOnInput,
   ): SelectBuilder<
@@ -869,7 +869,7 @@ function emptySelectState(): SelectState {
   }
 }
 
-type TableBuilderOptions<THandle extends ReadSource> = {
+type TableBuilderOptions<THandle extends AnySource> = {
   handle: THandle
   dialect: Dialect
   query?: DialectQueryResolution
@@ -887,7 +887,7 @@ type TableBuilderOptions<THandle extends ReadSource> = {
  *
  * @returns Immutable selectAll and select operations preserving prior clauses.
  */
-function createSelectSelection<THandle extends ReadSource>(
+function createSelectSelection<THandle extends AnySource>(
   state: SelectState,
   next: (patch: Partial<SelectState>) => SelectBuilder<THandle>,
 ): Pick<SelectBuilder<THandle>, 'selectAll' | 'select'> {
@@ -897,7 +897,7 @@ function createSelectSelection<THandle extends ReadSource>(
      *
      * @param side - Optional joined table to select from.
      */
-    selectAll(side?: ReadSource) {
+    selectAll(side?: AnySource) {
       const metadata = side?.getTableMetadata()
       const item: SelectItemAst = metadata
         ? {
@@ -931,7 +931,7 @@ function createSelectSelection<THandle extends ReadSource>(
  *
  * @returns An immutable where operation that combines predicates using AND.
  */
-function createSelectFilters<THandle extends ReadSource>(
+function createSelectFilters<THandle extends AnySource>(
   state: SelectState,
   next: (patch: Partial<SelectState>) => SelectBuilder<THandle>,
 ): Pick<SelectBuilder<THandle>, 'where'> {
@@ -943,7 +943,7 @@ function createSelectFilters<THandle extends ReadSource>(
 }
 
 /** Adds cursor boundaries through the same immutable predicate state as WHERE. */
-function createSelectBoundaries<THandle extends ReadSource>(
+function createSelectBoundaries<THandle extends AnySource>(
   state: SelectState,
   next: (patch: Partial<SelectState>) => SelectBuilder<THandle>,
 ): Pick<SelectBuilder<THandle>, 'after' | 'before'> {
@@ -974,7 +974,7 @@ function createSelectBoundaries<THandle extends ReadSource>(
  *
  * @returns Immutable grouping and HAVING operations preserving prior clauses.
  */
-function createSelectGrouping<THandle extends ReadSource>(
+function createSelectGrouping<THandle extends AnySource>(
   state: SelectState,
   next: (patch: Partial<SelectState>) => SelectBuilder<THandle>,
 ): Pick<SelectBuilder<THandle>, 'groupBy' | 'having'> {
@@ -1144,7 +1144,7 @@ function createSetOperations<Row, P extends readonly unknown[]>(
   }
 }
 
-function createSelectBuilder<THandle extends ReadSource>(
+function createSelectBuilder<THandle extends AnySource>(
   options: SelectContext & { handle: THandle; state: SelectState },
 ): SelectBuilder<THandle> {
   const { handle, query, executor, state } = options
@@ -1184,7 +1184,7 @@ function createSelectBuilder<THandle extends ReadSource>(
  * @returns Query builder with `selectAll`, `select`, `where`, `compile`, and `execute`
  *   methods.
  */
-function createTableBuilder<THandle extends ReadSource>(
+function createTableBuilder<THandle extends AnySource>(
   options: TableBuilderOptions<THandle>,
 ): QueryBuilder<THandle> {
   const { handle, dialect, executor, mapper } = options

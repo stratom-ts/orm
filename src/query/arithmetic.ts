@@ -1,5 +1,6 @@
 import { tableColumns } from '@/defineTable'
 import type { ColumnRef, InferSelect, InferUpdate, TableHandle } from '@/types'
+import type { AnyTable } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
 import type { ValueMapper } from './mapping'
@@ -58,7 +59,7 @@ type NumericAddition<T> = [Exclude<T, null | undefined>] extends [number]
   : never
 
 /** Literal update values plus compatible numeric additions on writable columns. */
-type UpdatePatch<T extends TableHandle> = {
+type UpdatePatch<T extends AnyTable> = {
   [K in keyof InferUpdate<T>]?:
     | InferUpdate<T>[K]
     | NumericAddition<K extends keyof InferSelect<T> ? InferSelect<T>[K] : never>

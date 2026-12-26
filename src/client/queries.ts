@@ -19,7 +19,8 @@ import {
   prepareUpdatePatch,
   validateInsertRow,
 } from '@/query'
-import type { CteHandle, InferSelect, ReadSource, TableHandle } from '@/types'
+import type { CteHandle, InferSelect, TableHandle } from '@/types'
+import type { AnySource, AnyTable } from '@/types/tableHandle'
 import { QueryError } from '@/utils'
 
 import { assertRegisteredHandle } from './registration'
@@ -40,7 +41,7 @@ type ClientQueryContext = Omit<Parameters<typeof createTableBuilder>[0], 'handle
  *
  * @returns A table query builder with the client's execution and value-mapping context.
  */
-function queryFrom<THandle extends ReadSource>(
+function queryFrom<THandle extends AnySource>(
   handle: THandle,
   context: ClientQueryContext,
 ): QueryBuilder<THandle> {
@@ -75,14 +76,15 @@ function queryFrom<THandle extends ReadSource>(
  * @returns An insert entry point using the registered handle's validation and value
  *   mapping.
  */
-function insertInto<THandle extends TableHandle>(
+function insertInto<THandle extends AnyTable>(
   handle: THandle,
   context: ClientQueryContext,
 ): InsertValuesBuilder<THandle> {
   const { dialect, query, mapper, executor, isRegistered } = context
   context.ensureClientOpen()
 
-  const info = assertRegisteredHandle(handle, 'insert', isRegistered)
+  assertRegisteredHandle(handle, 'insert', isRegistered)
+  const info = handle.getTableMetadata()
 
   return {
     /**
@@ -127,7 +129,7 @@ function insertInto<THandle extends TableHandle>(
  * @returns An update entry point using the registered handle's writable-column
  *   validation.
  */
-function updateTable<THandle extends TableHandle>(
+function updateTable<THandle extends AnyTable>(
   handle: THandle,
   context: ClientQueryContext,
 ): UpdateSetBuilder<THandle> {
@@ -168,7 +170,7 @@ function updateTable<THandle extends TableHandle>(
  *
  * @returns A delete builder bound to the registered handle and client executor.
  */
-function deleteFrom<THandle extends TableHandle>(
+function deleteFrom<THandle extends AnyTable>(
   handle: THandle,
   context: ClientQueryContext,
 ): DeleteBuilder<THandle, InferSelect<THandle>> {
@@ -195,7 +197,7 @@ function createQueryMethods(
     const query = { ...context.query }
     cteAttachments.set(query, sources)
     return {
-      from: <T extends ReadSource>(source: T) => queryFrom(source, { ...context, query }),
+      from: <T extends AnySource>(source: T) => queryFrom(source, { ...context, query }),
     }
   }
 
@@ -203,14 +205,13 @@ function createQueryMethods(
     ...createCteMethods(context.executor, context.query, context.ensureClientOpen),
     with: with_,
     /** Starts a read query for a registered table handle. */
-    from: <THandle extends ReadSource>(handle: THandle) => queryFrom(handle, context),
+    from: <THandle extends AnySource>(handle: THandle) => queryFrom(handle, context),
     /** Starts an insert operation for a registered table handle. */
-    insert: <THandle extends TableHandle>(handle: THandle) => insertInto(handle, context),
+    insert: <THandle extends AnyTable>(handle: THandle) => insertInto(handle, context),
     /** Starts an update operation for a registered table handle. */
-    update: <THandle extends TableHandle>(handle: THandle) =>
-      updateTable(handle, context),
+    update: <THandle extends AnyTable>(handle: THandle) => updateTable(handle, context),
     /** Starts a delete operation for a registered table handle. */
-    delete: <THandle extends TableHandle>(handle: THandle) => deleteFrom(handle, context),
+    delete: <THandle extends AnyTable>(handle: THandle) => deleteFrom(handle, context),
   }
 }
 

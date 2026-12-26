@@ -11,7 +11,8 @@ import type {
   SqlExprAst,
 } from '@/dialects'
 import type { RelationIdentityInput } from '@/schemas'
-import type { ReadSource, TableHandle } from '@/types'
+import type { TableHandle } from '@/types'
+import type { AnySource } from '@/types/tableHandle'
 import { InvariantError, QueryError } from '@/utils'
 
 import {
@@ -32,7 +33,7 @@ import { nestedDefinitions, selectDefinitions } from './subquery'
 type SelectState = {
   selection: SelectItemAst[]
   joins: JoinAst[]
-  joinedHandles: ReadSource[]
+  joinedHandles: AnySource[]
   where?: PredicateAst
   hasCursor?: boolean
   orderBy: OrderByAst[]
@@ -52,7 +53,7 @@ type SetOperator = NonNullable<SelectAst['compound']>['operator']
 type CompoundClauses = Pick<SelectAst, 'orderBy' | 'limit' | 'offset'>
 
 type AuthoredSelect = Pick<SelectContext, 'query' | 'mapper'> & {
-  handles: readonly ReadSource[]
+  handles: readonly AnySource[]
 }
 
 type AuthoredCompound = Pick<SelectContext, 'query' | 'mapper'> & {
@@ -123,7 +124,7 @@ function buildCompoundQuery(
  * @returns An authored AST whose projection has not yet been prepared.
  */
 function buildSelectQuery(options: {
-  handle: ReadSource
+  handle: AnySource
   query: DialectQueryResolution
   mapper?: ValueMapper
   state: SelectState
@@ -153,7 +154,7 @@ function buildSelectQuery(options: {
 }
 
 type PreparedRelation = RelationIdentityInput & { queryAlias?: string }
-type ScopeEntry = { handle: ReadSource; relation: PreparedRelation }
+type ScopeEntry = { handle: AnySource; relation: PreparedRelation }
 
 /** Rejects an incompatible output before compilation or native execution. */
 function validateSetOutput(
@@ -219,7 +220,7 @@ function hasNested(node: unknown): boolean {
 }
 
 class SelectPreparation {
-  readonly handles: readonly ReadSource[]
+  readonly handles: readonly AnySource[]
   readonly query: DialectQueryResolution
   readonly mapper: ValueMapper | undefined
   readonly scope: readonly ScopeEntry[]
@@ -548,12 +549,12 @@ class SelectPreparation {
 
 class StatementPreparation {
   readonly definitions: SelectCteAst[] = []
-  readonly included = new Set<ReadSource>()
-  private readonly visiting = new Set<ReadSource>()
-  private readonly names = new Map<string, ReadSource>()
-  private activeSelf: ReadSource | undefined
+  readonly included = new Set<AnySource>()
+  private readonly visiting = new Set<AnySource>()
+  private readonly names = new Map<string, AnySource>()
+  private activeSelf: AnySource | undefined
   private inDefinition = false
-  include(source: ReadSource): void {
+  include(source: AnySource): void {
     source = cteBase(source)
 
     if (recursiveSelfHandles.has(source))
@@ -619,7 +620,7 @@ class StatementPreparation {
       ...(recursive ? { recursive } : {}),
     })
   }
-  source(handle: ReadSource): void {
+  source(handle: AnySource): void {
     const source = cteBase(handle)
 
     if (!cteDefinitions.has(source)) return
@@ -648,7 +649,7 @@ class StatementPreparation {
    *
    * @returns A relation occurrence with source provenance and a fresh query alias.
    */
-  relation(handle: ReadSource): PreparedRelation {
+  relation(handle: AnySource): PreparedRelation {
     const relation = {
       ...handle.getTableMetadata().relation,
       queryAlias: `__stratom_q${this.sequence++}`,

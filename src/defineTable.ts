@@ -33,7 +33,9 @@ import type {
   TableHandle,
 } from '@/types'
 import { TABLE_HANDLE } from '@/types'
+import type { ColumnTypes, WithColumnTypes } from '@/types/columnTypes'
 import { cteAliases, cteHandles } from '@/types/cte'
+import type { AnySource, TypedTable } from '@/types/tableHandle'
 import { QueryError, SchemaError, assertNonEmptyString } from '@/utils'
 
 /** Handle methods that must not collide with column names. */
@@ -657,7 +659,7 @@ function defineCteSource(name: string, names: readonly string[]): CteHandle {
 }
 
 /** CTEs expose output names without acquiring physical table authority. */
-function sourceColumnNames(source: ReadSource): readonly string[] {
+function sourceColumnNames(source: AnySource): readonly string[] {
   return isTableHandle(source)
     ? [...tableColumns(source).keys()]
     : (cteHandles.get(source) ?? [])
@@ -713,6 +715,18 @@ function alias<
   table: CteHandle<R, TName, TRelation>,
   name: N,
 ): CteHandle<R, TName, Omit<TRelation, 'alias'> & { readonly alias: N }>
+function alias<
+  Native,
+  Name extends string,
+  Columns extends ColumnTypes,
+  R extends RelationIdentityInput,
+  const N extends string,
+>(
+  table: TypedTable<Native, Name, Columns, R> &
+    WithColumnTypes<Columns> &
+    (Native extends TableSchema ? never : unknown),
+  name: N,
+): TypedTable<Native, Name, Columns, R & { readonly alias: N }>
 function alias<
   S extends TableSchema,
   R extends RelationIdentityInput,

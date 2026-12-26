@@ -1,43 +1,19 @@
-import type { InferInput, InferOutput } from 'valibot'
-
 import type { ColumnGeneration, TableSchema } from '@/schemas'
-import type { WrapperType } from '@/schemas/valibot/wrapperTypes'
+import type { ValibotColumns } from '@/schemas/valibot/columnTypes'
 
+import type { ColumnType, ColumnTypes, WithColumnTypes } from './columnTypes'
 import type { CteRow } from './cte'
 import type { Prettify } from './prettify'
-import type { AnySchema } from './schema'
 import type { ColumnRef } from './tableHandle'
 
-type DBType<T> = T extends undefined ? never : T
+type ColumnMetaOf<S extends ColumnType> = S['metadata']
 
-// ---------------------------------------------------------------------------
-// Schema unwrapping utilities (type-level mirrors of the runtime helpers)
-// ---------------------------------------------------------------------------
-
-type UnwrapSchema<S> = S extends {
-  kind: 'schema'
-  type: WrapperType
-  wrapped: infer W
-}
-  ? UnwrapSchema<W>
-  : S
-
-type ColumnMetaOf<S> =
-  UnwrapSchema<S> extends {
-    pipe: readonly [...unknown[], { kind: 'metadata'; metadata: infer M }]
-  }
-    ? M
-    : never
-
-type ColumnGenerationOf<S> =
+type ColumnGenerationOf<S extends ColumnType> =
   ColumnMetaOf<S> extends { generation: infer G } ? Extract<G, ColumnGeneration> : never
 
-// NOTE: `[ColumnMetaOf<S>] extends [never]` guards against columns with no
-// `column()` metadata. Without the guard, `ColumnMetaOf<S>` is `never`, and
-// `never extends X` is `true`, so metadata-less (type-inferred) columns would
-// be misclassified — e.g. treated as generated-always and dropped from the
-// insert/update views.
-type IsGeneratedAlways<S> = [ColumnMetaOf<S>] extends [never]
+// No metadata is represented by undefined so it survives unions. Guard never
+// separately because it would otherwise satisfy every metadata condition.
+type IsGeneratedAlways<S extends ColumnType> = [ColumnMetaOf<S>] extends [never]
   ? false
   : [ColumnGenerationOf<S>] extends [never]
     ? false
@@ -47,7 +23,7 @@ type IsGeneratedAlways<S> = [ColumnMetaOf<S>] extends [never]
         ? true
         : false
 
-type IsGeneratedByDefault<S> = [ColumnMetaOf<S>] extends [never]
+type IsGeneratedByDefault<S extends ColumnType> = [ColumnMetaOf<S>] extends [never]
   ? false
   : [ColumnGenerationOf<S>] extends [never]
     ? false
@@ -55,13 +31,13 @@ type IsGeneratedByDefault<S> = [ColumnMetaOf<S>] extends [never]
       ? true
       : false
 
-type IsReadonlyColumn<S> = [ColumnMetaOf<S>] extends [never]
+type IsReadonlyColumn<S extends ColumnType> = [ColumnMetaOf<S>] extends [never]
   ? false
   : ColumnMetaOf<S> extends { kind: 'column'; readonly: true }
     ? true
     : false
 
-type HasDefaultValue<S> = [ColumnMetaOf<S>] extends [never]
+type HasDefaultValue<S extends ColumnType> = [ColumnMetaOf<S>] extends [never]
   ? false
   : ColumnMetaOf<S> extends { kind: 'column'; databaseDefault: infer D }
     ? [D] extends [never]
@@ -71,204 +47,84 @@ type HasDefaultValue<S> = [ColumnMetaOf<S>] extends [never]
         : true
     : false
 
-/** Optional / nullish → omit-on-insert (not necessarily SQL NULL). */
-type IsOptionalSchema<S> = S extends { kind: 'schema'; type: 'optional' }
-  ? true
-  : S extends { kind: 'schema'; type: 'exact_optional' }
+type IsInsertOptional<S extends ColumnType> =
+  IsGeneratedByDefault<S> extends true
     ? true
-    : S extends { kind: 'schema'; type: 'nullish' }
+    : HasDefaultValue<S> extends true
       ? true
-      : S extends {
-            kind: 'schema'
-            type: 'undefinedable' | 'non_optional' | 'non_nullable' | 'non_nullish'
-          }
-        ? false
-        : S extends { kind: 'schema'; type: 'nullable'; wrapped: infer W }
-          ? IsOptionalSchema<W>
-          : false
-
-type IsSqlNullablePipe<
-  TItems extends readonly unknown[],
-  TNullable extends boolean,
-> = TItems extends readonly [infer TItem, ...infer TRest]
-  ? IsSqlNullablePipe<
-      TRest,
-      TItem extends { kind: 'schema' }
-        ? IsSqlNullableSchema<TItem>
-        : TItem extends {
-              kind: 'transformation'
-              type:
-                | 'to_number'
-                | 'to_boolean'
-                | 'parse_boolean'
-                | 'to_date'
-                | 'to_string'
-                | 'trim'
-                | 'trim_start'
-                | 'trim_end'
-                | 'to_lower_case'
-                | 'to_upper_case'
-                | 'normalize'
-                | 'to_bigint'
-            }
-          ? false
-          : TNullable
-    >
-  : TNullable
-
-type HasSqlNullableBranch<TOptions extends readonly unknown[]> =
-  TOptions extends readonly [infer TOption, ...infer TRest]
-    ? IsSqlNullableSchema<TOption> extends true
-      ? true
-      : HasSqlNullableBranch<TRest>
-    : true extends IsSqlNullableSchema<TOptions[number]>
-      ? true
-      : false
-
-type EverySqlNullableBranch<TOptions extends readonly unknown[]> =
-  TOptions extends readonly [infer TOption, ...infer TRest]
-    ? IsSqlNullableSchema<TOption> extends true
-      ? EverySqlNullableBranch<TRest>
-      : false
-    : false extends IsSqlNullableSchema<TOptions[number]>
-      ? false
-      : true
-
-/** SQL NULL-capable after wrappers and pipeline actions in their runtime order. */
-type IsSqlNullableSchema<S> = S extends { pipe: readonly [infer TFirst, ...infer TRest] }
-  ? IsSqlNullablePipe<TRest, IsSqlNullableSchema<TFirst>>
-  : S extends { kind: 'schema'; type: 'nullable' }
-    ? true
-    : S extends { kind: 'schema'; type: 'nullish' }
-      ? true
-      : S extends { kind: 'schema'; type: 'non_nullable' | 'non_nullish' }
-        ? false
-        : S extends {
-              kind: 'schema'
-              type: 'optional' | 'exact_optional' | 'undefinedable' | 'non_optional'
-              wrapped: infer W
-            }
-          ? IsSqlNullableSchema<W>
-          : S extends { kind: 'schema'; type: 'union' | 'variant' | 'intersect' }
-            ? S extends { options: infer TOptions extends readonly unknown[] }
-              ? S['type'] extends 'intersect'
-                ? EverySqlNullableBranch<TOptions>
-                : HasSqlNullableBranch<TOptions>
-              : false
-            : S extends { kind: 'schema'; type: 'null' | 'literal' }
-              ? S extends AnySchema
-                ? null extends InferOutput<S>
-                  ? true
-                  : false
-                : false
-              : false
-
-type IsInsertOptional<S> =
-  IsGeneratedAlways<S> extends true
-    ? never
-    : IsGeneratedByDefault<S> extends true
-      ? true
-      : HasDefaultValue<S> extends true
+      : S['optional'] extends true
         ? true
-        : IsOptionalSchema<S> extends true
-          ? true
-          : false
+        : false
 
-type NonNullColumnValue<S> = S extends AnySchema
-  ? DBType<InferOutput<S>> extends infer V
-    ? Exclude<V, null>
-    : never
-  : never
+/** A nullable SQL column can return null even if the provider replaces null on input. */
+type SelectColumnValue<C extends ColumnType> =
+  | Exclude<C['output'], undefined>
+  | (C['nullable'] extends true ? null : never)
 
-type NullableOutputValue<S> = S extends AnySchema ? Extract<InferOutput<S>, null> : never
-
-/**
- * Select value: SQL-nullable columns are `T | null`; optional-only stays non-null
- * (omit-on-insert with NOT NULL + default, or application always supplies a value).
- */
-type SelectColumnValue<S> =
-  IsSqlNullableSchema<S> extends true
-    ? NonNullColumnValue<S> | null
-    : NonNullColumnValue<S> | NullableOutputValue<S>
-
-// Write values follow the input contract, independently of SQL output nullability.
-type InsertColumnValue<S> = S extends AnySchema ? DBType<InferInput<S>> : never
-
-/**
- * Select view: full row as returned from the database.
- * Nested object columns without `reference` remain plain object (JSON-shaped).
- */
-type InferSelectFromSchema<S extends TableSchema> = {
-  [K in keyof S['entries']]-?: SelectColumnValue<S['entries'][K]>
+type SelectRow<C extends ColumnTypes> = {
+  [K in keyof C]-?: SelectColumnValue<C[K]>
 }
 
-type RequiredInsertKeys<S extends TableSchema> = {
-  [K in keyof S['entries']]-?: IsGeneratedAlways<S['entries'][K]> extends true
+// Keep the shared keys separate so writes do not distribute over union targets.
+type InsertKeys<
+  C extends ColumnTypes,
+  Optional extends boolean,
+  Keys extends keyof C = keyof C,
+> = {
+  [K in Keys]-?: IsGeneratedAlways<C[K]> extends true
     ? never
-    : IsInsertOptional<S['entries'][K]> extends true
-      ? never
-      : K
-}[keyof S['entries']]
-
-type OptionalInsertKeys<S extends TableSchema> = {
-  [K in keyof S['entries']]-?: IsGeneratedAlways<S['entries'][K]> extends true
-    ? never
-    : IsInsertOptional<S['entries'][K]> extends true
+    : IsInsertOptional<C[K]> extends Optional
       ? K
       : never
-}[keyof S['entries']]
+}[Keys]
 
-/** Insert view: omit always-generated; optional defaults / byDefault / optional wrappers. */
-type InferInsertFromSchema<S extends TableSchema> = {
-  [K in RequiredInsertKeys<S>]-?: InsertColumnValue<S['entries'][K]>
+type InsertRow<C extends ColumnTypes> = {
+  [K in InsertKeys<C, false>]-?: Exclude<C[K]['input'], undefined>
 } & {
-  [K in OptionalInsertKeys<S>]?: InsertColumnValue<S['entries'][K]>
+  [K in InsertKeys<C, true>]?: Exclude<C[K]['input'], undefined>
 }
 
-/** Update view: partial patch; omit readonly and always-generated columns. */
-type InferUpdateFromSchema<S extends TableSchema> = {
+type UpdateRow<C extends ColumnTypes, Keys extends keyof C = keyof C> = {
   [
-    K in keyof S['entries'] as IsGeneratedAlways<S['entries'][K]> extends true
+    K in Keys as IsGeneratedAlways<C[K]> extends true
       ? never
-      : IsReadonlyColumn<S['entries'][K]> extends true
+      : IsReadonlyColumn<C[K]> extends true
         ? never
         : K
-  ]?: InsertColumnValue<S['entries'][K]>
+  ]?: Exclude<C[K]['input'], undefined>
 }
 
-/** Resolve a table schema from a handle (`getSchema`) or raw Valibot table schema. */
-type SchemaOf<T> = T extends {
-  /**
-   * Returns the table's original Valibot schema for validation and metadata lookup.
-   *
-   * @returns The table's original Valibot schema for validation and metadata lookup.
-   */
-  getSchema(): infer D
-}
-  ? D extends TableSchema
-    ? D
-    : never
-  : T extends TableSchema
-    ? T
-    : never
+/** Raw Valibot schemas remain valid inputs to the public row helpers. */
+type InferSelectFromSchema<S extends TableSchema> = SelectRow<ValibotColumns<S>>
+type InferInsertFromSchema<S extends TableSchema> = InsertRow<ValibotColumns<S>>
+type InferUpdateFromSchema<S extends TableSchema> = UpdateRow<ValibotColumns<S>>
 
-/** Select row type for a table handle or Valibot table schema. */
+type ColumnsOf<T> =
+  T extends WithColumnTypes<infer C>
+    ? C
+    : T extends { getSchema(): infer S extends TableSchema }
+      ? ValibotColumns<S>
+      : T extends TableSchema
+        ? ValibotColumns<T>
+        : never
+
+/** Select row type for a table handle, CTE, or raw Valibot table schema. */
 type InferSelect<T> =
   T extends CteRow<infer R>
     ? R
-    : [SchemaOf<T>] extends [never]
+    : [ColumnsOf<T>] extends [never]
       ? never
-      : Prettify<InferSelectFromSchema<SchemaOf<T>>>
+      : Prettify<SelectRow<ColumnsOf<T>>>
 
-/** Insert input type for a table handle or Valibot table schema. */
-type InferInsert<T> = [SchemaOf<T>] extends [never]
+/** Insert input type for a table handle or raw Valibot table schema. */
+type InferInsert<T> = [ColumnsOf<T>] extends [never]
   ? never
-  : Prettify<InferInsertFromSchema<SchemaOf<T>>>
+  : Prettify<InsertRow<ColumnsOf<T>>>
 
-/** Update patch type for a table handle or Valibot table schema. */
-type InferUpdate<T> = [SchemaOf<T>] extends [never]
+/** Update patch type for a table handle or raw Valibot table schema. */
+type InferUpdate<T> = [ColumnsOf<T>] extends [never]
   ? never
-  : Prettify<InferUpdateFromSchema<SchemaOf<T>>>
+  : Prettify<UpdateRow<ColumnsOf<T>>>
 
 /** Column name from a `ColumnRef` or string literal used in select/returning lists. */
 type SelectedColumnName<C> =
