@@ -14,6 +14,7 @@ import {
   pipe,
   safeInteger,
   string,
+  transform,
   uuid,
 } from 'valibot'
 import { expect } from 'vitest'
@@ -45,6 +46,7 @@ const Scalars = zodTable(
     amount: zodColumn(z.string(), decimal),
     state: zodColumn(z.enum(['draft', 'sent']), defaultState),
     status: z.literal([100, 200]),
+    ratio: z.literal<readonly number[]>([1, 2]).overwrite((value) => value / 2),
     enabled: z.boolean(),
     day: z.iso.date(),
     minute: z.iso.time({ precision: -1 }),
@@ -68,6 +70,11 @@ const Equivalent = defineTable(
     amount: pipe(string(), column(decimal)),
     state: pipe(picklist(['draft', 'sent']), column(defaultState)),
     status: picklist([100, 200]),
+    ratio: pipe(
+      picklist([1, 2]),
+      transform((value) => value / 2),
+      number(),
+    ),
     enabled: boolean(),
     day: pipe(string(), isoDate()),
     minute: pipe(string(), isoTime()),
@@ -89,6 +96,7 @@ const postgresTypes = {
   amount: 'numeric',
   state: 'text',
   status: 'smallint',
+  ratio: 'double precision',
   enabled: 'boolean',
   day: 'date',
   minute: 'time without time zone',
@@ -108,6 +116,7 @@ const sqliteTypes = {
   amount: 'TEXT',
   state: 'TEXT',
   status: 'INTEGER',
+  ratio: 'REAL',
   enabled: 'BOOLEAN',
   day: 'TEXT',
   minute: 'TEXT',
@@ -127,6 +136,7 @@ function scalarRow(pg: boolean) {
     large: pg ? 2n ** 80n : -(2n ** 63n),
     amount: '12345678901234567890.1200',
     status: 100,
+    ratio: 1,
     enabled: true,
     day: '2026-01-02',
     minute: '03:04',
@@ -148,12 +158,12 @@ async function checkRows(
       pg ? postgresTypes : sqliteTypes,
     )
 
-    const expected = { ...row, state: 'draft' }
+    const expected = { ...row, state: 'draft', ratio: 0.5 } as const
     await expect(db.insert(Table).values(row).returningAll().execute()).resolves.toEqual([
       expected,
     ])
 
-    await expect(db.from(Table).where(row).execute()).resolves.toEqual([expected])
+    await expect(db.from(Table).where(expected).execute()).resolves.toEqual([expected])
 
     const patch = {
       state: 'sent',
@@ -181,16 +191,19 @@ export async function assertZodScalarStorage(
   await adapter.withDatabase([Scalars, Equivalent], async ({ db, readColumnTypes }) => {
     await db.migrate().execute()
     await checkRows(db, readColumnTypes, pg)
-    expect(() => db.update(Scalars).set({ safe: 2 ** 53 })).toThrow(ValidationError)
 
-    if (!pg)
-      expect(() =>
-        db
-          .update(Scalars)
-          .set({ large: 2n ** 63n })
-          .all()
-          .compile(),
-      ).toThrow(QueryError)
+    for (const Table of [Scalars, Equivalent]) {
+      expect(() => db.update(Table).set({ safe: 2 ** 53 })).toThrow(ValidationError)
+
+      if (!pg)
+        expect(() =>
+          db
+            .update(Table)
+            .set({ large: 2n ** 63n })
+            .all()
+            .compile(),
+        ).toThrow(QueryError)
+    }
 
     await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
   })

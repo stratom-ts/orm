@@ -113,7 +113,11 @@ type ScalarFacts = Omit<
   'schemaDefault' | 'allowsUndefined' | 'outputMayBeUndefined' | 'omitOnInsert'
 >
 
-function finiteFacts(schema: z.ZodEnum | z.ZodLiteral, name: string) {
+function finiteFacts(
+  schema: z.ZodEnum | z.ZodLiteral,
+  name: string,
+  bypassesChecks: boolean,
+) {
   // Zod's accepted values exclude numeric enum reverse mappings.
   const values = [...schema._zod.values]
 
@@ -133,12 +137,19 @@ function finiteFacts(schema: z.ZodEnum | z.ZodLiteral, name: string) {
   const singleton = schema instanceof z.ZodLiteral && values.length === 1
   const nullOnly = singleton && values[0] === null
 
-  return {
+  const family = {
     outputKind,
     outputState: outputKind || nullOnly ? 'known' : 'unsupported',
     nullable: values.includes(null),
     nullOnly,
     jsonOutputCompatible: values.every((value) => typeof value !== 'bigint'),
+  } satisfies Partial<ScalarFacts>
+
+  // Defaults and overwrites may return a different member of the scalar family.
+  if (bypassesChecks) return family
+
+  return {
+    ...family,
     finiteValues,
     ...(singleton
       ? { finiteEvidence: 'singleton', singletonValue: values[0], inputSingleton: true }
@@ -161,7 +172,7 @@ function scalarFacts(
   }
 
   if (schema instanceof z.ZodLiteral || schema instanceof z.ZodEnum) {
-    const finite = finiteFacts(schema, name)
+    const finite = finiteFacts(schema, name, bypassesChecks)
     return { ...common, ...finite }
   }
 

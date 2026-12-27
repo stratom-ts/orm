@@ -1,10 +1,17 @@
+import { number, picklist, pipe, safeInteger, string, uuid } from 'valibot'
 import { expect, expectTypeOf, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import { tableColumns } from '@/defineTable'
 import { postgresDialect, sqliteDialect } from '@/dialects'
 import type { InferInsert, InferSelect } from '@/index'
-import { QueryError, SchemaError, add, createDatabase } from '@/index'
+import {
+  QueryError,
+  SchemaError,
+  add,
+  createDatabase,
+  defineTable as valibotTable,
+} from '@/index'
 import { createValueMapper } from '@/query/mapping'
 import type { Field } from '@/zod'
 import { column, defineTable } from '@/zod'
@@ -102,6 +109,73 @@ it.each([
     expect(sqliteDialect.schema.inferColumnType(facts)).toBe(sqlite)
   },
 )
+
+it('should infer the same physical types for equivalent Zod and Valibot validators', () => {
+  const Valibot = valibotTable(
+    'valibot',
+    {
+      id: pipe(string(), uuid()),
+      safe: pipe(number(), safeInteger()),
+      choices: picklist([1, 2]),
+    },
+    { primaryKey: 'id' },
+  )
+
+  const Zod = defineTable(
+    'zod',
+    {
+      id: z.uuid(),
+      safe: z.int(),
+      choices: z.literal([1, 2]),
+    },
+    { primaryKey: 'id' },
+  )
+
+  for (const Table of [Zod, Valibot]) {
+    const facts = tableColumns(Table)
+    for (const [key, pg, sqlite] of [
+      ['id', 'uuid', 'TEXT'],
+      ['safe', 'bigint', 'INTEGER'],
+      ['choices', 'smallint', 'INTEGER'],
+    ] as const) {
+      const columnFacts = facts.get(key)!.facts
+      expect(postgresDialect.schema.inferColumnType(columnFacts)).toBe(pg)
+      expect(sqliteDialect.schema.inferColumnType(columnFacts)).toBe(sqlite)
+    }
+  }
+})
+
+it('should drop finite evidence when a default or overwrite can change a choice', () => {
+  const halve = vi.fn<(value: number) => number>((value) => value / 2)
+  const choices = z.literal<readonly number[]>([1, 2])
+  const options: Record<string, number> = { first: 1, second: 2 }
+
+  for (const field of [
+    choices.overwrite(halve),
+    z.literal<number>(1).overwrite(halve),
+    z.enum(options).overwrite(halve),
+    choices.default(0.5),
+  ]) {
+    const facts = factsOf(field)
+    expect(facts.outputKind).toBe('number')
+    expect(facts.finiteEvidence).toBeUndefined()
+    expect(facts.finiteValues).toBeUndefined()
+    expect(facts.finiteSourceValues).toBeUndefined()
+    expect(facts.singletonValue).toBeUndefined()
+    expect(facts.inputSingleton).toBeUndefined()
+    expect(postgresDialect.schema.inferColumnType(facts)).toBe('double precision')
+    expect(sqliteDialect.schema.inferColumnType(facts)).toBe('REAL')
+  }
+
+  const wrapped = factsOf(choices.nullable().default(0.5))
+  expect(wrapped.nullable).toBe(true)
+  expect(wrapped.finiteValues).toBeUndefined()
+  expect(factsOf(choices.prefault(1)).finiteValues).toEqual([1, 2])
+  const checked = factsOf(choices.overwrite(halve).pipe(z.int()))
+  expect(postgresDialect.schema.inferColumnType(checked)).toBe('bigint')
+  expect(sqliteDialect.schema.inferColumnType(checked)).toBe('INTEGER')
+  expect(halve).not.toHaveBeenCalled()
+})
 
 it('should retain literal and output types on wrapped scalars and reject incompatible writes', () => {
   const Rows = defineTable(
