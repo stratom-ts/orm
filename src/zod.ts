@@ -14,32 +14,69 @@ import type {
   TableOptions,
 } from './index.js'
 
-type Field = z.ZodString | z.ZodBoolean
-type ColumnOptions = Pick<ColumnMetadata, 'name' | 'unique' | 'physicalType' | 'comment'>
+type Field =
+  | z.ZodString
+  | z.ZodBoolean
+  | z.ZodNumber
+  | z.ZodOptional
+  | z.ZodNullable
+  | z.ZodDefault
+  | z.ZodPrefault
+  | z.ZodPipe
 
-/** Attach storage options to a fresh schema without affecting other uses of the field. */
-function column<S extends Field>(field: S, options: ColumnOptions): S {
-  return withColumnMetadata(field, options)
+type ColumnOptions = Pick<
+  ColumnMetadata,
+  | 'name'
+  | 'unique'
+  | 'physicalType'
+  | 'comment'
+  | 'databaseDefault'
+  | 'generation'
+  | 'readonly'
+>
+
+declare const columnMetadata: unique symbol
+
+type Column<S extends Field, O extends ColumnOptions> = S & {
+  readonly [columnMetadata]: O & { kind: 'column' }
+}
+
+/** Attach storage and write options to a fresh schema without affecting other uses. */
+function column<S extends Field, const O extends ColumnOptions>(
+  field: S,
+  options: O,
+): Column<S, O> {
+  return withColumnMetadata(field, options) as Column<S, O>
 }
 
 type Shape = Record<string, Field>
 
-type StringKey<S extends Shape> = {
-  [K in keyof S]: S[K] extends z.ZodString ? K : never
+type PrimaryKey<S extends Shape> = {
+  [K in keyof S]: z.output<S[K]> extends string | number ? K : never
 }[keyof S] &
   string
+
+type MetadataOf<S> = S extends { readonly [columnMetadata]: infer M }
+  ? M
+  : S extends { unwrap(): infer I }
+    ? MetadataOf<I>
+    : S extends { in: infer I; out: infer O }
+      ? MetadataOf<I> extends undefined
+        ? MetadataOf<O>
+        : MetadataOf<I>
+      : undefined
 
 type ZodColumns<S extends Shape> = {
   [K in keyof S]: {
     input: z.input<S[K]>
     output: z.output<S[K]>
-    nullable: false
-    optional: false
-    metadata: undefined
+    nullable: null extends z.output<S[K]> ? true : false
+    optional: undefined extends z.input<S[K]> ? true : false
+    metadata: MetadataOf<S[K]>
   }
 }
 
-/** Define a table from required Zod fields. Validation runs on the columns of each write. */
+/** Define a table from native Zod fields. Validation runs on the columns of each write. */
 function defineTable<
   const Name extends string,
   S extends Shape,
@@ -47,7 +84,7 @@ function defineTable<
 >(
   name: Name,
   columns: S | z.ZodObject<S>,
-  options: Omit<TableOptions<S, Namespace>, 'primaryKey'> & { primaryKey: StringKey<S> },
+  options: Omit<TableOptions<S, Namespace>, 'primaryKey'> & { primaryKey: PrimaryKey<S> },
 ): NativeTableHandle<
   z.ZodObject<S>,
   Name,
@@ -75,7 +112,7 @@ function defineTable<
     schema,
     metadata,
     fields,
-    zodWriteParser(schema.shape),
+    zodWriteParser(schema.shape, fields),
   ) as NativeTableHandle<
     z.ZodObject<S>,
     Name,
@@ -84,5 +121,5 @@ function defineTable<
   >
 }
 
-export type { Field, ColumnOptions }
+export type { Field, Column, ColumnOptions }
 export { column, defineTable }

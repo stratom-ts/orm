@@ -22,9 +22,20 @@ export const Accounts = zodTable(
 )
 export const NamedAccounts = alias(Accounts, 'a')
 
+export const Tasks = zodTable(
+  'tasks',
+  {
+    id: column(z.int(), { generation: { kind: 'identity', mode: 'always' } }),
+    label: column(z.string(), { readonly: true }).nullable(),
+    length: z.string().transform((value) => value.length).pipe(z.int()).prefault('unfinished'),
+    state: column(z.string().optional(), { databaseDefault: { kind: 'literal', value: 'open' } }),
+  },
+  { primaryKey: 'id' },
+)
+
 const db = createDatabase({
   connector: nodeSqliteConnector({ name: ':memory:' }),
-  schemas: [Records, Accounts],
+  schemas: [Records, Accounts, Tasks],
   naming: { columns: snakeCase },
 })
 
@@ -39,3 +50,17 @@ db.insert(Accounts).values({ id: 'a', active: 'yes' })
 
 // @ts-expect-error Updates cannot name unknown keys.
 db.update(Accounts).set({ missing: true })
+
+db.insert(Tasks).values({ label: null })
+db.update(Tasks).set({ length: 'text' })
+db.from(Tasks).where(Tasks.length, 'eq', 4)
+// @ts-expect-error Bare nullable columns are required.
+db.insert(Tasks).values({})
+// @ts-expect-error Always-generated identities cannot be supplied.
+db.insert(Tasks).values({ id: 3, label: null })
+// @ts-expect-error A readonly field stays readonly under a wrapper.
+db.update(Tasks).set({ label: 'changed' })
+// @ts-expect-error Writes take the input of the transform.
+db.update(Tasks).set({ length: 4 })
+// @ts-expect-error Predicates take the output of the transform.
+db.from(Tasks).where(Tasks.length, 'eq', 'text')

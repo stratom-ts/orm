@@ -247,9 +247,10 @@ function buildInsertAst<THandle extends AnyTable>(
   const info = handle.getTableMetadata()
   recordQueryRelation(info.relation, handle)
 
-  if (columnSet.length === 0) {
+  // One validated empty row compiles to DEFAULT VALUES in both dialects.
+  if (columnSet.length === 0 && rows.length !== 1) {
     throw new QueryError({
-      message: `insert into "${info.name}" requires at least one column`,
+      message: `bulk insert into "${info.name}" requires at least one column`,
     })
   }
 
