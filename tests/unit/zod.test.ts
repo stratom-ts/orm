@@ -3,6 +3,7 @@ import { expect, expectTypeOf, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import { tableColumns } from '@/defineTable'
+import { postgresDialect } from '@/dialects'
 import type { InferInsert, InferSelect, InferUpdate } from '@/index'
 import { SchemaError, ValidationError, alias, isTableHandle } from '@/index'
 import {
@@ -42,6 +43,79 @@ it('should preserve the native object, row types and independent column metadata
     metadata: { name: 'display_name', unique: true },
     facts: { stringConstraints: { minLength: 1, maxLength: 20 } },
   })
+})
+
+it('should replace column options without changing the original field or its methods', () => {
+  const original = column(z.string().trim(), {
+    databaseDefault: { kind: 'literal', value: 'old' },
+    readonly: true,
+  })
+
+  const renamed = column(original, { name: 'new_name' })
+  const Table = defineTable(
+    'renamed',
+    {
+      id: code,
+      original,
+      renamed,
+      extra: column(renamed, { readonly: true }).nullable(),
+    },
+    { primaryKey: 'id' },
+  )
+
+  expectTypeOf<InferInsert<typeof Table>>().toEqualTypeOf<{
+    id: string
+    original?: string
+    renamed: string
+    extra: string | null
+  }>()
+
+  expectTypeOf<InferUpdate<typeof Table>>().toEqualTypeOf<{
+    id?: string
+    renamed?: string
+  }>()
+
+  expect(renamed.min(3).safeParse(' a ').success).toBe(false)
+
+  expect(tableColumns(Table).get('renamed')?.metadata).toEqual({
+    kind: 'column',
+    name: 'new_name',
+  })
+
+  expect(() => validateInsertRow(Table, { id: 'a', extra: null })).toThrow(/renamed/)
+
+  expect(validateInsertRow(Table, { id: 'a', renamed: ' b ', extra: null })).toEqual({
+    id: 'a',
+    renamed: 'b',
+    extra: null,
+  })
+
+  expect(validateUpdatePatch(Table, { renamed: ' c ' })).toEqual({ renamed: 'c' })
+  expect(() => validateUpdatePatch(Table, { extra: null })).toThrow(/non-updatable/)
+})
+
+it('should allow a database-supplied optional primary key but reject nullable keys', () => {
+  const original = column(z.string(), { readonly: true })
+  const defaulted = column(original, {
+    databaseDefault: { kind: 'literal', value: 'new' },
+  })
+
+  const Table = defineTable('keys', { id: defaulted.optional() }, { primaryKey: 'id' })
+
+  expectTypeOf<InferInsert<typeof Table>>().toEqualTypeOf<{ id?: string }>()
+  expectTypeOf<InferSelect<typeof Table>>().toEqualTypeOf<{ id: string }>()
+  expectTypeOf<InferUpdate<typeof Table>>().toEqualTypeOf<{ id?: string }>()
+  expect(validateInsertRow(Table, {})).toEqual({})
+  expect(validateUpdatePatch(Table, { id: 'ok' })).toEqual({ id: 'ok' })
+
+  expect(() =>
+    // @ts-expect-error A nullable output cannot be a primary key.
+    defineTable('bad', { id: defaulted.nullish() }, { primaryKey: 'id' }),
+  ).toThrow(/cannot be nullable/)
+
+  expect(() =>
+    defineTable('bad', { id: z.string().optional() }, { primaryKey: 'id' }),
+  ).toThrow(/requires a default/)
 })
 
 it('should reject unsupported fields and table options', () => {
@@ -445,5 +519,53 @@ it('should drop bypassed or overwritten integer checks from storage inference', 
     id: 1,
     halved: 1.5,
     fractional: 1.5,
+  })
+})
+
+it('should size PostgreSQL integer columns from unconditional format and range checks', () => {
+  const when = vi.fn<() => boolean>(() => false)
+  const condition = { when, abort: true }
+  const Table = defineTable(
+    'integer_bounds',
+    {
+      id: z.int(),
+      signed: z.int32(),
+      unsigned: z.uint32(),
+      narrow: z.int().min(-100).max(100),
+      conditional: z.int32(condition),
+      conditionalRange: z.uint32().max(100, condition),
+      overwritten: z.int32().overwrite((value) => value / 2),
+      defaulted: z.uint32().default(1.5),
+    },
+    { primaryKey: 'id' },
+  )
+
+  const fields = tableColumns(Table)
+  const typeOf = (name: string) =>
+    postgresDialect.schema.inferColumnType(fields.get(name)!.facts)
+
+  expect(when).not.toHaveBeenCalled()
+  expect(typeOf('id')).toBe('bigint')
+  expect(typeOf('signed')).toBe('integer')
+  expect(typeOf('unsigned')).toBe('bigint')
+  expect(typeOf('narrow')).toBe('smallint')
+  for (const name of ['conditional', 'conditionalRange', 'overwritten', 'defaulted'])
+    expect(typeOf(name)).toBe('double precision')
+
+  expect(
+    validateInsertRow(Table, {
+      id: 1,
+      signed: -1,
+      unsigned: 2 ** 31,
+      narrow: 5,
+      conditional: 1.5,
+      conditionalRange: 2 ** 31,
+      overwritten: 3,
+    }),
+  ).toMatchObject({
+    conditional: 1.5,
+    conditionalRange: 2 ** 31,
+    overwritten: 1.5,
+    defaulted: 1.5,
   })
 })

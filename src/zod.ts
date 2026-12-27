@@ -37,8 +37,19 @@ type ColumnOptions = Pick<
 
 declare const columnMetadata: unique symbol
 
-type Column<S extends Field, O extends ColumnOptions> = S & {
-  readonly [columnMetadata]: O & { kind: 'column' }
+// Keep the native schema so re-annotation replaces the previous options
+// without stripping Zod's polymorphic methods.
+type NativeField<S extends Field> = S extends {
+  readonly [columnMetadata]: { field: infer F extends Field }
+}
+  ? F
+  : S
+
+type Column<S extends Field, O extends ColumnOptions> = NativeField<S> & {
+  readonly [columnMetadata]: {
+    field: NativeField<S>
+    options: O & { kind: 'column' }
+  }
 }
 
 /** Attach storage and write options to a fresh schema without affecting other uses. */
@@ -52,11 +63,11 @@ function column<S extends Field, const O extends ColumnOptions>(
 type Shape = Record<string, Field>
 
 type PrimaryKey<S extends Shape> = {
-  [K in keyof S]: z.output<S[K]> extends string | number ? K : never
+  [K in keyof S]: Exclude<z.output<S[K]>, undefined> extends string | number ? K : never
 }[keyof S] &
   string
 
-type MetadataOf<S> = S extends { readonly [columnMetadata]: infer M }
+type MetadataOf<S> = S extends { readonly [columnMetadata]: { options: infer M } }
   ? M
   : S extends { unwrap(): infer I }
     ? MetadataOf<I>

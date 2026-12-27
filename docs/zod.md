@@ -57,7 +57,8 @@ try {
   `const schemas = [Users] as const`. Both defaults preserve Valibot typing.
 - Choose one non-null string or number key. Primary keys and indexes use
   application property names. Attach options with `column(field, options)`
-  before or after a wrapper. Options include the physical `name`, `unique`,
+  before or after a wrapper. A second `column()` call replaces all options
+  on the returned field. Options include the physical `name`, `unique`,
   `comment`, dialect-specific `physicalType`, `databaseDefault`, `generation`
   and `readonly`. Dialect capability checks still apply.
 - Validation is synchronous and runs on columns. Stratom rejects unknown write

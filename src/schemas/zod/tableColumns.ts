@@ -6,7 +6,8 @@ import type { StorageFacts } from '@/storage'
 import { SchemaError } from '@/utils'
 import type { ColumnOptions, Field } from '@/zod'
 
-const metadata = z.registry<ColumnMetadata>()
+// Zod merges registry entries on clones. Keep the latest annotation together.
+const metadata = z.registry<{ options: ColumnMetadata }>()
 
 /** Attach storage options to a fresh schema without affecting other uses of the field. */
 function withColumnMetadata<S extends Field>(field: S, options: ColumnOptions): S {
@@ -24,7 +25,7 @@ function withColumnMetadata<S extends Field>(field: S, options: ColumnOptions): 
     )
       throw new SchemaError({ message: 'unsupported Zod column option ' + key })
   const copy = field.clone() as S
-  metadata.add(copy, { kind: 'column', ...options })
+  metadata.add(copy, { options: { kind: 'column', ...options } })
   return copy
 }
 
@@ -54,6 +55,23 @@ function stringConstraints(field: z.ZodString): StorageFacts['stringConstraints'
   }
 }
 
+function numberConstraints(field: z.ZodNumber): StorageFacts['numberConstraints'] {
+  if (
+    !['safeint', 'int32', 'uint32'].includes(field.format ?? '') ||
+    (field instanceof z.ZodNumberFormat && field._zod.def.when) ||
+    field.def.checks?.some((check) => check._zod.def.when)
+  )
+    return {}
+
+  const { minValue, maxValue } = field
+  return {
+    isInteger: true,
+    isSafeInteger: true,
+    ...(minValue !== null && Number.isFinite(minValue) ? { minValue } : {}),
+    ...(maxValue !== null && Number.isFinite(maxValue) ? { maxValue } : {}),
+  }
+}
+
 function isWrapper(schema: z.core.SomeType) {
   return (
     schema instanceof z.ZodOptional ||
@@ -67,7 +85,7 @@ function isWrapper(schema: z.core.SomeType) {
 function columnMetadata(schema: z.core.SomeType): ColumnMetadata | undefined {
   if (!(schema instanceof z.ZodType)) return undefined
 
-  const own = metadata.get(schema)
+  const own = metadata.get(schema)?.options
 
   if (own) return own
   if (isWrapper(schema)) return columnMetadata(schema.unwrap())
@@ -145,11 +163,6 @@ function storageFacts(field: Field, name: string): StorageFacts {
   const { schema, nullable, bypassesChecks } = storageOutput(field, name)
   const mode = inputMode(field, name)
   const optional = mode !== undefined
-  const integer =
-    schema instanceof z.ZodNumber &&
-    !bypassesChecks &&
-    ['safeint', 'int32', 'uint32'].includes(schema.format ?? '') &&
-    !schema.def.checks?.some((check) => check._zod.def.when)
 
   return {
     outputState: 'known',
@@ -163,7 +176,8 @@ function storageFacts(field: Field, name: string): StorageFacts {
     stringConstraints:
       schema instanceof z.ZodString && !bypassesChecks ? stringConstraints(schema) : {},
     stringFormats: [],
-    numberConstraints: integer ? { isInteger: true, isSafeInteger: true } : {},
+    numberConstraints:
+      schema instanceof z.ZodNumber && !bypassesChecks ? numberConstraints(schema) : {},
     bigintConstraints: {},
     jsonOutputCompatible: true,
     nullOnly: false,
