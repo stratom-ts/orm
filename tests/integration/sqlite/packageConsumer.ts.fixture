@@ -33,9 +33,21 @@ export const Tasks = zodTable(
   { primaryKey: 'id' },
 )
 
+export const Events = zodTable(
+  'events',
+  {
+    id: z.int64(),
+    state: z.enum(['draft', 'sent']),
+    at: z.date(),
+    day: z.iso.date(),
+    status: z.literal([100, 200]),
+  },
+  { primaryKey: 'id' },
+)
+
 const db = createDatabase({
   connector: nodeSqliteConnector({ name: ':memory:' }),
-  schemas: [Records, Accounts, Tasks],
+  schemas: [Records, Accounts, Tasks, Events],
   naming: { columns: snakeCase },
 })
 
@@ -64,3 +76,18 @@ db.update(Tasks).set({ label: 'changed' })
 db.update(Tasks).set({ length: 4 })
 // @ts-expect-error Predicates take the output of the transform.
 db.from(Tasks).where(Tasks.length, 'eq', 'text')
+
+db.insert(Events).values({ id: 1n, state: 'sent', at: new Date(), day: '2026-01-01', status: 100 })
+db.from(Events).where(Events.id, 'eq', 1n)
+const events = await db.from(Events).execute()
+expectTypeOf(events).toEqualTypeOf<{
+  id: bigint; state: 'draft' | 'sent'; at: Date; day: string; status: 100 | 200
+}[]>()
+// @ts-expect-error A bigint key cannot be compared to a number.
+db.from(Events).where(Events.id, 'eq', 1)
+// @ts-expect-error Date inputs must be Date objects.
+db.update(Events).set({ at: '2026-01-01' })
+// @ts-expect-error Only declared states can be written.
+db.update(Events).set({ state: 'other' })
+// @ts-expect-error A numeric choice stays finite.
+db.update(Events).set({ status: 300 })

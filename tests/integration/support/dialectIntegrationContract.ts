@@ -56,6 +56,8 @@ import {
 import type { AnyTable } from '@/types/tableHandle'
 import { column as zodColumn, defineTable as zodTable } from '@/zod'
 
+import { assertZodScalarStorage } from './zodScalars'
+
 const integrationCapabilityNames = [
   'lifecycle',
   'query',
@@ -2249,6 +2251,13 @@ function registerZodWriteIntegration(adapter: DialectIntegrationAdapter): void {
 }
 
 function registerZodIntegration(adapter: DialectIntegrationAdapter): void {
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration', 'convergence'],
+    'should preserve exact Zod scalar values and match equivalent Valibot storage',
+    () => assertZodScalarStorage(adapter),
+  )
+
   registerDialectIntegrationScenario(
     adapter,
     ['query', 'migration', 'convergence'],
