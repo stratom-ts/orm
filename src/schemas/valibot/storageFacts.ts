@@ -1,4 +1,5 @@
 import type { StorageFacts, StorageOutputKind } from '@/storage'
+import { mergeSameKindFacts, narrowFiniteValues } from '@/storage/scalarConstraints'
 import type { NumberConstraints, StringConstraints } from '@/types'
 import type { AnySchema } from '@/types/schema'
 
@@ -28,58 +29,6 @@ const STRING_FORMATS = [
   'iso_date_time_second',
   'iso_timestamp',
 ] as const
-
-/** Adds enclosing numeric constraints while retaining branch-specific facts. */
-function withNumberConstraints(
-  analysis: StorageFacts,
-  outer: NumberConstraints,
-): StorageFacts {
-  const numberConstraints = { ...analysis.numberConstraints }
-
-  if (outer.minValue !== undefined)
-    numberConstraints.minValue = Math.max(
-      numberConstraints.minValue ?? -Infinity,
-      outer.minValue,
-    )
-
-  if (outer.maxValue !== undefined)
-    numberConstraints.maxValue = Math.min(
-      numberConstraints.maxValue ?? Infinity,
-      outer.maxValue,
-    )
-
-  if (outer.isInteger) numberConstraints.isInteger = true
-  if (outer.isSafeInteger) numberConstraints.isSafeInteger = true
-
-  return {
-    ...analysis,
-    numberConstraints,
-  }
-}
-
-/** Adds enclosing bigint bounds while retaining tighter branch bounds. */
-function withBigintConstraints(
-  analysis: StorageFacts,
-  outer: StorageFacts['bigintConstraints'],
-): StorageFacts {
-  const bigintConstraints = { ...analysis.bigintConstraints }
-
-  if (
-    outer.minValue !== undefined &&
-    (bigintConstraints.minValue === undefined ||
-      outer.minValue > bigintConstraints.minValue)
-  )
-    bigintConstraints.minValue = outer.minValue
-
-  if (
-    outer.maxValue !== undefined &&
-    (bigintConstraints.maxValue === undefined ||
-      outer.maxValue < bigintConstraints.maxValue)
-  )
-    bigintConstraints.maxValue = outer.maxValue
-
-  return { ...analysis, bigintConstraints }
-}
 
 /** Checks whether a runtime value exposes the Valibot schema contract. */
 function isSchema(value: unknown): value is AnySchema {
@@ -376,77 +325,6 @@ function changesValue(schema: AnySchema): boolean {
       schema.type === 'intersect') &&
       (composite.options?.some(changesValue) ?? false))
   )
-}
-
-function mergeSameKindFacts(result: RecursiveAnalysis, facts: RecursiveAnalysis): void {
-  switch (result.outputKind) {
-    case 'string': {
-      const minLength = Math.max(
-        result.stringConstraints.minLength ?? 0,
-        facts.stringConstraints.minLength ?? 0,
-      )
-
-      const maxLength = Math.min(
-        result.stringConstraints.maxLength ?? Infinity,
-        facts.stringConstraints.maxLength ?? Infinity,
-      )
-
-      facts.stringConstraints = {
-        ...facts.stringConstraints,
-        ...(minLength > 0 ? { minLength } : {}),
-        ...(maxLength < Infinity ? { maxLength } : {}),
-      }
-      facts.stringFormats = [
-        ...new Set([...result.stringFormats, ...facts.stringFormats]),
-      ]
-      break
-    }
-    case 'number':
-      facts.numberConstraints = withNumberConstraints(
-        facts,
-        result.numberConstraints,
-      ).numberConstraints
-      break
-    case 'bigint':
-      facts.bigintConstraints = withBigintConstraints(
-        facts,
-        result.bigintConstraints,
-      ).bigintConstraints
-      break
-    case 'boolean':
-    case 'date':
-    case 'json':
-    case undefined:
-      break
-  }
-}
-
-function narrowFiniteValues(
-  values: readonly unknown[] | undefined,
-  analysis: RecursiveAnalysis,
-): readonly unknown[] | undefined {
-  if (!values) return undefined
-
-  const { minValue, maxValue, isInteger, isSafeInteger } = analysis.numberConstraints
-  const bigint = analysis.bigintConstraints
-
-  return values.filter((value) => {
-    if (analysis.outputKind === 'number' && typeof value === 'number')
-      return (
-        (minValue === undefined || value >= minValue) &&
-        (maxValue === undefined || value <= maxValue) &&
-        (!isInteger || Number.isInteger(value)) &&
-        (!isSafeInteger || Number.isSafeInteger(value))
-      )
-
-    if (analysis.outputKind === 'bigint' && typeof value === 'bigint')
-      return (
-        (bigint.minValue === undefined || value >= bigint.minValue) &&
-        (bigint.maxValue === undefined || value <= bigint.maxValue)
-      )
-
-    return true
-  })
 }
 
 function hasValidFiniteOutput(analysis: RecursiveAnalysis): boolean {

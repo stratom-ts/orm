@@ -16,6 +16,11 @@ import type {
 
 type Field =
   | z.ZodString
+  | z.ZodStringFormat
+  | z.ZodBigInt
+  | z.ZodDate
+  | z.ZodLiteral
+  | z.ZodEnum
   | z.ZodBoolean
   | z.ZodNumber
   | z.ZodOptional
@@ -29,6 +34,8 @@ type ColumnOptions = Pick<
   | 'name'
   | 'unique'
   | 'physicalType'
+  | 'mapParam'
+  | 'mapResult'
   | 'comment'
   | 'databaseDefault'
   | 'generation'
@@ -62,8 +69,16 @@ function column<S extends Field, const O extends ColumnOptions>(
 
 type Shape = Record<string, Field>
 
+type KeyKind<T> = [T] extends [string]
+  ? true
+  : [T] extends [number]
+    ? true
+    : [T] extends [bigint]
+      ? true
+      : false
+
 type PrimaryKey<S extends Shape> = {
-  [K in keyof S]: Exclude<z.output<S[K]>, undefined> extends string | number ? K : never
+  [K in keyof S]: KeyKind<Exclude<z.output<S[K]>, undefined>> extends true ? K : never
 }[keyof S] &
   string
 
