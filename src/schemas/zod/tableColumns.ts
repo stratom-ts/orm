@@ -6,15 +6,26 @@ import type { StorageFacts } from '@/storage'
 import { SchemaError } from '@/utils'
 import type { ColumnOptions, Field } from '@/zod'
 
-const metadata = z.registry<ColumnMetadata>()
+// Zod merges registry entries on clones. Keep the latest annotation together.
+const metadata = z.registry<{ options: ColumnMetadata }>()
 
 /** Attach storage options to a fresh schema without affecting other uses of the field. */
 function withColumnMetadata<S extends Field>(field: S, options: ColumnOptions): S {
   for (const key of Object.keys(options))
-    if (!['name', 'unique', 'physicalType', 'comment'].includes(key))
+    if (
+      ![
+        'name',
+        'unique',
+        'physicalType',
+        'comment',
+        'databaseDefault',
+        'generation',
+        'readonly',
+      ].includes(key)
+    )
       throw new SchemaError({ message: 'unsupported Zod column option ' + key })
   const copy = field.clone() as S
-  metadata.add(copy, { kind: 'column', ...options })
+  metadata.add(copy, { options: { kind: 'column', ...options } })
   return copy
 }
 
@@ -27,9 +38,8 @@ function stringConstraints(field: z.ZodString): StorageFacts['stringConstraints'
     const { check: kind, when } = check._zod.def
 
     if (
-      kind === 'overwrite' ||
-      (['min_length', 'max_length', 'length_equals'].includes(kind) &&
-        when !== lengthGuard)
+      ['min_length', 'max_length', 'length_equals'].includes(kind) &&
+      when !== lengthGuard
     )
       return {}
   }
@@ -45,30 +55,129 @@ function stringConstraints(field: z.ZodString): StorageFacts['stringConstraints'
   }
 }
 
-function storageFacts(field: Field, name: string): StorageFacts {
+function numberConstraints(field: z.ZodNumber): StorageFacts['numberConstraints'] {
+  if (
+    !['safeint', 'int32', 'uint32'].includes(field.format ?? '') ||
+    (field instanceof z.ZodNumberFormat && field._zod.def.when) ||
+    field.def.checks?.some((check) => check._zod.def.when)
+  )
+    return {}
+
+  const { minValue, maxValue } = field
+  return {
+    isInteger: true,
+    isSafeInteger: true,
+    ...(minValue !== null && Number.isFinite(minValue) ? { minValue } : {}),
+    ...(maxValue !== null && Number.isFinite(maxValue) ? { maxValue } : {}),
+  }
+}
+
+function isWrapper(schema: z.core.SomeType) {
+  return (
+    schema instanceof z.ZodOptional ||
+    schema instanceof z.ZodNullable ||
+    schema instanceof z.ZodDefault ||
+    schema instanceof z.ZodPrefault
+  )
+}
+
+// Metadata follows the authored column through wrappers and transformations.
+function columnMetadata(schema: z.core.SomeType): ColumnMetadata | undefined {
+  if (!(schema instanceof z.ZodType)) return undefined
+
+  const own = metadata.get(schema)?.options
+
+  if (own) return own
+  if (isWrapper(schema)) return columnMetadata(schema.unwrap())
+
+  if (schema instanceof z.ZodPipe)
+    return columnMetadata(schema.in) ?? columnMetadata(schema.out)
+
+  return undefined
+}
+
+// Reading Zod's optin flag can invoke a lazy input schema's factory.
+function inputMode(
+  schema: z.core.SomeType,
+  name: string,
+): 'optional' | 'defaulted' | undefined {
+  if (schema instanceof z.ZodPipe) return inputMode(schema.in, name)
+
+  if (isWrapper(schema)) {
+    const inner = inputMode(schema.unwrap(), name)
+
+    if (schema instanceof z.ZodDefault || schema instanceof z.ZodPrefault)
+      return 'defaulted'
+
+    return inner ?? (schema instanceof z.ZodOptional ? 'optional' : undefined)
+  }
+
+  if (schema instanceof z.ZodLazy)
+    throw new SchemaError({ message: `unsupported lazy Zod input for column "${name}"` })
+
+  return undefined
+}
+
+/** Only the output side determines storage. Defaults bypass their inner checks. */
+function storageOutput(field: Field, name: string) {
   if (name === '__proto__')
     throw new SchemaError({ message: 'unsupported Zod column name "__proto__"' })
 
+  let schema: z.core.SomeType = field
+  let nullable = false
+  let bypassesChecks = false
+  while (true) {
+    // An overwrite attached to an outer wrapper can also invalidate inner bounds.
+    if (
+      schema instanceof z.ZodType &&
+      schema.def.checks?.some((check) => check._zod.def.check === 'overwrite')
+    )
+      bypassesChecks = true
+
+    if (schema instanceof z.ZodPipe) {
+      schema = schema.out
+    } else if (isWrapper(schema)) {
+      nullable ||= schema instanceof z.ZodNullable
+      bypassesChecks ||= schema instanceof z.ZodDefault
+      schema = schema.unwrap()
+    } else break
+  }
+
   if (
-    !(field instanceof z.ZodString || field instanceof z.ZodBoolean) ||
-    field.def.coerce
+    !(
+      schema instanceof z.ZodString ||
+      schema instanceof z.ZodBoolean ||
+      schema instanceof z.ZodNumber
+    ) ||
+    schema.def.coerce
   ) {
     throw new SchemaError({
-      message: `unsupported Zod column "${name}", expected a required non-coercing string or boolean`,
+      message: `unsupported Zod column "${name}", expected a non-coercing string, boolean or number output`,
     })
   }
 
+  return { schema, nullable, bypassesChecks }
+}
+
+function storageFacts(field: Field, name: string): StorageFacts {
+  const { schema, nullable, bypassesChecks } = storageOutput(field, name)
+  const mode = inputMode(field, name)
+  const optional = mode !== undefined
+
   return {
     outputState: 'known',
-    outputKind: field.type,
-    nullable: false,
-    allowsUndefined: false,
-    outputMayBeUndefined: false,
-    omitOnInsert: false,
-    schemaDefault: { kind: 'absent' },
-    stringConstraints: field.type === 'string' ? stringConstraints(field) : {},
+    outputKind: schema.type,
+    nullable,
+    allowsUndefined: optional,
+    outputMayBeUndefined: field._zod.optout === 'optional',
+    omitOnInsert: optional,
+    // Reading def.defaultValue would invoke a user factory.
+    schemaDefault: mode === 'defaulted' ? { kind: 'factory' } : { kind: 'absent' },
+    stringConstraints:
+      schema instanceof z.ZodString && !bypassesChecks ? stringConstraints(schema) : {},
     stringFormats: [],
-    numberConstraints: {},
+    numberConstraints:
+      schema instanceof z.ZodNumber && !bypassesChecks ? numberConstraints(schema) : {},
     bigintConstraints: {},
     jsonOutputCompatible: true,
     nullOnly: false,
@@ -81,7 +190,7 @@ function zodTableColumns(shape: Record<string, Field>, primaryKey: string): Tabl
       name,
       {
         facts: storageFacts(field, name),
-        metadata: metadata.get(field),
+        metadata: columnMetadata(field),
         reference: undefined,
       },
     ]),
@@ -89,10 +198,11 @@ function zodTableColumns(shape: Record<string, Field>, primaryKey: string): Tabl
 
   if (
     typeof primaryKey !== 'string' ||
-    fields.get(primaryKey)?.facts.outputKind !== 'string'
+    (fields.get(primaryKey)?.facts.outputKind !== 'string' &&
+      fields.get(primaryKey)?.facts.outputKind !== 'number')
   )
     throw new SchemaError({
-      message: 'Zod primaryKey must name a declared string column',
+      message: 'Zod primaryKey must name a declared string or number column',
     })
 
   return fields

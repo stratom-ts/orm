@@ -1,6 +1,6 @@
 # Zod 4 tables
 
-Use `@stratom/orm/zod` to define tables with required strings and booleans for
+Use `@stratom/orm/zod` to define tables with strings, numbers and booleans for
 PostgreSQL or SQLite. This entry is browser-safe. Keep connectors and the root
 client on the server. Zod is an optional peer with supported range `^4.6.7`.
 Valibot users can continue using the root and schema entries without installing Zod.
@@ -55,21 +55,66 @@ try {
 - Let `createDatabase` infer the registered tables. For explicit annotations,
   use `Db<typeof schemas>` or `CreateDatabaseConfig<typeof schemas>` with
   `const schemas = [Users] as const`. Both defaults preserve Valibot typing.
-- Choose one required string key. Primary keys and indexes use application
-  property names. Apply `column(field, options)` last to attach a physical
-  `name`, `unique`, `comment` or dialect-specific `physicalType` to that use of
-  a field. Proven positive string lengths contribute to storage inference.
-  Other string checks run during validation without changing the inferred
-  storage family.
-- Validation runs on columns. Synchronous field checks and string operations
-  such as `.trim()` apply on writes. Updates validate only supplied fields.
-  Stratom rejects unknown write keys even when Zod would strip them.
-  Object refinements, strict or loose object policies and catchalls are
-  rejected because a partial update cannot validate an entire row.
-- This initial subset excludes coercion, optional and nullable wrappers,
-  defaults, generated columns, general transforms and pipes, async checks,
-  references, and other field families. The property `__proto__` is reserved.
+- Choose one non-null string or number key. Primary keys and indexes use
+  application property names. Attach options with `column(field, options)`
+  before or after a wrapper. A second `column()` call replaces all options
+  on the returned field. Options include the physical `name`, `unique`,
+  `comment`, dialect-specific `physicalType`, `databaseDefault`, `generation`
+  and `readonly`. Dialect capability checks still apply.
+- Validation is synchronous and runs on columns. Stratom rejects unknown write
+  keys even when Zod would strip them. Object refinements, strict or loose
+  object policies and catchalls are rejected because a partial update cannot
+  validate an entire row. The property `__proto__` is reserved.
+- Use a string, boolean or number as the final output schema. An integer
+  schema such as `z.int()` can supply an identity column. Stratom uses length
+  and integer checks only when the output still obeys them. Async checks,
+  lazy input schemas, coercing output schemas, references and composite storage are unsupported.
 - A failed Zod parse produces a `ValidationError` with the table, operation,
   and paths in `issues`. Narrow `error.cause` with `instanceof z.ZodError`
   to inspect native issues. ORM key checks can fail before parsing and have
   no native cause. Unexpected exceptions from application checks propagate.
+
+## Defaults and partial updates
+
+| Field                        | Omitted on insert                         | Explicit `undefined`         | SQL NULL |
+| ---------------------------- | ----------------------------------------- | ---------------------------- | -------- |
+| `z.string()`                 | Rejected                                  | Rejected                     | No       |
+| `z.string().nullable()`      | Rejected                                  | Rejected                     | Yes      |
+| `z.string().nullish()`       | Omitted                                   | Omitted                      | Yes      |
+| `z.string().optional()`      | Requires a database default or generation | Omitted                      | No       |
+| `z.string().default('new')`  | Supplies the output directly              | Supplies the output directly | No       |
+| `z.string().prefault('new')` | Parses the fallback input                 | Parses the fallback input    | No       |
+
+A database default or by-default identity also permits omission. Stratom leaves
+missing SQL values out of the insert. A single entirely omitted row uses
+`DEFAULT VALUES`. Explicit `null` is a value and must be accepted by the field.
+
+```ts
+const Tasks = defineTable(
+  'tasks',
+  {
+    id: column(z.int(), { generation: { kind: 'identity', mode: 'byDefault' } }),
+    key: column(z.string(), { readonly: true }),
+    note: z.string().nullable(),
+    count: z
+      .string()
+      .transform((value) => Number(value) + 1)
+      .pipe(z.int())
+      .prefault('0'),
+    enabled: column(z.boolean(), { databaseDefault: { kind: 'literal', value: true } }),
+  },
+  { primaryKey: 'id' },
+)
+```
+
+For `count`, insert and update values are strings. A supplied `'3'` stores `4`.
+Predicates, reads and returning projections use numbers. The final `.pipe(z.int())`
+declares the stored output. Stratom never calls a transform or default factory
+to infer its type. A transform without a known output schema is rejected.
+
+Updates parse only supplied literal fields. Omitted fields and structured
+assignments such as `add(Tasks.count, 1)` skip application defaults and
+transforms. An explicit `undefined` applies a native default or prefault if
+present. Remaining undefined fields are dropped. Empty patches fail validation.
+Readonly columns can be inserted, and by-default identities can be supplied.
+Always-generated identities and computed fields cannot be written.

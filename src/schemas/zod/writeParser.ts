@@ -1,5 +1,6 @@
 ﻿import { z } from 'zod'
 
+import type { TableColumns } from '@/schemas/tableColumns'
 import type { WriteParser } from '@/schemas/writeParser'
 import type { ValidationError } from '@/utils'
 import type { Field } from '@/zod'
@@ -30,18 +31,54 @@ function validationIssue(issue: z.core.$ZodIssue, input: Record<string, unknown>
   }
 }
 
-function zodWriteParser(shape: Record<string, Field>): WriteParser {
-  return ({ columns, input }) => {
-    const fields = Object.fromEntries(
-      Array.from(columns, ([name, requirement]) => {
-        const field = shape[name]
-        return [name, requirement === 'optional' ? field.optional() : field]
-      }),
+function zodWriteParser(shape: Record<string, Field>, table: TableColumns): WriteParser {
+  // A prefault or transform can still produce undefined. Only SQL can supply
+  // such a missing value, and only when the column has a database source.
+  const requiredOutputs = [...table]
+    .filter(
+      ([, { facts, metadata }]) =>
+        !facts.nullable && !metadata?.databaseDefault && !metadata?.generation,
     )
+    .map(([name]) => name)
 
-    const result = z.object(fields).safeParse(input)
+  return ({ columns, input, operation }) => {
+    const fields: Record<string, Field> = {}
+    for (const [name, requirement] of columns) {
+      // Even an optional wrapper around a Zod default can run its factory.
+      if (operation === 'update' && !Object.hasOwn(input, name)) continue
 
-    if (result.success) return { success: true, output: result.data }
+      const field = shape[name]
+      fields[name] =
+        requirement === 'optional' && !table.get(name)?.facts.omitOnInsert
+          ? field.optional()
+          : field
+    }
+
+    const schema = z.object(fields)
+    const result =
+      operation === 'insert'
+        ? schema
+            .superRefine((row, ctx) => {
+              for (const name of requiredOutputs) {
+                if (row[name] === undefined)
+                  ctx.addIssue({
+                    code: 'custom',
+                    path: [name],
+                    message: 'expected a defined value for a NOT NULL column',
+                  })
+              }
+            })
+            .safeParse(input)
+        : schema.safeParse(input)
+
+    if (result.success) {
+      // An absent value leaves the database in charge of its default.
+      const output = Object.fromEntries(
+        Object.entries(result.data).filter(([, value]) => value !== undefined),
+      )
+
+      return { success: true, output }
+    }
 
     const [first, ...rest] = result.error.issues.map((issue) =>
       validationIssue(issue, input),

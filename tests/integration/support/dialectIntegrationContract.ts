@@ -40,6 +40,7 @@ import type { Db, InferInsert, InferSelect, InferUpdate } from '@/index'
 import {
   DriverError,
   ValidationError,
+  add,
   alias,
   column,
   defineTable,
@@ -2087,6 +2088,166 @@ const ValibotUsers = defineTable(
   { primaryKey: 'id', indexes: [{ columns: ['displayName'], unique: true }] },
 )
 
+function zodWriteTable() {
+  const calls = { defaults: 0, transforms: 0 }
+  const Rows = zodTable(
+    'zod_writes',
+    {
+      id: zodColumn(z.int(), { generation: { kind: 'identity', mode: 'byDefault' } }),
+      key: zodColumn(z.string(), { readonly: true }),
+      note: z.string().nullable(),
+      extra: z.string().nullish(),
+      enabled: zodColumn(z.boolean(), {
+        databaseDefault: { kind: 'literal', value: true },
+      }).optional(),
+      count: zodColumn(
+        z
+          .string()
+          .refine((value) => value !== 'bad', { path: ['detail', 1] })
+          .transform((value) => {
+            calls.transforms++
+            return Number(value) + 1
+          })
+          .pipe(z.int())
+          .prefault(() => {
+            calls.defaults++
+            return '5'
+          }),
+        { name: 'stored_count' },
+      ),
+    },
+    { primaryKey: 'id' },
+  )
+
+  return { Rows, calls }
+}
+
+async function assertZodUpdates(
+  db: Db<readonly [ReturnType<typeof zodWriteTable>['Rows']]>,
+  { Rows, calls }: ReturnType<typeof zodWriteTable>,
+  id: number,
+) {
+  await db.update(Rows).set({ note: 'changed' }).where({ id }).execute()
+
+  await db
+    .update(Rows)
+    .set({ count: add(Rows.count, 1) })
+    .where({ id })
+    .execute()
+
+  const r = alias(Rows, 'r')
+  await expect(
+    db.from(r).where(r.count, 'eq', 7).select([r.count, r.note]).execute(),
+  ).resolves.toEqual([{ count: 7, note: 'changed' }])
+
+  expect(calls).toEqual({ defaults: 1, transforms: 1 })
+  expect(() => db.update(Rows).set({ count: 'bad' })).toThrow(/count.detail.1/)
+  const result = await db
+    .update(Rows)
+    .set({ count: '12', enabled: false })
+    .where({ id })
+    .returning([Rows.count, Rows.enabled])
+    .execute()
+
+  expectTypeOf(result).toEqualTypeOf<{ count: number; enabled: boolean }[]>()
+  expect(result).toEqual([{ count: 13, enabled: false }])
+  expect(calls).toEqual({ defaults: 1, transforms: 2 })
+  await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
+}
+
+function registerDefaultValuesIntegration(adapter: DialectIntegrationAdapter): void {
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration', 'convergence'],
+    'should use DEFAULT VALUES for one empty insert row with either provider',
+    async () => {
+      const Fields = zodTable(
+        'default_zod',
+        {
+          id: zodColumn(z.int(), { generation: { kind: 'identity', mode: 'byDefault' } }),
+          enabled: zodColumn(z.boolean(), {
+            databaseDefault: { kind: 'literal', value: true },
+          }),
+        },
+        { primaryKey: 'id' },
+      )
+
+      const Equivalent = defineTable(
+        'default_valibot',
+        {
+          id: pipe(
+            number(),
+            integer(),
+            column({ generation: { kind: 'identity', mode: 'byDefault' } }),
+          ),
+          enabled: pipe(
+            boolean(),
+            column({ databaseDefault: { kind: 'literal', value: true } }),
+          ),
+        },
+        { primaryKey: 'id' },
+      )
+
+      await adapter.withDatabase([Fields, Equivalent], async ({ db }) => {
+        await db.migrate().execute()
+
+        for (const Target of [Fields, Equivalent]) {
+          await expect(
+            db.insert(Target).values({}).returningAll().execute(),
+          ).resolves.toEqual([{ id: 1, enabled: true }])
+
+          expect(() => db.insert(Target).values([{}, {}]).compile()).toThrow(
+            /requires at least one column/,
+          )
+        }
+
+        await expect(
+          db.insert(Fields).values({ enabled: undefined }).returningAll().execute(),
+        ).resolves.toEqual([{ id: 2, enabled: true }])
+
+        await expect(db.migrate().plan()).resolves.toEqual({ steps: [] })
+      })
+    },
+  )
+}
+
+function registerZodWriteIntegration(adapter: DialectIntegrationAdapter): void {
+  registerDefaultValuesIntegration(adapter)
+
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration', 'convergence'],
+    'should apply Zod defaults and transforms once on literal writes only',
+    async () => {
+      const fixture = zodWriteTable()
+      const { Rows, calls } = fixture
+      await adapter.withDatabase([Rows], async ({ db, readColumnTypes }) => {
+        await db.migrate().execute()
+        expect(await readColumnTypes('zod_writes')).toHaveProperty('stored_count')
+        expect(calls).toEqual({ defaults: 0, transforms: 0 })
+        const [first] = await db
+          .insert(Rows)
+          .values({ key: 'a', note: null })
+          .returningAll()
+          .execute()
+
+        expect(first).toEqual({
+          id: 1,
+          key: 'a',
+          note: null,
+          extra: null,
+          enabled: true,
+          count: 6,
+        })
+
+        expect(calls).toEqual({ defaults: 1, transforms: 1 })
+
+        await assertZodUpdates(db, fixture, first.id)
+      })
+    },
+  )
+}
+
 function registerZodIntegration(adapter: DialectIntegrationAdapter): void {
   registerDialectIntegrationScenario(
     adapter,
@@ -2142,6 +2303,7 @@ function registerDialectIntegrationScenarios(adapter: DialectIntegrationAdapter)
     registerLifecycleIntegration(adapter)
     registerCrudIntegration(adapter)
     registerZodIntegration(adapter)
+    registerZodWriteIntegration(adapter)
     registerTemporalIntegration(adapter)
     registerCompositeIntegrations(adapter)
     registerWriteCountIntegration(adapter)
