@@ -6,13 +6,16 @@ import type { QueryRow, SelectQuery, projectionShape } from './subquery'
 
 type Known<T> = 0 extends 1 & T ? false : unknown extends T ? false : true
 
+// Compare the fields of object intersections in the same form as flat objects.
+type ResultShape<T> = T extends Record<string, unknown> ? Prettify<T> : T
+
 type CompatibleRows<L, R> =
   Equal<keyof L, keyof R> extends true
     ? false extends {
         [K in keyof L]: K extends keyof R
           ? Known<Exclude<L[K], null>> extends true
             ? Known<Exclude<R[K], null>> extends true
-              ? Equal<Exclude<L[K], null>, Exclude<R[K], null>>
+              ? Equal<ResultShape<Exclude<L[K], null>>, ResultShape<Exclude<R[K], null>>>
               : false
             : false
           : false
@@ -56,8 +59,10 @@ type Compatible<L, P extends readonly unknown[], Q> =
       : unknown
     : never
 
+// Compatible rows already agree on non-null output. Keeping one representation
+// avoids unions of equivalent object types that fail the next comparison.
 type Combined<L, R> = Prettify<{
-  [K in keyof L]: L[K] | (K extends keyof R ? R[K] : never)
+  [K in keyof L]: L[K] | (K extends keyof R ? Extract<R[K], null> : never)
 }>
 
 /** Fluent set operations capture each complete operand without changing it. */

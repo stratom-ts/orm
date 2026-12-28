@@ -5,6 +5,7 @@ import { tableColumns } from '@/defineTable'
 import { postgresDialect, sqliteDialect } from '@/dialects'
 import type { InferInsert, InferSelect, InferUpdate } from '@/index'
 import { QueryError, SchemaError, ValidationError } from '@/index'
+import { createTableBuilder } from '@/query'
 import { createValueMapper } from '@/query/mapping'
 import { validateInsertRow, validateUpdatePatch } from '@/query/validate'
 import type { Field } from '@/zod'
@@ -240,8 +241,9 @@ it('should stop recursive or unbounded shape analysis without reading getters', 
   expect(factsOf(z.array(graph)).jsonOutputCompatible).toBe(false)
 })
 
-it('should reject non-finite parsed JSON numbers in built-in mapping', () => {
+it('should reject JSON numbers that change during built-in mapping', () => {
   for (const [field, value] of [
+    [z.object({ value: z.number() }), { value: -0 }],
     [z.object({ value: z.number().overwrite(() => NaN) }), { value: 1 }],
     [z.array(z.number().default(Infinity)), [undefined]],
   ] as const) {
@@ -254,6 +256,96 @@ it('should reject non-finite parsed JSON numbers in built-in mapping', () => {
   }
 })
 
+it('should preserve omitted properties and reject present undefined or hidden data', () => {
+  const child = z.object({ child: z.string().optional() })
+  const Plain = rows(child)
+  const Hidden = rows(
+    child.overwrite((value) => Object.defineProperty(value, 'secret', { value: 1 })),
+  )
+
+  const omitted = validateInsertRow(Plain, { id: 'a', field: {} })
+  const explicit = validateInsertRow(Plain, { id: 'b', field: { child: undefined } })
+  const hidden = validateInsertRow(Hidden, { id: 'c', field: {} })
+  expect(explicit.field).toHaveProperty('child', undefined)
+
+  for (const dialect of [postgresDialect, sqliteDialect]) {
+    const map = createValueMapper(dialect, {}, [Plain])
+    expect(() => map.mapParam(Plain, 'field', omitted.field)).not.toThrow()
+    expect(() => map.mapParam(Plain, 'field', explicit.field)).toThrow(QueryError)
+    const hiddenMap = createValueMapper(dialect, {}, [Hidden])
+    expect(() => hiddenMap.mapParam(Hidden, 'field', hidden.field)).toThrow(QueryError)
+  }
+})
+
+it('should require a value source when the first matching union option omits the column', () => {
+  const optional = z.string().optional()
+  const fallback = z.string().default('x')
+  const field = z.union([z.string(), optional, fallback])
+  expect(() => rows(field)).toThrow(SchemaError)
+  const supplied = rows(z.union([fallback, optional]))
+  expect(validateInsertRow(supplied, { id: 'x' })).toEqual({ id: 'x', field: 'x' })
+  const omitted = rows(
+    column(field, { databaseDefault: { kind: 'literal', value: 'y' } }),
+  )
+
+  expect(validateInsertRow(omitted, { id: 'x' })).toEqual({ id: 'x' })
+})
+
+it('should require explicit PostgreSQL text storage for mixed text and native UUID branches', () => {
+  const field = z.union([z.literal('550e8400-e29b-41d4-a716-446655440000'), z.uuid()])
+  expect(() => createValueMapper(postgresDialect, {}, [rows(field)])).toThrow(SchemaError)
+  const Table = rows(column(field, { physicalType: { postgresql: 'text' } }))
+  const map = createValueMapper(postgresDialect, {}, [Table])
+  expect(map.columnTypes(Table).field).toBe('text')
+  expect(sqliteDialect.schema.inferColumnType(factsOf(field))).toBe('TEXT')
+})
+
+it('should allow set operations over equivalent finite records, disjoint intersections and objects', () => {
+  const Flat = defineTable(
+    'flat',
+    { id: z.string(), data: z.object({ a: z.number(), b: z.number() }) },
+    { primaryKey: 'id' },
+  )
+
+  const Joint = defineTable(
+    'joint',
+    {
+      id: z.string(),
+      data: z.object({ b: z.number() }).and(z.object({ a: z.number() })),
+    },
+    { primaryKey: 'id' },
+  )
+
+  const Entries = defineTable(
+    'entries',
+    { id: z.string(), data: z.record(z.enum(['b', 'a']), z.number()).nullable() },
+    { primaryKey: 'id' },
+  )
+
+  for (const dialect of [postgresDialect, sqliteDialect]) {
+    const tables = [Flat, Joint, Entries]
+    const query = dialect.query.resolve(tables)
+    const mapper = createValueMapper(dialect, {}, tables, query)
+    const executor = {
+      execute: vi.fn<() => Promise<unknown[]>>(),
+      run: vi.fn<() => Promise<number>>(),
+    }
+
+    const options = { dialect, query, mapper, executor }
+    const flat = createTableBuilder({ handle: Flat, ...options })
+    const joint = createTableBuilder({ handle: Joint, ...options })
+    const entries = createTableBuilder({ handle: Entries, ...options })
+    const chain = flat.unionAll(joint).unionAll(entries)
+    const nullableFirst = flat.unionAll(entries).unionAll(joint)
+    expect(() => chain.compile()).not.toThrow()
+
+    type Data = { a: number; b: number }
+    type Rows = Promise<{ id: string; data: Data | null }[]>
+    expectTypeOf<ReturnType<typeof chain.execute>>().toEqualTypeOf<Rows>()
+    expectTypeOf<ReturnType<typeof nullableFirst.execute>>().toEqualTypeOf<Rows>()
+  }
+})
+
 it('should keep distinct record and literal output contracts', () => {
   const keys = z.enum(['a', 'b'])
   const choice = z.literal<readonly number[]>([1, 2])
@@ -261,6 +353,24 @@ it('should keep distinct record and literal output contracts', () => {
   expect(factsOf(z.record(keys, z.string())).jsonOutputFingerprint).not.toBe(
     factsOf(z.partialRecord(keys, z.string())).jsonOutputFingerprint,
   )
+
+  const flat = z.object({ a: z.string() })
+  expect(factsOf(z.record(z.literal('a'), z.string())).jsonOutputFingerprint).toBe(
+    factsOf(flat).jsonOutputFingerprint,
+  )
+
+  for (const different of [
+    z.record(z.string().pipe(z.literal('a')), z.string()),
+    z.record(
+      z.literal('a').overwrite(() => 'a'),
+      z.string(),
+    ),
+    z.intersection(flat, flat),
+    z.intersection(flat, z.object({}).catchall(z.string())),
+  ])
+    expect(factsOf(different).jsonOutputFingerprint).not.toBe(
+      factsOf(flat).jsonOutputFingerprint,
+    )
 
   const record = z.object({ x: choice })
   for (const changed of [
@@ -278,6 +388,13 @@ it('should bound the cross-product of piped alternatives', () => {
   let field: z.ZodType<number, number> = options
   for (let i = 0; i < 18; i++) field = field.pipe(options)
   expect(() => rows(field.pipe(z.number()))).toThrow(SchemaError)
+})
+
+it('should bound expansion of nested exhaustive record keys', () => {
+  let field: z.ZodType = z.string()
+  const keys = z.enum(['a', 'b'])
+  for (let i = 0; i < 20; i++) field = z.record(keys, field)
+  expect(factsOf(z.array(field)).jsonOutputCompatible).toBe(false)
 })
 
 it('should reject non-JSON values introduced by a default or overwrite before encoding', () => {

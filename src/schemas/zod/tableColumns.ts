@@ -84,11 +84,11 @@ function inputMode(
   if (schema instanceof z.ZodUnion || schema instanceof z.ZodIntersection) {
     const modes = members(schema).map((child) => inputMode(child, name))
 
-    if (schema instanceof z.ZodIntersection && modes.includes(undefined)) return undefined
+    // A successful optional branch hides all later defaults in a union.
+    if (schema instanceof z.ZodUnion) return modes.find((mode) => mode !== undefined)
+    if (modes.includes(undefined)) return undefined
 
-    return modes.includes('defaulted')
-      ? 'defaulted'
-      : modes.find((mode) => mode !== undefined)
+    return modes.includes('defaulted') ? 'defaulted' : 'optional'
   }
 
   if (schema instanceof z.ZodLazy)

@@ -149,20 +149,23 @@ const Documents = defineTable(
 ```
 
 - `info: null` stores SQL NULL. `info: { note: null }` stores a JSON object
-  containing a JSON null. Optional object properties can be omitted.
+  containing a JSON null. Omit optional object properties entirely. Built-in
+  JSON writes reject properties explicitly set to `undefined`.
   Array and tuple slots must have a JSON value, so use `.nullable()` for
   an empty position.
 - `source` accepts a string on writes. The final object schema establishes
   the stored output for reads and projections.
 - Unions need a common storage representation for every non-null alternative.
   For example, `z.union([z.int32(), z.int()])` uses PostgreSQL `bigint`.
+  If one branch infers a native format such as `uuid` and another infers
+  `text`, choose `physicalType: { postgresql: 'text' }` to preserve both strings.
   Intersections combine constraints from both branches. A union of an object
   and an array can use JSON, while a union of a string and an object needs
   an explicit conversion.
 - Nested Dates, bigints, unknown values, unrestricted extra keys and transforms
   without a known output need an explicit physical type and mappings in both
-  directions. Built-in JSON writes also reject non-finite numbers and values
-  such as Dates introduced by defaults or overwrites. Stratom does not infer
+  directions. Built-in JSON writes also reject negative zero, non-finite numbers,
+  hidden properties and Dates introduced by defaults or overwrites. Stratom does not infer
   recursive, getter-backed or excessively large output shapes.
 - Supply JSON database defaults as serialized JSON of the correct shape.
   For PostgreSQL, use the spelling returned by `jsonb` for non-empty defaults,
@@ -201,6 +204,8 @@ custom mappings on participating columns.
 A database default or by-default identity also permits omission. Stratom leaves
 missing SQL values out of the insert. A single entirely omitted row uses
 `DEFAULT VALUES`. Explicit `null` is a value and must be accepted by the field.
+In a union, an optional branch can accept `undefined` before a later default
+runs. Put the default first if it should supply the value.
 
 ```ts
 const Tasks = defineTable(

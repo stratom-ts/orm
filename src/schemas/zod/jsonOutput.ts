@@ -4,6 +4,7 @@ import { canonical } from '@/storage/jsonFingerprint'
 
 type Schema = z.core.SomeType
 type Nested = (schema: Schema) => string[] | undefined
+type Fields = [string, unknown[]][]
 
 const NULL = JSON.stringify(['literal', null])
 const UNDEFINED = JSON.stringify(['undefined'])
@@ -13,7 +14,7 @@ function objectOutput(schema: z.ZodObject, nested: Nested) {
 
   if (!shape || Object.getOwnPropertySymbols(shape).length) return undefined
 
-  const fields = []
+  const fields: Fields = []
   for (const key of Object.keys(shape).sort()) {
     const child: unknown = Object.getOwnPropertyDescriptor(shape, key)?.value
 
@@ -32,6 +33,66 @@ function objectOutput(schema: z.ZodObject, nested: Nested) {
 
   const values = nested(rest)
   return values && [JSON.stringify(['object', fields, canonical(values)])]
+}
+
+/** Only exhaustive records with unchanged literal keys have a fixed object shape. */
+function recordOutput(schema: z.ZodRecord, nested: Nested) {
+  const keys = nested(schema.keyType)
+
+  if (!keys || keys.includes(UNDEFINED)) return undefined
+
+  const choices = canonical(keys)
+
+  if (
+    schema.def.partial ||
+    !(schema.keyType instanceof z.ZodLiteral || schema.keyType instanceof z.ZodEnum) ||
+    !choices.every((key) => Array.isArray(key) && key[0] === 'literal')
+  ) {
+    const values = nested(schema.valueType)
+    const tag = schema.def.partial ? 'partialRecord' : 'record'
+    return values && [JSON.stringify([tag, [choices, canonical(values)]])]
+  }
+
+  const names = [...schema.keyType._zod.values].map(String).sort()
+  const fields: Fields = []
+
+  // Charge each expanded property to the traversal budget, including nested records.
+  for (const name of names) {
+    if (name === '__proto__') continue
+
+    const values = nested(schema.valueType)
+
+    if (!values) return undefined
+
+    fields.push([name, canonical(values)])
+  }
+
+  return [JSON.stringify(['object', fields])]
+}
+
+function closedFields(outputs: string[]): Fields | undefined {
+  if (outputs.length !== 1) return undefined
+
+  // Only the two-part object encoding excludes a catchall.
+  const shape = JSON.parse(outputs[0]) as [string, Fields, unknown?]
+  return shape[0] === 'object' && shape.length === 2 ? shape[1] : undefined
+}
+
+function intersectionOutput(left: string[], right: string[]) {
+  const a = closedFields(left)
+  const b = closedFields(right)
+
+  if (a && b) {
+    const fields = [...a, ...b]
+    const names = new Set(fields.map(([name]) => name))
+
+    if (names.size === fields.length) {
+      fields.sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
+      return [JSON.stringify(['object', fields])]
+    }
+  }
+
+  return [JSON.stringify(['intersection', [canonical(left), canonical(right)]])]
 }
 
 function collectionOutput(schema: Schema, nested: Nested) {
@@ -56,18 +117,8 @@ function collectionOutput(schema: Schema, nested: Nested) {
     return rest ? [JSON.stringify(['tuple', items, rest])] : undefined
   }
 
-  if (schema instanceof z.ZodRecord && schema.def.mode !== 'loose') {
-    const key = slot(schema.keyType)
-    const value = nested(schema.valueType)
-
-    if (key && value)
-      return [
-        JSON.stringify([
-          schema.def.partial ? 'partialRecord' : 'record',
-          [key, canonical(value)],
-        ]),
-      ]
-  }
+  if (schema instanceof z.ZodRecord && schema.def.mode !== 'loose')
+    return recordOutput(schema, nested)
 
   return undefined
 }
@@ -137,7 +188,7 @@ function alternatives(
 
     if (!left || !right) return undefined
 
-    return [JSON.stringify(['intersection', [canonical(left), canonical(right)]])]
+    return intersectionOutput(left, right)
   }
 
   if (schema instanceof z.ZodObject) return objectOutput(schema, nested)
