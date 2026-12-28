@@ -15,6 +15,12 @@ import type {
 } from './index.js'
 
 type Field =
+  | z.ZodObject<z.core.$ZodLooseShape, z.core.$ZodObjectConfig>
+  | z.ZodArray
+  | z.ZodTuple
+  | z.ZodRecord
+  | z.ZodUnion
+  | z.ZodIntersection
   | z.ZodString
   | z.ZodStringFormat
   | z.ZodBigInt
@@ -84,8 +90,8 @@ type PrimaryKey<S extends Shape> = {
 
 type MetadataOf<S> = S extends { readonly [columnMetadata]: { options: infer M } }
   ? M
-  : S extends { unwrap(): infer I }
-    ? MetadataOf<I>
+  : S extends z.ZodOptional | z.ZodDefault | z.ZodPrefault | z.ZodNullable
+    ? MetadataOf<ReturnType<S['unwrap']>>
     : S extends { in: infer I; out: infer O }
       ? MetadataOf<I> extends undefined
         ? MetadataOf<O>
@@ -100,6 +106,22 @@ type ZodColumns<S extends Shape> = {
     optional: undefined extends z.input<S[K]> ? true : false
     metadata: MetadataOf<S[K]>
   }
+}
+
+function assertTableShape(schema: z.ZodObject) {
+  const raw = z.core.util.rawShape(schema.def)
+
+  if (
+    !raw ||
+    Reflect.ownKeys(raw).some(
+      (key) =>
+        typeof key !== 'string' ||
+        !('value' in Object.getOwnPropertyDescriptor(raw, key)!),
+    )
+  )
+    throw new SchemaError({
+      message: 'Zod tables require ordinary string fields without getters',
+    })
 }
 
 /** Define a table from native Zod fields. Validation runs on the columns of each write. */
@@ -131,6 +153,8 @@ function defineTable<
       message:
         'Zod tables require plain objects without object-level refinements or catchalls',
     })
+
+  assertTableShape(schema)
 
   const metadata = createTableMetadata({ name, ...options })
   const fields = zodTableColumns(schema.shape, options.primaryKey)

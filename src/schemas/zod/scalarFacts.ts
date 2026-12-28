@@ -108,7 +108,7 @@ function stringFormats(field: Text): StorageStringFormat[] {
   return [...formats]
 }
 
-type ScalarFacts = Omit<
+type OutputFacts = Omit<
   StorageFacts,
   'schemaDefault' | 'allowsUndefined' | 'outputMayBeUndefined' | 'omitOnInsert'
 >
@@ -143,7 +143,7 @@ function finiteFacts(
     nullable: values.includes(null),
     nullOnly,
     jsonOutputCompatible: values.every((value) => typeof value !== 'bigint'),
-  } satisfies Partial<ScalarFacts>
+  } satisfies Partial<OutputFacts>
 
   // Defaults and overwrites may return a different member of the scalar family.
   if (bypassesChecks) return family
@@ -154,14 +154,14 @@ function finiteFacts(
     ...(singleton
       ? { finiteEvidence: 'singleton', singletonValue: values[0], inputSingleton: true }
       : { finiteEvidence: 'choice', finiteSourceValues: finiteValues }),
-  } satisfies Partial<ScalarFacts>
+  } satisfies Partial<OutputFacts>
 }
 
 function scalarFacts(
   schema: z.core.SomeType,
   name: string,
   bypassesChecks: boolean,
-): ScalarFacts | undefined {
+): OutputFacts | undefined {
   const common = {
     stringConstraints: {},
     stringFormats: [],
@@ -189,7 +189,7 @@ function scalarFacts(
   )
     return undefined
 
-  const facts: ScalarFacts = {
+  const facts: OutputFacts = {
     ...common,
     outputKind: schema.type,
     outputState: 'known',
@@ -211,12 +211,31 @@ function scalarFacts(
 
 /** Combine consecutive validators only when both prove the same output family. */
 function retainScalarFacts(
-  previous: ScalarFacts | undefined,
-  current: ScalarFacts,
-): ScalarFacts {
+  previous: OutputFacts | undefined,
+  current: OutputFacts,
+): OutputFacts {
   if (!previous?.outputKind || previous.outputKind !== current.outputKind) return current
 
   mergeSameKindFacts(previous, current)
+
+  if (previous.composite) {
+    const { kind, branches } = previous.composite
+
+    const narrowed = branches
+      .filter((b) => !b.nullOnly)
+      .map((branch) => ({
+        ...branch,
+        ...retainScalarFacts(branch, { ...current }),
+      }))
+      .filter((branch) => !branch.finiteValues || branch.finiteValues.length > 0)
+
+    current.composite = { kind, branches: narrowed }
+
+    if (narrowed.every((b) => b.finiteValues))
+      current.finiteValues = narrowed.flatMap((b) => b.finiteValues!)
+
+    return current
+  }
 
   if (!previous.finiteValues && !current.finiteValues) return current
 
@@ -236,5 +255,5 @@ function retainScalarFacts(
   }
 }
 
-export type { ScalarFacts }
+export type { OutputFacts }
 export { scalarFacts, retainScalarFacts }

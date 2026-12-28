@@ -131,7 +131,7 @@ it('should reject unsupported fields and table options', () => {
   ).toThrow(SchemaError)
 
   for (const field of [
-    z.array(z.string()),
+    z.set(z.string()),
     z.coerce.boolean(),
     z.coerce.string(),
     z.string().transform((s) => s.length),

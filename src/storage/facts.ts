@@ -66,6 +66,8 @@ export interface StorageFacts {
   /** JSON shape used by database-default compatibility's existing base-schema policy. */
   defaultJsonShape?: 'object' | 'array'
   jsonOutputCompatible?: boolean
+  /** A parsed value may bypass declared constraints, so check JSON before encoding. */
+  checkJsonParameter?: boolean
   /** Canonical structural output proof for JSON set-operation compatibility. */
   jsonOutputFingerprint?: string
   nullOnly: boolean

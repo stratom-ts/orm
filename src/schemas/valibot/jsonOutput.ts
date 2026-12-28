@@ -1,3 +1,4 @@
+import { canonical } from '@/storage/jsonFingerprint'
 import type { AnySchema } from '@/types/schema'
 
 import { WRAPPER_TYPES } from './wrapperTypes'
@@ -20,11 +21,6 @@ type JsonSchema = AnySchema & {
 const NULL = JSON.stringify(['literal', null])
 const UNDEFINED = JSON.stringify(['undefined'])
 
-/** Sorts alternatives independently of schema and object declaration order. */
-function canonical(options: readonly string[]): string {
-  return JSON.stringify([...new Set(options)].sort())
-}
-
 /** Captures literal distinctions without conflating JSON values and type names. */
 function literal(value: unknown): string[] | undefined {
   if (
@@ -44,7 +40,7 @@ type NestedOutput = (schema: AnySchema) => string[] | undefined
 function members(
   schemas: readonly AnySchema[],
   nested: NestedOutput,
-): string[] | undefined {
+): unknown[][] | undefined {
   const outputs = schemas.map(nested)
   return outputs.every((output) => output !== undefined)
     ? outputs.map(canonical)
@@ -196,5 +192,5 @@ export function jsonOutputFingerprint(schema: AnySchema): string | undefined {
     (output) => output !== NULL && output !== UNDEFINED,
   )
 
-  return outputs?.length ? canonical(outputs) : undefined
+  return outputs?.length ? JSON.stringify(canonical(outputs)) : undefined
 }

@@ -1,6 +1,6 @@
 # Zod 4 tables
 
-Use `@stratom/orm/zod` to define tables with scalar columns for
+Use `@stratom/orm/zod` to define tables with scalar and JSON columns for
 PostgreSQL or SQLite. This entry is browser-safe. Keep connectors and the root
 client on the server. Zod is an optional peer with supported range `^4.6.7`.
 Valibot users can continue using the root and schema entries without installing Zod.
@@ -62,13 +62,13 @@ try {
   `comment`, dialect-specific `physicalType`, `mapParam`, `mapResult`,
   `databaseDefault`, `generation` and `readonly`. Dialect capability checks still apply.
 - Validation is synchronous and runs on columns. Stratom rejects unknown write
-  keys even when Zod would strip them. Object refinements, strict or loose
-  object policies and catchalls are rejected because a partial update cannot
-  validate an entire row. The property `__proto__` is reserved.
-- Use one of the supported scalar outputs below. An integer
+  keys even when Zod would strip them. On the table object, refinements,
+  strict or loose policies and catchalls are rejected because a partial update
+  cannot validate an entire row. The property `__proto__` is reserved.
+- Use a supported scalar or composite output below. An integer
   schema such as `z.int()` can supply an identity column. Stratom uses length
   and integer checks only when the output still obeys them. Async checks,
-  lazy input schemas, coercing output schemas, references and composite storage are unsupported.
+  lazy input schemas, coercing scalar columns and references are unsupported.
 - A failed Zod parse produces a `ValidationError` with the table, operation,
   and paths in `issues`. Narrow `error.cause` with `instanceof z.ZodError`
   to inspect native issues. ORM key checks can fail before parsing and have
@@ -118,7 +118,58 @@ physical type and convert values between the driver and JavaScript.
   new constraints. Conditional checks and custom format names alone cannot
   establish a native format.
 
-### Overrides
+## JSON and composite columns
+
+Stratom stores JSON-compatible objects, arrays, tuples and records in PostgreSQL
+`jsonb` or SQLite `JSON`. Validation runs on the entire value of a supplied
+column, so a nested object can have its own refinements, strict keys or a
+JSON-compatible catchall. A validation error includes the column, nested keys
+and array indices in its path.
+
+```ts
+const Documents = defineTable(
+  'documents',
+  {
+    id: z.string(),
+    labels: column(z.array(z.string()), {
+      databaseDefault: { kind: 'literal', value: '["seed"]' },
+    }),
+    event: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('created'), title: z.string() }),
+      z.object({ kind: z.literal('moved'), position: z.tuple([z.number(), z.number()]) }),
+    ]),
+    info: z.union([z.object({ note: z.string().nullable() }), z.null()]),
+    source: z
+      .string()
+      .transform((text) => ({ text }))
+      .pipe(z.object({ text: z.string() })),
+  },
+  { primaryKey: 'id' },
+)
+```
+
+- `info: null` stores SQL NULL. `info: { note: null }` stores a JSON object
+  containing a JSON null. Optional object properties can be omitted.
+  Array and tuple slots must have a JSON value, so use `.nullable()` for
+  an empty position.
+- `source` accepts a string on writes. The final object schema establishes
+  the stored output for reads and projections.
+- Unions need a common storage representation for every non-null alternative.
+  For example, `z.union([z.int32(), z.int()])` uses PostgreSQL `bigint`.
+  Intersections combine constraints from both branches. A union of an object
+  and an array can use JSON, while a union of a string and an object needs
+  an explicit conversion.
+- Nested Dates, bigints, unknown values, unrestricted extra keys and transforms
+  without a known output need an explicit physical type and mappings in both
+  directions. Built-in JSON writes also reject non-finite numbers and values
+  such as Dates introduced by defaults or overwrites. Stratom does not infer
+  recursive, getter-backed or excessively large output shapes.
+- Supply JSON database defaults as serialized JSON of the correct shape.
+  For PostgreSQL, use the spelling returned by `jsonb` for non-empty defaults,
+  such as `'{"tag": "x"}'`. Migration planning compares default text, so a
+  different spelling can produce a repeated change.
+
+## Overrides
 
 Choose physical types per dialect. For example, store a decimal as an exact
 string in JavaScript and let PostgreSQL use `numeric` arithmetic.
@@ -172,7 +223,8 @@ const Tasks = defineTable(
 For `count`, insert and update values are strings. A supplied `'3'` stores `4`.
 Predicates, reads and returning projections use numbers. The final `.pipe(z.int())`
 declares the stored output. Stratom never calls a transform or default factory
-to infer its type. A transform without a known output schema is rejected.
+to infer its type. A transform without a known output schema requires an
+explicit physical type and both mapping directions.
 
 Updates parse only supplied literal fields. Omitted fields and structured
 assignments such as `add(Tasks.count, 1)` skip application defaults and

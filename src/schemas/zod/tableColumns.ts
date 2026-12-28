@@ -1,4 +1,4 @@
-﻿import { z } from 'zod'
+import { z } from 'zod'
 
 import type { ColumnMetadata } from '@/schemas'
 import type { TableColumns } from '@/schemas/tableColumns'
@@ -6,7 +6,8 @@ import type { StorageFacts } from '@/storage'
 import { SchemaError } from '@/utils'
 import type { ColumnOptions, Field } from '@/zod'
 
-import type { ScalarFacts } from './scalarFacts'
+import { compositeFacts, emptyOutput, structuredFacts } from './compositeFacts'
+import type { OutputFacts } from './scalarFacts'
 import { retainScalarFacts, scalarFacts } from './scalarFacts'
 
 // Zod merges registry entries on clones. Keep the latest annotation together.
@@ -58,6 +59,12 @@ function columnMetadata(schema: z.core.SomeType): ColumnMetadata | undefined {
   return undefined
 }
 
+function members(schema: z.ZodUnion | z.ZodIntersection) {
+  return schema instanceof z.ZodUnion
+    ? schema.options
+    : [schema.def.left, schema.def.right]
+}
+
 // Reading Zod's optin flag can invoke a lazy input schema's factory.
 function inputMode(
   schema: z.core.SomeType,
@@ -74,26 +81,68 @@ function inputMode(
     return inner ?? (schema instanceof z.ZodOptional ? 'optional' : undefined)
   }
 
+  if (schema instanceof z.ZodUnion || schema instanceof z.ZodIntersection) {
+    const modes = members(schema).map((child) => inputMode(child, name))
+
+    if (schema instanceof z.ZodIntersection && modes.includes(undefined)) return undefined
+
+    return modes.includes('defaulted')
+      ? 'defaulted'
+      : modes.find((mode) => mode !== undefined)
+  }
+
   if (schema instanceof z.ZodLazy)
     throw new SchemaError({ message: `unsupported lazy Zod input for column "${name}"` })
 
   return undefined
 }
 
-/** Follow validation stages in parse order. Value-changing stages discard earlier proofs. */
-function storageOutput(
-  schema: z.core.SomeType,
+// Opt-out inspection must not force lazy branches in a union or pipe.
+function outputOptional(schema: z.core.SomeType): boolean {
+  if (schema instanceof z.ZodPipe) return outputOptional(schema.out)
+  if (schema instanceof z.ZodNullable) return outputOptional(schema.unwrap())
+  if (schema instanceof z.ZodUnion) return members(schema).some(outputOptional)
+  if (schema instanceof z.ZodIntersection) return members(schema).every(outputOptional)
+
+  return schema instanceof z.ZodOptional || schema instanceof z.ZodUndefined
+}
+
+function withInput(
+  field: z.core.SomeType,
   name: string,
-  previous?: ScalarFacts,
-  bypass = false,
-): ScalarFacts | undefined {
-  const bypassesChecks =
-    bypass ||
+  facts: OutputFacts,
+): StorageFacts {
+  const mode = inputMode(field, name)
+  const optional = mode !== undefined
+
+  return {
+    ...facts,
+    allowsUndefined: optional,
+    outputMayBeUndefined: outputOptional(field),
+    omitOnInsert: optional,
+    // Reading def.defaultValue would invoke a user factory.
+    schemaDefault: mode === 'defaulted' ? { kind: 'factory' } : { kind: 'absent' },
+  }
+}
+
+function changesOutput(schema: z.core.SomeType) {
+  return (
     schema instanceof z.ZodDefault ||
     (schema instanceof z.ZodType &&
       schema.def.checks?.some(
         (check) => check instanceof z.ZodURL || check._zod.def.check === 'overwrite',
       ) === true)
+  )
+}
+
+/** Follow validation stages in parse order. Value-changing stages discard earlier proofs. */
+function storageOutput(
+  schema: z.core.SomeType,
+  name: string,
+  previous?: OutputFacts,
+  bypass = false,
+): OutputFacts | undefined {
+  const bypassesChecks = bypass || changesOutput(schema)
 
   if (schema instanceof z.ZodPipe) {
     const input =
@@ -113,36 +162,79 @@ function storageOutput(
     return facts
   }
 
-  const facts = scalarFacts(schema, name, bypassesChecks)
+  if (schema instanceof z.ZodUnion || schema instanceof z.ZodIntersection) {
+    const branches = members(schema).map((child) => {
+      const output = storageOutput(child, name, previous, bypassesChecks) ?? emptyOutput()
+      return withInput(child, name, output)
+    })
 
-  if (!facts || bypassesChecks || schema instanceof z.ZodURL) return facts
+    return compositeFacts(schema, branches, bypassesChecks)
+  }
+
+  if (schema instanceof z.ZodTransform)
+    return { ...emptyOutput(), outputState: 'unresolved' }
+
+  const facts =
+    scalarFacts(schema, name, bypassesChecks) ?? structuredFacts(schema, bypassesChecks)
+
+  if (
+    !facts ||
+    facts.outputKind === 'json' ||
+    bypassesChecks ||
+    schema instanceof z.ZodURL
+  )
+    return facts
 
   return retainScalarFacts(previous, facts)
+}
+
+/** Bound expansion of shared branches before following the input and output paths. */
+function assertBounded(field: Field, name: string) {
+  let remaining = 4096
+  function visit(schema: z.core.SomeType, depth: number, width: number): number {
+    remaining -= width
+
+    if (remaining < 0 || depth >= 128)
+      throw new SchemaError({
+        message: 'Zod column "' + name + '" exceeds the schema analysis limit',
+      })
+
+    if (isWrapper(schema)) return visit(schema.unwrap(), depth + 1, width)
+
+    if (schema instanceof z.ZodPipe) {
+      const count = visit(schema.in, depth + 1, width)
+      return visit(schema.out, depth + 1, count)
+    }
+
+    if (schema instanceof z.ZodUnion || schema instanceof z.ZodIntersection)
+      return members(schema).reduce(
+        (sum, child) => sum + visit(child, depth + 1, width),
+        0,
+      )
+
+    return schema instanceof z.ZodTransform ? 1 : width
+  }
+
+  visit(field, 0, 1)
 }
 
 function storageFacts(field: Field, name: string): StorageFacts {
   if (name === '__proto__')
     throw new SchemaError({ message: 'unsupported Zod column name "__proto__"' })
 
+  assertBounded(field, name)
   const facts = storageOutput(field, name)
 
-  if (!facts)
+  if (
+    !facts ||
+    (facts.outputState === 'unresolved' && !columnMetadata(field)?.physicalType)
+  )
     throw new SchemaError({
       message:
-        'unsupported Zod column "' + name + '", expected a non-coercing scalar output',
+        'unsupported Zod column "' + name + '", expected a supported non-coercing output',
     })
 
-  const mode = inputMode(field, name)
-  const optional = mode !== undefined
-
-  return {
-    ...facts,
-    allowsUndefined: optional,
-    outputMayBeUndefined: field._zod.optout === 'optional',
-    omitOnInsert: optional,
-    // Reading def.defaultValue would invoke a user factory.
-    schemaDefault: mode === 'defaulted' ? { kind: 'factory' } : { kind: 'absent' },
-  }
+  return withInput(field, name, facts)
 }
 
 function zodTableColumns(shape: Record<string, Field>, primaryKey: string): TableColumns {
