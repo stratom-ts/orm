@@ -46,6 +46,8 @@ const tables = {
 
 const { People, Teams } = tables
 
+const codeMapping = { mapParam: String, mapResult: Number }
+
 const Notes = defineTable(
   'zod_notes',
   {
@@ -53,11 +55,32 @@ const Notes = defineTable(
     author: column(reference(People, 'id', { onUpdate: 'cascade' }).nullable(), {
       name: 'author_key',
     }),
+    code: column(z.string().transform(Number).nullable(), {
+      unique: true,
+      physicalType: { postgresql: 'varchar(30)', sqlite: 'VARCHAR(30)' },
+      ...codeMapping,
+    }),
   },
   { primaryKey: 'id' },
 )
 
-const schemas = [Notes, Teams, People] as const
+const Labels = defineTable(
+  'zod_labels',
+  { ...key, note: column(reference(Notes, 'code'), codeMapping) },
+  { primaryKey: 'id' },
+)
+
+const schemas = [Labels, Notes, Teams, People] as const
+
+async function checkMappedReference(db: Db<typeof schemas>) {
+  await expect(
+    db.insert(Labels).values({ id: 'label', note: '42' }).returningAll().execute(),
+  ).resolves.toEqual([{ id: 'label', note: 42 }])
+
+  await expect(
+    db.insert(Labels).values({ id: 'bad', note: '43' }).execute(),
+  ).rejects.toMatchObject({ kind: 'foreignKeyViolation' })
+}
 
 async function checkJoins(db: Db<typeof schemas>) {
   expect(() => db.from(Teams).innerJoin(People)).toThrow(QueryError)
@@ -91,6 +114,7 @@ export async function assertZodReferences(
     expect(await readColumnTypes('zod_people')).toMatchObject({ person_key: inherited })
     expect(await readColumnTypes('zod_teams')).toMatchObject({ owner_key: inherited })
     expect(await readColumnTypes('zod_notes')).toMatchObject({ author_key: inherited })
+    expect(await readColumnTypes('zod_labels')).toMatchObject({ note: inherited })
 
     await db.insert(People).values({ id: 'ada', name: 'Ada', team: null }).execute()
 
@@ -111,8 +135,8 @@ export async function assertZodReferences(
     await db
       .insert(Notes)
       .values([
-        { id: 'a', author: 'ada' },
-        { id: 'b', author: null },
+        { id: 'a', author: 'ada', code: '42' },
+        { id: 'b', author: null, code: '44' },
       ])
       .execute()
 
@@ -122,6 +146,7 @@ export async function assertZodReferences(
       { id: 'team', owner: 'new' },
     ])
 
+    await checkMappedReference(db)
     await checkJoins(db)
 
     await db.delete(Teams).where({ id: 'team' }).execute()

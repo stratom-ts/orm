@@ -138,7 +138,10 @@ Register both Zod table handles with the client. Use application keys
 even when the physical column name differs. The target must be a primary
 key or independently unique through `unique: true` or a single-column
 unique index. Both forms inherit the target's selected physical type.
-Custom mapping hooks stay local. Cross-provider references are unsupported.
+References do not inherit storage codecs or custom mapping hooks. If an
+eager reference borrows a transform whose output Stratom cannot infer,
+provide both `mapParam` and `mapResult` on the referencing column or the
+corresponding client hooks. Cross-provider references are unsupported.
 
 Stratom resolves each reused deferred declaration once per graph. Callbacks
 must keep returning the same target. A cycle between tables is valid, but a
@@ -302,7 +305,8 @@ For `count`, insert and update values are strings. A supplied `'3'` stores `4`.
 Predicates, reads and returning projections use numbers. The final `.pipe(z.int())`
 declares the stored output. Stratom never calls a transform or default factory
 to infer its type. A transform without a known output schema requires an
-explicit physical type and both mapping directions.
+explicit physical type and both mapping directions. An eager reference can
+inherit that physical type from its target.
 
 Updates parse only supplied literal fields. Omitted fields and structured
 assignments such as `add(Tasks.count, 1)` skip application defaults and

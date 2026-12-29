@@ -135,6 +135,90 @@ it('should resolve a reused declaration once per graph and inherit physical stor
   expect(callback).toHaveBeenCalledTimes(3)
 })
 
+function mappedTarget() {
+  const convert = vi.fn<(text: string) => number>(Number)
+  const opaque = z.string().transform(convert)
+  const mappings = { mapParam: String, mapResult: Number }
+  const custom = {
+    physicalType: { postgresql: 'varchar(20)', sqlite: 'VARCHAR(20)' },
+    unique: true,
+    ...mappings,
+  }
+
+  const Parent = defineTable(
+    'parent',
+    {
+      ...id,
+      code: column(opaque, custom),
+      other: column(opaque.nullable(), custom),
+    },
+    { primaryKey: 'id' },
+  )
+
+  return { Parent, mappings, convert, opaque }
+}
+
+it('should inherit explicit storage through eager references while keeping mappings local', () => {
+  const { Parent, mappings, convert } = mappedTarget()
+  const Child = defineTable(
+    'child',
+    {
+      ...id,
+      code: column(reference(Parent, 'code'), { ...mappings, unique: true }),
+      other: column(reference(Parent, 'other'), mappings),
+    },
+    { primaryKey: 'id' },
+  )
+
+  const Leaf = defineTable(
+    'leaf',
+    { ...id, key: column(reference(Child, 'code'), mappings) },
+    { primaryKey: 'id' },
+  )
+
+  expectTypeOf<InferSelect<typeof Child>>().toEqualTypeOf<{
+    id: string
+    code: number
+    other: number
+  }>()
+
+  expect(tableColumns(Child).get('code')?.metadata?.physicalType).toBeUndefined()
+
+  for (const dialect of [postgresDialect, sqliteDialect]) {
+    const mapper = createValueMapper(dialect, {}, [Leaf, Child, Parent])
+    const inherited = mapper.columnTypes(Parent).code
+    expect(mapper.columnTypes(Leaf).key).toBe(inherited)
+    expect(mapper.columnTypes(Child)).toMatchObject({ code: inherited, other: inherited })
+  }
+
+  expect(convert).not.toHaveBeenCalled()
+
+  expect(validateInsertRow(Child, { id: 'a', code: '1', other: '2' })).toEqual({
+    id: 'a',
+    code: 1,
+    other: 2,
+  })
+})
+
+it('should still require both mapping directions for an opaque eager reference', () => {
+  const { Parent, opaque } = mappedTarget()
+  const key = reference(Parent, 'code')
+  for (const field of [
+    key,
+    column(key, { mapParam: String }),
+    column(key, { mapResult: Number }),
+  ]) {
+    const Child = defineTable('child', { ...id, field }, { primaryKey: 'id' })
+    for (const dialect of [postgresDialect, sqliteDialect])
+      expect(() => createValueMapper(dialect, {}, [Parent, Child])).toThrow(SchemaError)
+  }
+
+  for (const field of [opaque, reference(opaque, () => Parent, 'code')])
+    expect(() => defineTable('bad', { ...id, field }, { primaryKey: 'id' })).toThrow(
+      SchemaError,
+    )
+})
+
 it('should keep generated, wrapped and transformed target settings off eager fields', () => {
   const number = column(z.string(), { readonly: true }).transform(Number).pipe(z.int())
   const Parent = defineTable(

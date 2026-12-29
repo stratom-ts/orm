@@ -243,16 +243,20 @@ function assertBounded(field: Field, name: string) {
   visit(field, 0, 1)
 }
 
-function storageFacts(field: Field, name: string): StorageFacts {
+function storageFacts(field: Field, name: string, declaration = field): StorageFacts {
   if (name === '__proto__')
     throw new SchemaError({ message: 'unsupported Zod column name "__proto__"' })
 
   assertBounded(field, name)
   const facts = storageOutput(field, name)
 
+  // Eager references resolve storage through the graph. A local validator on a
+  // deferred reference must still establish its own output contract.
   if (
     !facts ||
-    (facts.outputState === 'unresolved' && !annotation(field, 'options')?.physicalType)
+    (facts.outputState === 'unresolved' &&
+      !annotation(declaration, 'options')?.physicalType &&
+      annotation(declaration, 'reference')?.kind !== 'reference')
   )
     throw new SchemaError({
       message:
@@ -296,7 +300,8 @@ function referenceValidator(field: Field, name: string): Field {
   while (isWrapper(validator) && !validator.def.checks?.length)
     validator = validator.unwrap() as Field
 
-  const facts = storageFacts(validator, name)
+  // The original wrapper can carry the target's explicit physical type.
+  const facts = storageFacts(validator, name, field)
 
   if (
     isWrapper(validator) ||
