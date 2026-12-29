@@ -11,6 +11,7 @@ import type { StorageFacts } from '@/storage'
 import type { AnyTable } from '@/types/tableHandle'
 import { QueryError, SchemaError, isErrorTag } from '@/utils'
 
+import { assertJsonParameter } from './jsonParameter'
 import type { ResultContract, ResultValue } from './result'
 
 type ColumnValueMapping = { dataType: string; context: DialectValueMappingContext }
@@ -530,7 +531,12 @@ function mapParam(
   if (map?.mapParamValue) return map.mapParamValue(dataType, value)
 
   if (dialect.query.mapParamValue) {
-    return dialect.query.mapParamValue(dataType, value, contexts.get(handle)?.[column])
+    const context = contexts.get(handle)?.[column]
+
+    if (context?.facts.checkJsonParameter || context?.authoredFacts?.checkJsonParameter)
+      assertJsonParameter(value)
+
+    return dialect.query.mapParamValue(dataType, value, context)
   }
 
   return value

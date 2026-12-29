@@ -45,9 +45,24 @@ export const Events = zodTable(
   { primaryKey: 'id' },
 )
 
+export const Payloads = zodTable(
+  'payloads',
+  {
+    id: z.string(),
+    info: z.string().transform((text) => ({ text })).pipe(z.object({ text: z.string() })),
+    pair: z.tuple([z.string(), z.boolean()]),
+    body: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('note'), message: z.string() }),
+      z.object({ kind: z.literal('list'), items: z.array(z.number()) }),
+    ]),
+    labels: z.record(z.string(), z.string()).nullish(),
+  },
+  { primaryKey: 'id' },
+)
+
 const db = createDatabase({
   connector: nodeSqliteConnector({ name: ':memory:' }),
-  schemas: [Records, Accounts, Tasks, Events],
+  schemas: [Records, Accounts, Tasks, Events, Payloads],
   naming: { columns: snakeCase },
 })
 
@@ -91,3 +106,14 @@ db.update(Events).set({ at: '2026-01-01' })
 db.update(Events).set({ state: 'other' })
 // @ts-expect-error A numeric choice stays finite.
 db.update(Events).set({ status: 300 })
+
+db.insert(Payloads).values({ id: 'a', info: 'yes', pair: ['x', false], body: { kind: 'list', items: [1] } })
+db.update(Payloads).set({ labels: null, body: { kind: 'note', message: 'ok' } })
+const payloads = await db.from(Payloads).select([Payloads.info, Payloads.pair, Payloads.labels]).execute()
+expectTypeOf(payloads).toEqualTypeOf<{ info: { text: string }; pair: [string, boolean]; labels: Record<string, string> | null }[]>()
+// @ts-expect-error The pipe accepts a string.
+db.update(Payloads).set({ info: { text: 'wrong' } })
+// @ts-expect-error A list needs items.
+db.update(Payloads).set({ body: { kind: 'list', message: 'wrong' } })
+// @ts-expect-error Tuple positions are typed.
+db.update(Payloads).set({ pair: ['x', 'bad'] })
