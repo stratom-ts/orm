@@ -68,11 +68,84 @@ try {
 - Use a supported scalar or composite output below. An integer
   schema such as `z.int()` can supply an identity column. Stratom uses length
   and integer checks only when the output still obeys them. Async checks,
-  lazy input schemas, coercing scalar columns and references are unsupported.
+  lazy input schemas and coercing scalar columns are unsupported.
 - A failed Zod parse produces a `ValidationError` with the table, operation,
   and paths in `issues`. Narrow `error.cause` with `instanceof z.ZodError`
   to inspect native issues. ORM key checks can fail before parsing and have
   no native cause. Unexpected exceptions from application checks propagate.
+
+## Foreign keys
+
+Use `reference(Users, 'id')` when the target table is already defined. It
+borrows the target's Zod validator and lets you set local column options.
+For example, an optional author can be removed when the user is deleted.
+
+```ts
+import { reference } from '@stratom/orm/zod'
+
+const Posts = defineTable(
+  'posts',
+  {
+    id: z.string(),
+    authorId: column(reference(Users, 'id', { onDelete: 'set null' }).nullable(), {
+      name: 'author_id',
+    }),
+  },
+  { primaryKey: 'id' },
+)
+```
+
+The eager form removes outer optional, nullable, default and prefault
+wrappers. Target column options such as generation, uniqueness, physical
+name and database defaults stay on the target. Apply `.nullable()` locally
+for `set null`, or supply a local database default for `set default`.
+If a pipe, union or refined wrapper embeds the target's omission or null
+policy, supply a local validator using the deferred form below.
+
+### Circular declarations
+
+Use `reference(localField, () => target, key, options?)` to validate with
+the local field. Its non-null input and output must be compatible with the
+target. For a cycle, give the callbacks a return type that only describes
+the referenced columns. TypeScript can then infer both full table types
+independently.
+
+```ts
+import type { ReferenceTarget } from '@stratom/orm/zod'
+
+const keys = { id: z.string() }
+type IdTarget = ReferenceTarget<typeof keys>
+
+const People = defineTable(
+  'people',
+  {
+    ...keys,
+    teamId: reference(z.string(), (): IdTarget => Teams, 'id').nullable(),
+  },
+  { primaryKey: 'id' },
+)
+const Teams = defineTable(
+  'teams',
+  {
+    ...keys,
+    ownerId: reference(z.string().min(1), (): IdTarget => People, 'id'),
+  },
+  { primaryKey: 'id' },
+)
+```
+
+Register both Zod table handles with the client. Use application keys
+even when the physical column name differs. The target must be a primary
+key or independently unique through `unique: true` or a single-column
+unique index. Both forms inherit the target's selected physical type.
+Custom mapping hooks stay local. Cross-provider references are unsupported.
+
+Stratom resolves each reused deferred declaration once per graph. Callbacks
+must keep returning the same target. A cycle between tables is valid, but a
+chain of references that loops without reaching a concrete storage type fails.
+For one foreign key, `db.from(Posts).leftJoin(Users)` can infer the join.
+For two links between the same tables, as in the circular example, supply
+an explicit [join condition](queries.md).
 
 ## Scalar storage
 

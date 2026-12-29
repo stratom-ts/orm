@@ -4,7 +4,7 @@ import type { AnySchema } from '@/types/schema'
 import { SchemaError } from '@/utils'
 
 import type { ReferenceOptions, ReferenceTarget } from './reference'
-import { createRelationInput, sameRelationInput } from './relation'
+import { pinReferenceTarget } from './referenceIdentity'
 import type { ReferenceMetadata } from './types'
 
 /** Deferred reference intent. Reading metadata does not evaluate the target. */
@@ -59,7 +59,7 @@ function createLazyReferenceMetadata(
   column: string,
   options?: ReferenceOptions,
 ): LazyReferenceMetadata {
-  let pinned: ReferenceMetadata['target'] | undefined
+  const pin = pinReferenceTarget(column)
   const actions = {
     ...(options?.onDelete === undefined ? {} : { onDelete: options.onDelete }),
     ...(options?.onUpdate === undefined ? {} : { onUpdate: options.onUpdate }),
@@ -70,23 +70,8 @@ function createLazyReferenceMetadata(
     ...actions,
     resolve() {
       const { relation, schema } = resolveTarget(target, column)
-      const snapshot = createRelationInput(relation.relation, relation.namespace)
-
-      if (snapshot.namespace) {
-        for (const segment of snapshot.namespace) Object.freeze(segment)
-        Object.freeze(snapshot.namespace)
-      }
-
-      Object.freeze(snapshot)
-
-      if (pinned && !sameRelationInput(pinned.relation, snapshot))
-        throw new SchemaError({
-          message: 'Lazy reference target identity changed after resolution',
-        })
-
-      pinned ??= Object.freeze({ relation: snapshot, column })
       return Object.freeze({
-        metadata: Object.freeze({ kind: 'reference', target: pinned, ...actions }),
+        metadata: Object.freeze({ kind: 'reference', target: pin(relation), ...actions }),
         schema: schema.entries[column],
       })
     },

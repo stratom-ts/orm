@@ -1,7 +1,7 @@
 import { createDatabase } from '@stratom/orm'
 import { snakeCase } from '@stratom/orm/naming'
 import { alias, defineTable } from '@stratom/orm/schema'
-import { column, defineTable as zodTable } from '@stratom/orm/zod'
+import { column, defineTable as zodTable, reference, type ReferenceTarget } from '@stratom/orm/zod'
 import nodeSqliteConnector from 'db0/connectors/node-sqlite'
 import { number, string } from 'valibot'
 import { expectTypeOf } from 'vitest'
@@ -21,6 +21,34 @@ export const Accounts = zodTable(
   { primaryKey: 'id' },
 )
 export const NamedAccounts = alias(Accounts, 'a')
+
+export const accountKey = reference(Accounts, 'id')
+const key = { id: z.string() }
+type Target = ReferenceTarget<typeof key>
+export const Members = zodTable(
+  'members',
+  {
+    ...key,
+    accountId: accountKey,
+    teamId: reference(z.string(), (): Target => Teams, 'id').nullable(),
+  },
+  { primaryKey: 'id' },
+)
+export const Teams = zodTable(
+  'teams',
+  {
+    ...key,
+    ownerId: reference(z.string(), (): Target => Members, 'id'),
+    name: z.string(),
+  },
+  { primaryKey: 'id' },
+)
+// @ts-expect-error The circular contract exposes only id.
+reference(z.string(), (): Target => Teams, 'name')
+// @ts-expect-error The target has a string key.
+reference(z.int(), () => Teams, 'id')
+// @ts-expect-error An eager reference needs an application column.
+reference(Accounts, 'is_active')
 
 export const Tasks = zodTable(
   'tasks',
@@ -62,7 +90,7 @@ export const Payloads = zodTable(
 
 const db = createDatabase({
   connector: nodeSqliteConnector({ name: ':memory:' }),
-  schemas: [Records, Accounts, Tasks, Events, Payloads],
+  schemas: [Records, Accounts, Tasks, Events, Payloads, Members, Teams],
   naming: { columns: snakeCase },
 })
 
@@ -71,6 +99,8 @@ expectTypeOf(rows).toEqualTypeOf<{ userId: number; fullName: string }[]>()
 
 const accounts = await db.from(NamedAccounts).where(NamedAccounts.active, 'eq', true).execute()
 expectTypeOf(accounts).toEqualTypeOf<{ id: string; active: boolean }[]>()
+const owners = await db.from(Members).leftJoin(NamedAccounts).select([Members.teamId, NamedAccounts.active]).execute()
+expectTypeOf(owners).toEqualTypeOf<{ teamId: string | null; active: boolean | null }[]>()
 
 // @ts-expect-error Only booleans can be written to active.
 db.insert(Accounts).values({ id: 'a', active: 'yes' })
