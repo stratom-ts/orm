@@ -2,6 +2,7 @@
 
 import { buildTableHandle } from '@/defineTable'
 import { createTableMetadata } from '@/schemas/actions/table'
+import { deferredReference, eagerReference } from '@/schemas/zod/reference'
 import { withColumnMetadata, zodTableColumns } from '@/schemas/zod/tableColumns'
 import { zodWriteParser } from '@/schemas/zod/writeParser'
 import { SchemaError } from '@/utils'
@@ -10,7 +11,9 @@ import type {
   ColumnMetadata,
   NamespaceIdentifierInput,
   NativeTableHandle,
+  ReferenceOptions,
   RelationForNamespace,
+  TableMetadata,
   TableOptions,
 } from './index.js'
 
@@ -74,6 +77,73 @@ function column<S extends Field, const O extends ColumnOptions>(
 }
 
 type Shape = Record<string, Field>
+
+/** A narrow callback return type breaks inference cycles between table initializers. */
+type ReferenceTarget<S extends Shape = Shape> = {
+  getSchema(): { shape: S }
+  getTableMetadata(): TableMetadata
+}
+
+type TargetFields<T extends ReferenceTarget> = ReturnType<T['getSchema']>['shape']
+
+type RequiredValidator<S> = S extends {
+  type: 'optional' | 'nullable' | 'default' | 'prefault'
+  unwrap(): infer Inner
+}
+  ? RequiredValidator<Inner>
+  : S
+
+/** The target field's storage options belong only to its original table. */
+type ReferenceField<S extends Field> = NativeField<S> & {
+  readonly [columnMetadata]: { field: NativeField<S>; options: undefined }
+}
+
+type EagerField<T> =
+  RequiredValidator<T> extends infer S extends Field ? ReferenceField<S> : never
+
+type Compatible<S extends Field, T extends Field> =
+  NonNullable<z.output<S>> extends NonNullable<z.output<T>>
+    ? NonNullable<z.input<S>> extends NonNullable<z.input<T>>
+      ? unknown
+      : never
+    : never
+
+/** Borrow a target validator, or supply a local validator and resolve the target later. */
+function reference<T extends ReferenceTarget, K extends keyof TargetFields<T> & string>(
+  target: T,
+  key: K,
+  options?: ReferenceOptions,
+): EagerField<TargetFields<T>[K]>
+function reference<
+  S extends Field,
+  T extends ReferenceTarget,
+  K extends keyof TargetFields<T> & string,
+>(
+  field: S,
+  target: () => T,
+  key: K & Compatible<S, TargetFields<T>[K]>,
+  options?: ReferenceOptions,
+): S
+
+function reference(
+  fieldOrTarget: Field | ReferenceTarget,
+  keyOrTarget: string | (() => ReferenceTarget),
+  optionsOrKey?: ReferenceOptions | string,
+  options?: ReferenceOptions,
+): unknown {
+  return typeof keyOrTarget === 'function'
+    ? deferredReference(
+        fieldOrTarget as Field,
+        keyOrTarget,
+        optionsOrKey as string,
+        options,
+      )
+    : eagerReference(
+        fieldOrTarget as ReferenceTarget,
+        keyOrTarget,
+        optionsOrKey as ReferenceOptions | undefined,
+      )
+}
 
 type KeyKind<T> = [T] extends [string]
   ? true
@@ -171,5 +241,12 @@ function defineTable<
   >
 }
 
-export type { Field, Column, ColumnOptions }
-export { column, defineTable }
+export type {
+  Field,
+  Column,
+  ColumnOptions,
+  ReferenceField,
+  ReferenceOptions,
+  ReferenceTarget,
+}
+export { column, defineTable, reference }

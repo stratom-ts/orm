@@ -57,6 +57,7 @@ import type { AnyTable } from '@/types/tableHandle'
 import { column as zodColumn, defineTable as zodTable } from '@/zod'
 
 import { assertZodCompositeStorage } from './zodComposites'
+import { assertZodReferences } from './zodReferences'
 import { assertZodScalarStorage } from './zodScalars'
 
 const integrationCapabilityNames = [
@@ -2252,6 +2253,13 @@ function registerZodWriteIntegration(adapter: DialectIntegrationAdapter): void {
 }
 
 function registerZodStorageIntegration(adapter: DialectIntegrationAdapter): void {
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration', 'convergence'],
+    'should enforce Zod references and infer aliased joins',
+    () => assertZodReferences(adapter),
+  )
+
   registerDialectIntegrationScenario(
     adapter,
     ['query', 'migration', 'convergence'],

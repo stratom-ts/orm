@@ -694,7 +694,15 @@ function createValueMapper(
   registered: readonly AnyTable[] = [],
   query: DialectQueryResolution = dialect.query.resolve(registered),
 ): ValueMapper {
-  const resolveReference = createReferenceResolver()
+  const resolveReference = createReferenceResolver((_, selected) => {
+    const target = resolveReferencedHandle(query, selected.metadata.target.relation)
+
+    if (!selected.matchesDeclaration(target))
+      throw new SchemaError({
+        message: 'Lazy reference target column differs from the registered declaration',
+      })
+  })
+
   const typeCache = new WeakMap<AnyTable, Record<string, string>>()
   const contexts: MappingContexts = new WeakMap()
   /** Returns physical SQL types keyed by the table's authored column names. */

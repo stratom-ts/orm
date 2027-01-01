@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import type { ColumnMetadata } from '@/schemas'
-import type { TableColumns } from '@/schemas/tableColumns'
+import type { TableColumn, TableColumns } from '@/schemas/tableColumns'
 import type { StorageFacts } from '@/storage'
 import { SchemaError } from '@/utils'
 import type { ColumnOptions, Field } from '@/zod'
@@ -11,7 +11,12 @@ import type { OutputFacts } from './scalarFacts'
 import { retainScalarFacts, scalarFacts } from './scalarFacts'
 
 // Zod merges registry entries on clones. Keep the latest annotation together.
-const metadata = z.registry<{ options: ColumnMetadata }>()
+type Annotation = {
+  options?: ColumnMetadata | null
+  reference?: TableColumn['reference']
+}
+
+const metadata = z.registry<Annotation>()
 
 /** Attach storage options to a fresh schema without affecting other uses of the field. */
 function withColumnMetadata<S extends Field>(field: S, options: ColumnOptions): S {
@@ -45,18 +50,38 @@ function isWrapper(schema: z.core.SomeType) {
 }
 
 // Metadata follows the authored column through wrappers and transformations.
-function columnMetadata(schema: z.core.SomeType): ColumnMetadata | undefined {
+function annotation<K extends keyof Annotation>(
+  schema: z.core.SomeType,
+  key: K,
+): Annotation[K] | undefined {
   if (!(schema instanceof z.ZodType)) return undefined
 
-  const own = metadata.get(schema)?.options
+  const own = metadata.get(schema)?.[key]
 
-  if (own) return own
-  if (isWrapper(schema)) return columnMetadata(schema.unwrap())
+  if (own !== undefined) return own
+  if (isWrapper(schema)) return annotation(schema.unwrap(), key)
 
   if (schema instanceof z.ZodPipe)
-    return columnMetadata(schema.in) ?? columnMetadata(schema.out)
+    return annotation(schema.in, key) ?? annotation(schema.out, key)
 
   return undefined
+}
+
+/**
+ * An eager reference borrows validation only. Even options inside pipes stay on the
+ * target.
+ */
+function withReference(
+  field: Field,
+  reference: NonNullable<TableColumn['reference']>,
+): Field {
+  const copy = field.clone()
+  metadata.add(
+    copy,
+    reference.kind === 'reference' ? { reference, options: null } : { reference },
+  )
+
+  return copy
 }
 
 function members(schema: z.ZodUnion | z.ZodIntersection) {
@@ -218,16 +243,20 @@ function assertBounded(field: Field, name: string) {
   visit(field, 0, 1)
 }
 
-function storageFacts(field: Field, name: string): StorageFacts {
+function storageFacts(field: Field, name: string, declaration = field): StorageFacts {
   if (name === '__proto__')
     throw new SchemaError({ message: 'unsupported Zod column name "__proto__"' })
 
   assertBounded(field, name)
   const facts = storageOutput(field, name)
 
+  // Eager references resolve storage through the graph. A local validator on a
+  // deferred reference must still establish its own output contract.
   if (
     !facts ||
-    (facts.outputState === 'unresolved' && !columnMetadata(field)?.physicalType)
+    (facts.outputState === 'unresolved' &&
+      !annotation(declaration, 'options')?.physicalType &&
+      annotation(declaration, 'reference')?.kind !== 'reference')
   )
     throw new SchemaError({
       message:
@@ -243,8 +272,8 @@ function zodTableColumns(shape: Record<string, Field>, primaryKey: string): Tabl
       name,
       {
         facts: storageFacts(field, name),
-        metadata: columnMetadata(field),
-        reference: undefined,
+        metadata: annotation(field, 'options') ?? undefined,
+        reference: annotation(field, 'reference'),
       },
     ]),
   )
@@ -262,4 +291,32 @@ function zodTableColumns(shape: Record<string, Field>, primaryKey: string): Tabl
   return fields
 }
 
-export { withColumnMetadata, zodTableColumns }
+/**
+ * Borrow only a required validator. Policies embedded in pipes or unions need a local
+ * schema.
+ */
+function referenceValidator(field: Field, name: string): Field {
+  let validator = field
+  while (isWrapper(validator) && !validator.def.checks?.length)
+    validator = validator.unwrap() as Field
+
+  // The original wrapper can carry the target's explicit physical type.
+  const facts = storageFacts(validator, name, field)
+
+  if (
+    isWrapper(validator) ||
+    facts.nullable ||
+    facts.omitOnInsert ||
+    facts.outputMayBeUndefined
+  )
+    throw new SchemaError({
+      message:
+        'Cannot isolate the required Zod validator for "' +
+        name +
+        '". Supply a local schema with reference(field, () => target, key).',
+    })
+
+  return validator
+}
+
+export { referenceValidator, withColumnMetadata, withReference, zodTableColumns }
