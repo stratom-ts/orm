@@ -6,20 +6,23 @@ import type { TableSchema } from '../tableSchema'
 
 import type { WrapperType } from './wrapperTypes'
 
-type UnwrapSchema<S> = S extends {
-  kind: 'schema'
-  type: WrapperType
-  wrapped: infer W
-}
-  ? UnwrapSchema<W>
-  : S
-
-type ColumnMetaOf<S> =
-  UnwrapSchema<S> extends {
-    pipe: readonly [...unknown[], { kind: 'metadata'; metadata: infer M }]
-  }
-    ? M
+/** Match the runtime lookup through wrappers and metadata before later checks. */
+type ColumnMetaOf<S> = S extends { pipe: readonly [infer First, ...infer Actions] }
+  ? ColumnAction<Actions, First>
+  : S extends { kind: 'schema'; type: WrapperType; wrapped: infer Wrapped }
+    ? ColumnMetaOf<Wrapped>
     : undefined
+
+type ColumnAction<Actions extends readonly unknown[], First> = Actions extends readonly [
+  ...infer Rest,
+  infer Last,
+]
+  ? Last extends { kind: 'metadata'; metadata: infer Meta extends { kind: 'column' } }
+    ? Meta
+    : Last extends { kind: 'metadata'; metadata: { kind: 'reference' } }
+      ? undefined
+      : ColumnAction<Rest, First>
+  : ColumnMetaOf<First>
 
 /** Optional / nullish → omit-on-insert (not necessarily SQL NULL). */
 type IsOptionalSchema<S> = S extends { kind: 'schema'; type: 'optional' }

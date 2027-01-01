@@ -1,4 +1,5 @@
 import type { StorageFacts } from '@/storage'
+import { withNumberConstraints } from '@/storage/scalarConstraints'
 import { SchemaError } from '@/utils'
 
 import type {
@@ -130,33 +131,6 @@ function unsupportedCompositeType(type: string): never {
   })
 }
 
-function withNumberFacts(branch: StorageFacts, facts: StorageFacts): StorageFacts {
-  return {
-    ...branch,
-    numberConstraints: {
-      ...branch.numberConstraints,
-      ...(facts.numberConstraints.minValue === undefined
-        ? {}
-        : {
-            minValue: Math.max(
-              branch.numberConstraints.minValue ?? -Infinity,
-              facts.numberConstraints.minValue,
-            ),
-          }),
-      ...(facts.numberConstraints.maxValue === undefined
-        ? {}
-        : {
-            maxValue: Math.min(
-              branch.numberConstraints.maxValue ?? Infinity,
-              facts.numberConstraints.maxValue,
-            ),
-          }),
-      ...(facts.numberConstraints.isInteger ? { isInteger: true } : {}),
-      ...(facts.numberConstraints.isSafeInteger ? { isSafeInteger: true } : {}),
-    },
-  }
-}
-
 function inferSqliteCompositeType(
   facts: StorageFacts,
   inferBranch: (branch: StorageFacts) => SqlDataType | undefined,
@@ -180,7 +154,7 @@ function inferSqliteCompositeType(
 
   const numericBranches =
     kind === 'number'
-      ? branches.map((branch) => withNumberFacts(branch, facts))
+      ? branches.map((branch) => withNumberConstraints(branch, facts.numberConstraints))
       : branches
 
   const types = numericBranches.map(inferBranch)

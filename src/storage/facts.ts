@@ -72,3 +72,9 @@ export interface StorageFacts {
   jsonOutputFingerprint?: string
   nullOnly: boolean
 }
+
+/** Output evidence independent of each provider's input and default semantics. */
+export type OutputFacts = Omit<
+  StorageFacts,
+  'schemaDefault' | 'allowsUndefined' | 'outputMayBeUndefined' | 'omitOnInsert'
+>

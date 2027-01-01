@@ -1,5 +1,7 @@
 # Inference acceptance matrix
 
+See [Valibot and Zod provider parity](provider-parity.md) for equivalent schemas and differences.
+
 This inventory records the existing contract before the #375 test changes. Its
 expectations come from #39's required behavior, the [column type reference](column-types.md),
 and the PostgreSQL/SQLite support tables in `docs/dialects.md` at baseline

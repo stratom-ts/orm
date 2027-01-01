@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
 import type { StorageFacts, StorageStringFormat } from '@/storage'
-import { mergeSameKindFacts, narrowFiniteValues } from '@/storage/scalarConstraints'
+import type { OutputFacts } from '@/storage/facts'
+import { homogeneousOutputKind } from '@/storage/scalarConstraints'
 import { SchemaError } from '@/utils'
 
 type Text = z.ZodString | z.ZodStringFormat
@@ -108,11 +109,6 @@ function stringFormats(field: Text): StorageStringFormat[] {
   return [...formats]
 }
 
-type OutputFacts = Omit<
-  StorageFacts,
-  'schemaDefault' | 'allowsUndefined' | 'outputMayBeUndefined' | 'omitOnInsert'
->
-
 function finiteFacts(
   schema: z.ZodEnum | z.ZodLiteral,
   name: string,
@@ -127,12 +123,7 @@ function finiteFacts(
     })
 
   const finiteValues = values.filter((value) => value !== null)
-  const kind = typeof finiteValues[0]
-  const outputKind =
-    (kind === 'string' || kind === 'number' || kind === 'bigint' || kind === 'boolean') &&
-    finiteValues.every((value) => typeof value === kind)
-      ? kind
-      : undefined
+  const outputKind = homogeneousOutputKind(finiteValues)
 
   const singleton = schema instanceof z.ZodLiteral && values.length === 1
   const nullOnly = singleton && values[0] === null
@@ -209,51 +200,4 @@ function scalarFacts(
   return facts
 }
 
-/** Combine consecutive validators only when both prove the same output family. */
-function retainScalarFacts(
-  previous: OutputFacts | undefined,
-  current: OutputFacts,
-): OutputFacts {
-  if (!previous?.outputKind || previous.outputKind !== current.outputKind) return current
-
-  mergeSameKindFacts(previous, current)
-
-  if (previous.composite) {
-    const { kind, branches } = previous.composite
-
-    const narrowed = branches
-      .filter((b) => !b.nullOnly)
-      .map((branch) => ({
-        ...branch,
-        ...retainScalarFacts(branch, { ...current }),
-      }))
-      .filter((branch) => !branch.finiteValues || branch.finiteValues.length > 0)
-
-    current.composite = { kind, branches: narrowed }
-
-    if (narrowed.every((b) => b.finiteValues))
-      current.finiteValues = narrowed.flatMap((b) => b.finiteValues!)
-
-    return current
-  }
-
-  if (!previous.finiteValues && !current.finiteValues) return current
-
-  const values =
-    previous.finiteValues && current.finiteValues
-      ? previous.finiteValues.filter((value) => current.finiteValues!.includes(value))
-      : (previous.finiteValues ?? current.finiteValues)
-
-  const finite = current.finiteEvidence ? current : previous
-  return {
-    ...current,
-    inputSingleton: previous.inputSingleton,
-    finiteEvidence: finite.finiteEvidence,
-    singletonValue: finite.singletonValue,
-    finiteSourceValues: finite.finiteSourceValues,
-    finiteValues: narrowFiniteValues(values, current),
-  }
-}
-
-export type { OutputFacts }
-export { scalarFacts, retainScalarFacts }
+export { scalarFacts }

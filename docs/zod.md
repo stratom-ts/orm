@@ -1,5 +1,7 @@
 # Zod 4 tables
 
+See [Valibot and Zod provider parity](provider-parity.md) for equivalent schemas and differences.
+
 Use `@stratom/orm/zod` to define tables with scalar and JSON columns for
 PostgreSQL or SQLite. This entry is browser-safe. Keep connectors and the root
 client on the server. Zod is an optional peer with supported range `^4.6.7`.
@@ -55,7 +57,7 @@ try {
 - Let `createDatabase` infer the registered tables. For explicit annotations,
   use `Db<typeof schemas>` or `CreateDatabaseConfig<typeof schemas>` with
   `const schemas = [Users] as const`. Both defaults preserve Valibot typing.
-- Choose one non-null string, number or bigint key. Primary keys and indexes use
+- Choose a non-null string, number or bigint key or a nonempty list of distinct keys of those types. Primary keys and indexes use
   application property names. Attach options with `column(field, options)`
   before or after a wrapper. A second `column()` call replaces all options
   on the returned field. Options include the physical `name`, `unique`,

@@ -2,7 +2,11 @@ import { z } from 'zod'
 
 import { isTableHandle } from '@/defineTable'
 import type { ReferenceOptions } from '@/schemas'
-import { pinReferenceTarget } from '@/schemas/actions/referenceIdentity'
+import {
+  pinReferenceTarget,
+  referenceActions,
+  referenceMetadata,
+} from '@/schemas/actions/referenceIdentity'
 import { SchemaError } from '@/utils'
 import type { Field, ReferenceTarget } from '@/zod'
 
@@ -22,24 +26,16 @@ function readTarget(table: ReferenceTarget, key: string) {
   return { relation: table.getTableMetadata().relation, field: shape[key] }
 }
 
-function actions(options?: ReferenceOptions) {
-  return {
-    ...(options?.onDelete === undefined ? {} : { onDelete: options.onDelete }),
-    ...(options?.onUpdate === undefined ? {} : { onUpdate: options.onUpdate }),
-  }
-}
-
 export function eagerReference(
   table: ReferenceTarget,
   key: string,
   options?: ReferenceOptions,
 ): Field {
   const { field, relation } = readTarget(table, key)
-  return withReference(referenceValidator(field, key), {
-    kind: 'reference',
-    target: pinReferenceTarget(key)(relation),
-    ...actions(options),
-  })
+  return withReference(
+    referenceValidator(field, key),
+    referenceMetadata(pinReferenceTarget(key)(relation), options),
+  )
 }
 
 export function deferredReference(
@@ -49,7 +45,7 @@ export function deferredReference(
   options?: ReferenceOptions,
 ): Field {
   const pin = pinReferenceTarget(key)
-  const intent = actions(options)
+  const intent = referenceActions(options)
   let selected: Field | undefined
 
   return withReference(field, {
@@ -67,7 +63,7 @@ export function deferredReference(
 
       selected = column
       return {
-        metadata: Object.freeze({ kind: 'reference', target: identity, ...intent }),
+        metadata: referenceMetadata(identity, intent),
         matchesDeclaration(handle) {
           const schema = handle.getSchema()
           return schema instanceof z.ZodObject && schema.shape[key] === column

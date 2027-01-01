@@ -9,13 +9,16 @@ import type {
 } from 'valibot'
 import { getMetadata, metadata, pipe } from 'valibot'
 
+import type { CompatibleReference } from '@/providerTypes'
 import type { AnySchema } from '@/types/schema'
 import { SchemaError } from '@/utils'
 
 import type { LazyReferenceMetadata } from './lazyReference'
 import { createLazyReferenceMetadata } from './lazyReference'
+import type { ReferenceOptions } from './referenceIdentity'
+import { referenceMetadata } from './referenceIdentity'
 import { isTableMetadata } from './table'
-import type { ReferenceMetadata, ReferentialAction } from './types'
+import type { ReferenceMetadata } from './types'
 
 /** Minimal table-handle shape accepted by `reference()` (avoids circular imports). */
 type ReferenceTargetHandle<TEntries extends ObjectEntries = ObjectEntries> = {
@@ -53,11 +56,6 @@ type ReferenceTargetSchema<TEntries extends ObjectEntries = ObjectEntries> = Omi
 type ReferenceTarget<TEntries extends ObjectEntries = ObjectEntries> =
   | ReferenceTargetSchema<TEntries>
   | ReferenceTargetHandle<TEntries>
-
-type ReferenceOptions = {
-  onDelete?: ReferentialAction
-  onUpdate?: ReferentialAction
-}
 
 /**
  * Type guard for table handle objects (checks for `getSchema` and `getTableMetadata`).
@@ -116,11 +114,12 @@ function reference<
   schema: S,
   target: () => T,
   key: K &
-    (NonNullable<InferOutput<S>> extends NonNullable<InferOutput<ReferencedColumn<T, K>>>
-      ? NonNullable<InferInput<S>> extends NonNullable<InferInput<ReferencedColumn<T, K>>>
-        ? unknown
-        : never
-      : never),
+    CompatibleReference<
+      InferInput<S>,
+      InferOutput<S>,
+      InferInput<ReferencedColumn<T, K>>,
+      InferOutput<ReferencedColumn<T, K>>
+    >,
   options?: ReferenceOptions,
 ): SchemaWithPipe<readonly [S, MetadataAction<InferOutput<S>, LazyReferenceMetadata>]>
 
@@ -167,15 +166,9 @@ function reference(
 
   return pipe(
     schema.entries[key as string] as never,
-    metadata({
-      kind: 'reference',
-      target: {
-        relation: targetRelation,
-        column: key as string,
-      },
-      ...(options?.onDelete !== undefined ? { onDelete: options.onDelete } : {}),
-      ...(options?.onUpdate !== undefined ? { onUpdate: options.onUpdate } : {}),
-    }),
+    metadata(
+      referenceMetadata({ relation: targetRelation, column: key as string }, options),
+    ),
   )
 }
 

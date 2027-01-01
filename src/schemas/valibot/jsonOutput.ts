@@ -1,4 +1,16 @@
-import { canonical } from '@/storage/jsonFingerprint'
+import type { Fields, NestedOutput } from '@/storage/jsonFingerprint'
+import {
+  NULL,
+  UNDEFINED,
+  arrayShape,
+  canonical,
+  fingerprint,
+  intersectionOutput,
+  literalOutput,
+  objectShape,
+  recordShape,
+  tupleShape,
+} from '@/storage/jsonFingerprint'
 import type { AnySchema } from '@/types/schema'
 
 import { WRAPPER_TYPES } from './wrapperTypes'
@@ -18,83 +30,41 @@ type JsonSchema = AnySchema & {
   literal?: unknown
 }
 
-const NULL = JSON.stringify(['literal', null])
-const UNDEFINED = JSON.stringify(['undefined'])
-
-/** Captures literal distinctions without conflating JSON values and type names. */
-function literal(value: unknown): string[] | undefined {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'boolean' ||
-    (typeof value === 'number' && Number.isFinite(value))
-  )
-    return [JSON.stringify(['literal', value])]
-
-  return undefined
-}
-
-type NestedOutput = (schema: AnySchema) => string[] | undefined
-
-/** Records each member's complete output alternatives rather than only its family. */
-function members(
-  schemas: readonly AnySchema[],
-  nested: NestedOutput,
-): unknown[][] | undefined {
-  const outputs = schemas.map(nested)
-  return outputs.every((output) => output !== undefined)
-    ? outputs.map(canonical)
-    : undefined
-}
+type Nested = NestedOutput<AnySchema>
 
 /** Proves known JSON object fields, including optional fields and typed rest values. */
-function objectOutput(schema: JsonSchema, nested: NestedOutput): string[] | undefined {
-  const entries = Object.entries(schema.entries ?? {}).sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  )
+function objectOutput(schema: JsonSchema, nested: Nested): string[] | undefined {
+  const entries = schema.entries ?? {}
+  const fields: Fields = []
+  for (const key of Object.keys(entries).sort()) {
+    const values = nested(entries[key])
 
-  const outputs = members(
-    entries.map(([, value]) => value),
-    nested,
-  )
+    if (!values) return undefined
 
-  if (!outputs) return undefined
+    fields.push([key, canonical(values)])
+  }
 
-  const fields = entries.map(([key], index) => [key, outputs[index]])
-
-  if (schema.type !== 'object_with_rest') return [JSON.stringify(['object', fields])]
+  if (schema.type !== 'object_with_rest') return objectShape(fields)
 
   const rest = schema.rest && nested(schema.rest)
-  return rest ? [JSON.stringify(['object', fields, canonical(rest)])] : undefined
+  return rest && objectShape(fields, rest)
 }
 
-/** Proves array element, tuple position, and record key/value output types. */
-function collectionOutput(
-  schema: JsonSchema,
-  nested: NestedOutput,
-): string[] | undefined {
-  if (schema.type === 'array') {
-    const item = schema.item && nested(schema.item)
-    return item ? [JSON.stringify(['array', canonical(item)])] : undefined
-  }
+function collectionOutput(schema: JsonSchema, nested: Nested) {
+  if (schema.type === 'array') return arrayShape(schema.item && nested(schema.item))
 
   if (schema.type === 'record') {
-    const outputs =
-      schema.key && schema.value && members([schema.key, schema.value], nested)
-
-    return outputs ? [JSON.stringify(['record', outputs])] : undefined
+    const keys = schema.key && nested(schema.key)
+    const values = schema.value && nested(schema.value)
+    return keys && values && recordShape(keys, values)
   }
 
-  if (!['tuple', 'strict_tuple', 'tuple_with_rest'].includes(schema.type))
-    return undefined
+  if (schema.type === 'tuple_with_rest' && !schema.rest) return undefined
 
-  const outputs = members(schema.items ?? [], nested)
+  if (['tuple', 'strict_tuple', 'tuple_with_rest'].includes(schema.type))
+    return tupleShape(schema.items ?? [], schema.rest, nested)
 
-  if (!outputs) return undefined
-  if (schema.type !== 'tuple_with_rest') return [JSON.stringify(['tuple', outputs])]
-
-  const rest = schema.rest && nested(schema.rest)
-  return rest ? [JSON.stringify(['tuple', outputs, canonical(rest)])] : undefined
+  return undefined
 }
 
 /** Keeps nested optionality and nullability while ignoring SQL column wrappers. */
@@ -130,32 +100,38 @@ function wrappedOutput(
   return result
 }
 
+function pipelineOutput(pipe: NonNullable<JsonSchema['pipe']>) {
+  // A later validation schema proves its parsed output. Opaque transforms
+  // and fallbacks still prevent a structural proof.
+  let output = pipe[0] as AnySchema
+  for (const action of pipe.slice(1)) {
+    if (action.kind === 'schema') output = action as AnySchema
+    else if (action.kind !== 'validation' && action.kind !== 'metadata') return undefined
+  }
+
+  return output
+}
+
 /** Rejects opaque schemas and transformations without executing schema callbacks. */
 function alternatives(
   input: AnySchema,
-  ancestors: Set<AnySchema>,
   column: boolean,
+  visit: (child: AnySchema, column: boolean) => string[] | undefined,
 ): string[] | undefined {
-  if (ancestors.has(input)) return undefined
-
-  const seen = new Set(ancestors).add(input)
   const schema = input as JsonSchema
 
   if (schema.fallback !== undefined) return undefined
 
   if (schema.pipe) {
-    if (
-      schema.pipe
-        .slice(1)
-        .some((action) => action.kind !== 'validation' && action.kind !== 'metadata')
-    )
-      return undefined
+    const output = pipelineOutput(schema.pipe)
 
-    return alternatives(schema.pipe[0] as AnySchema, seen, column)
+    if (!output) return undefined
+
+    return visit(output, column)
   }
 
   if (WRAPPER_TYPES.has(schema.type)) {
-    const inner = schema.wrapped && alternatives(schema.wrapped, seen, column)
+    const inner = schema.wrapped && visit(schema.wrapped, column)
     return wrappedOutput(schema, inner, column)
   }
 
@@ -163,22 +139,23 @@ function alternatives(
     return [JSON.stringify([schema.type])]
 
   if (schema.type === 'null') return [NULL]
-  if (schema.type === 'literal') return literal(schema.literal)
+  if (schema.type === 'literal') return literalOutput([schema.literal])
 
-  if (schema.type === 'picklist' || schema.type === 'enum') {
-    const options = (input as AnySchema & { options: readonly unknown[] }).options.map(
-      literal,
-    )
+  if (schema.type === 'picklist' || schema.type === 'enum')
+    return literalOutput((input as AnySchema & { options: readonly unknown[] }).options)
 
-    return options.every((option) => option !== undefined) ? options.flat() : undefined
+  if (['union', 'variant', 'intersect'].includes(schema.type)) {
+    const options = schema.options?.map((option) => visit(option, column))
+
+    if (!options?.length || !options.every((option) => option !== undefined))
+      return undefined
+
+    return schema.type === 'intersect'
+      ? options.reduce(intersectionOutput)
+      : options.flat()
   }
 
-  if (schema.type === 'union' || schema.type === 'variant') {
-    const options = schema.options?.map((option) => alternatives(option, seen, column))
-    return options?.every((option) => option !== undefined) ? options.flat() : undefined
-  }
-
-  const nested = (child: AnySchema) => alternatives(child, seen, false)
+  const nested = (child: AnySchema) => visit(child, false)
 
   if (['object', 'strict_object', 'object_with_rest'].includes(schema.type))
     return objectOutput(schema, nested)
@@ -188,9 +165,5 @@ function alternatives(
 
 /** Canonical non-null JSON output evidence; native schemas remain private to extraction. */
 export function jsonOutputFingerprint(schema: AnySchema): string | undefined {
-  const outputs = alternatives(schema, new Set(), true)?.filter(
-    (output) => output !== NULL && output !== UNDEFINED,
-  )
-
-  return outputs?.length ? JSON.stringify(canonical(outputs)) : undefined
+  return fingerprint(schema, true, alternatives)
 }

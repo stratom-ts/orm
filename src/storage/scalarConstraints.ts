@@ -1,6 +1,43 @@
 import type { NumberConstraints } from '@/types'
 
-import type { StorageFacts } from './facts'
+import type { StorageFacts, StorageOutputKind } from './facts'
+
+/**
+ * Classifies a literal output as a supported SQL primitive.
+ *
+ * @param value - Runtime value to validate, normalize, or map.
+ *
+ * @returns The primitive output kind, or undefined when the value has no supported kind.
+ */
+function primitiveOutputKind(value: unknown): StorageOutputKind | undefined {
+  if (typeof value === 'string') return 'string'
+  if (typeof value === 'number') return 'number'
+  if (typeof value === 'bigint') return 'bigint'
+  if (typeof value === 'boolean') return 'boolean'
+
+  return undefined
+}
+
+/**
+ * Finds the shared primitive kind of a union's alternatives.
+ *
+ * @param options - Configuration and dependencies for this operation.
+ *
+ * @returns The shared output kind, or undefined when branches disagree or are
+ *   unsupported.
+ */
+function homogeneousOutputKind(
+  options: readonly unknown[] | undefined,
+): StorageOutputKind | undefined {
+  if (!options || options.length === 0) return undefined
+
+  const kind = primitiveOutputKind(options[0])
+
+  if (!kind || !options.every((value) => primitiveOutputKind(value) === kind))
+    return undefined
+
+  return kind
+}
 
 type Constraints = Pick<
   StorageFacts,
@@ -12,10 +49,10 @@ type Constraints = Pick<
 >
 
 /** Adds enclosing numeric constraints while retaining branch-specific facts. */
-function withNumberConstraints(
-  analysis: Constraints,
+function withNumberConstraints<T extends Constraints>(
+  analysis: T,
   outer: NumberConstraints,
-): Constraints {
+): T {
   const numberConstraints = { ...analysis.numberConstraints }
 
   if (outer.minValue !== undefined)
@@ -40,10 +77,10 @@ function withNumberConstraints(
 }
 
 /** Adds enclosing bigint bounds while retaining tighter branch bounds. */
-function withBigintConstraints(
-  analysis: Constraints,
+function withBigintConstraints<T extends Constraints>(
+  analysis: T,
   outer: StorageFacts['bigintConstraints'],
-): Constraints {
+): T {
   const bigintConstraints = { ...analysis.bigintConstraints }
 
   if (
@@ -135,4 +172,25 @@ function narrowFiniteValues(
   })
 }
 
-export { mergeSameKindFacts, narrowFiniteValues }
+/** Preserve the common choices that satisfy the merged bounds. */
+function intersectFiniteValues(
+  previous: Pick<StorageFacts, 'finiteValues'>,
+  current: Constraints & Pick<StorageFacts, 'finiteValues'>,
+): readonly unknown[] | undefined {
+  const left = previous.finiteValues
+  const right = current.finiteValues
+  const values =
+    left && right ? left.filter((value) => right.includes(value)) : (left ?? right)
+
+  return narrowFiniteValues(values, current)
+}
+
+export {
+  withNumberConstraints,
+  withBigintConstraints,
+  intersectFiniteValues,
+  primitiveOutputKind,
+  homogeneousOutputKind,
+  mergeSameKindFacts,
+  narrowFiniteValues,
+}

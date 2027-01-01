@@ -1,4 +1,4 @@
-﻿import { z } from 'zod'
+import { z } from 'zod'
 
 import { buildTableHandle } from '@/defineTable'
 import { createTableMetadata } from '@/schemas/actions/table'
@@ -8,7 +8,6 @@ import { zodWriteParser } from '@/schemas/zod/writeParser'
 import { SchemaError } from '@/utils'
 
 import type {
-  ColumnMetadata,
   NamespaceIdentifierInput,
   NativeTableHandle,
   ReferenceOptions,
@@ -16,6 +15,8 @@ import type {
   TableMetadata,
   TableOptions,
 } from './index.js'
+
+import type { ColumnOptions, CompatibleReference } from './providerTypes.js'
 
 type Field =
   | z.ZodObject<z.core.$ZodLooseShape, z.core.$ZodObjectConfig>
@@ -37,19 +38,6 @@ type Field =
   | z.ZodDefault
   | z.ZodPrefault
   | z.ZodPipe
-
-type ColumnOptions = Pick<
-  ColumnMetadata,
-  | 'name'
-  | 'unique'
-  | 'physicalType'
-  | 'mapParam'
-  | 'mapResult'
-  | 'comment'
-  | 'databaseDefault'
-  | 'generation'
-  | 'readonly'
->
 
 declare const columnMetadata: unique symbol
 
@@ -101,13 +89,6 @@ type ReferenceField<S extends Field> = NativeField<S> & {
 type EagerField<T> =
   RequiredValidator<T> extends infer S extends Field ? ReferenceField<S> : never
 
-type Compatible<S extends Field, T extends Field> =
-  NonNullable<z.output<S>> extends NonNullable<z.output<T>>
-    ? NonNullable<z.input<S>> extends NonNullable<z.input<T>>
-      ? unknown
-      : never
-    : never
-
 /** Borrow a target validator, or supply a local validator and resolve the target later. */
 function reference<T extends ReferenceTarget, K extends keyof TargetFields<T> & string>(
   target: T,
@@ -121,7 +102,13 @@ function reference<
 >(
   field: S,
   target: () => T,
-  key: K & Compatible<S, TargetFields<T>[K]>,
+  key: K &
+    CompatibleReference<
+      z.input<S>,
+      z.output<S>,
+      z.input<TargetFields<T>[K]>,
+      z.output<TargetFields<T>[K]>
+    >,
   options?: ReferenceOptions,
 ): S
 
@@ -202,7 +189,9 @@ function defineTable<
 >(
   name: Name,
   columns: S | z.ZodObject<S>,
-  options: Omit<TableOptions<S, Namespace>, 'primaryKey'> & { primaryKey: PrimaryKey<S> },
+  options: Omit<TableOptions<S, Namespace>, 'primaryKey'> & {
+    primaryKey: PrimaryKey<S> | readonly PrimaryKey<S>[]
+  },
 ): NativeTableHandle<
   z.ZodObject<S>,
   Name,

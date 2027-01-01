@@ -4,7 +4,11 @@ import type { AnySchema } from '@/types/schema'
 import { SchemaError } from '@/utils'
 
 import type { ReferenceOptions, ReferenceTarget } from './reference'
-import { pinReferenceTarget } from './referenceIdentity'
+import {
+  pinReferenceTarget,
+  referenceActions,
+  referenceMetadata,
+} from './referenceIdentity'
 import type { ReferenceMetadata } from './types'
 
 /** Deferred reference intent. Reading metadata does not evaluate the target. */
@@ -60,10 +64,7 @@ function createLazyReferenceMetadata(
   options?: ReferenceOptions,
 ): LazyReferenceMetadata {
   const pin = pinReferenceTarget(column)
-  const actions = {
-    ...(options?.onDelete === undefined ? {} : { onDelete: options.onDelete }),
-    ...(options?.onUpdate === undefined ? {} : { onUpdate: options.onUpdate }),
-  }
+  const actions = referenceActions(options)
 
   return Object.freeze({
     kind: 'lazy-reference',
@@ -71,7 +72,7 @@ function createLazyReferenceMetadata(
     resolve() {
       const { relation, schema } = resolveTarget(target, column)
       return Object.freeze({
-        metadata: Object.freeze({ kind: 'reference', target: pin(relation), ...actions }),
+        metadata: referenceMetadata(pin(relation), actions),
         schema: schema.entries[column],
       })
     },
