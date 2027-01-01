@@ -4,8 +4,25 @@ import type { RelationIdentityInput } from './relation'
 import { createRelationInput, sameRelationInput } from './relation'
 import type { ReferenceMetadata } from './types'
 
+type ReferenceOptions = Pick<ReferenceMetadata, 'onDelete' | 'onUpdate'>
+
+function referenceActions(options?: ReferenceOptions): ReferenceOptions {
+  return {
+    ...(options?.onDelete === undefined ? {} : { onDelete: options.onDelete }),
+    ...(options?.onUpdate === undefined ? {} : { onUpdate: options.onUpdate }),
+  }
+}
+
+/** Preserve only the declared relation, key and referential actions. */
+function referenceMetadata(
+  target: ReferenceMetadata['target'],
+  options?: ReferenceOptions,
+): ReferenceMetadata {
+  return Object.freeze({ kind: 'reference', target, ...referenceActions(options) })
+}
+
 /** A deferred declaration can be reused across graphs but cannot switch relations. */
-export function pinReferenceTarget(
+function pinReferenceTarget(
   column: string,
 ): (relation: RelationIdentityInput) => ReferenceMetadata['target'] {
   let pinned: ReferenceMetadata['target'] | undefined
@@ -30,3 +47,6 @@ export function pinReferenceTarget(
     return pinned
   }
 }
+
+export type { ReferenceOptions }
+export { referenceActions, referenceMetadata, pinReferenceTarget }

@@ -3,6 +3,7 @@ import { metadata } from 'valibot'
 
 import type { AnySchema } from '@/types/schema'
 
+import { columnMetadata } from './columnOptions'
 import { findSchemaMetadata } from './metadata'
 import type { ColumnMetadata } from './types'
 
@@ -20,7 +21,7 @@ export function column<
   TInput = unknown,
   TConfig extends Omit<ColumnMetadata, 'kind'> = Omit<ColumnMetadata, 'kind'>,
 >(config: TConfig): MetadataAction<TInput, TConfig & { kind: 'column' }> {
-  return metadata({ ...config, kind: 'column' }) as MetadataAction<
+  return metadata(columnMetadata(config)) as MetadataAction<
     TInput,
     TConfig & { kind: 'column' }
   >

@@ -1,14 +1,16 @@
 import { z } from 'zod'
 
 import type { ColumnMetadata } from '@/schemas'
+import { columnMetadata, columnOptions } from '@/schemas/actions/columnOptions'
 import type { TableColumn, TableColumns } from '@/schemas/tableColumns'
 import type { StorageFacts } from '@/storage'
+import { emptyOutput, retainScalarFacts } from '@/storage/compositeFacts'
+import type { OutputFacts } from '@/storage/facts'
 import { SchemaError } from '@/utils'
 import type { ColumnOptions, Field } from '@/zod'
 
-import { compositeFacts, emptyOutput, structuredFacts } from './compositeFacts'
-import type { OutputFacts } from './scalarFacts'
-import { retainScalarFacts, scalarFacts } from './scalarFacts'
+import { compositeFacts, structuredFacts } from './compositeFacts'
+import { scalarFacts } from './scalarFacts'
 
 // Zod merges registry entries on clones. Keep the latest annotation together.
 type Annotation = {
@@ -21,22 +23,10 @@ const metadata = z.registry<Annotation>()
 /** Attach storage options to a fresh schema without affecting other uses of the field. */
 function withColumnMetadata<S extends Field>(field: S, options: ColumnOptions): S {
   for (const key of Object.keys(options))
-    if (
-      ![
-        'name',
-        'unique',
-        'physicalType',
-        'mapParam',
-        'mapResult',
-        'comment',
-        'databaseDefault',
-        'generation',
-        'readonly',
-      ].includes(key)
-    )
+    if (!Object.hasOwn(columnOptions, key))
       throw new SchemaError({ message: 'unsupported Zod column option ' + key })
   const copy = field.clone() as S
-  metadata.add(copy, { options: { kind: 'column', ...options } })
+  metadata.add(copy, { options: columnMetadata(options) })
   return copy
 }
 
@@ -266,7 +256,10 @@ function storageFacts(field: Field, name: string, declaration = field): StorageF
   return withInput(field, name, facts)
 }
 
-function zodTableColumns(shape: Record<string, Field>, primaryKey: string): TableColumns {
+function zodTableColumns(
+  shape: Record<string, Field>,
+  primaryKey: string | readonly string[],
+): TableColumns {
   const fields: TableColumns = new Map(
     Object.entries(shape).map(([name, field]) => [
       name,
@@ -278,14 +271,17 @@ function zodTableColumns(shape: Record<string, Field>, primaryKey: string): Tabl
     ]),
   )
 
+  const keys = typeof primaryKey === 'string' ? [primaryKey] : primaryKey
+
   if (
-    typeof primaryKey !== 'string' ||
-    !['string', 'number', 'bigint'].includes(
-      fields.get(primaryKey)?.facts.outputKind ?? '',
+    !Array.isArray(keys) ||
+    keys.some(
+      (key: string) =>
+        !['string', 'number', 'bigint'].includes(fields.get(key)?.facts.outputKind ?? ''),
     )
   )
     throw new SchemaError({
-      message: 'Zod primaryKey must name a declared string, number or bigint column',
+      message: 'Zod primaryKey must name declared string, number or bigint columns',
     })
 
   return fields

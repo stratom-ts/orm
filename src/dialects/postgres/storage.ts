@@ -1,4 +1,5 @@
 import type { StorageFacts, StorageStringFormat } from '@/storage'
+import { withBigintConstraints, withNumberConstraints } from '@/storage/scalarConstraints'
 import type { NumberConstraints, StringConstraints } from '@/types'
 import { SchemaError, isNumber } from '@/utils'
 
@@ -295,50 +296,6 @@ function inferPostgresNumberOutputType(constraints: NumberConstraints): SqlDataT
   return inferPostgresNumberType(constraints)
 }
 
-function withNumberFacts(facts: StorageFacts, outer: NumberConstraints): StorageFacts {
-  const numberConstraints = { ...facts.numberConstraints }
-
-  if (outer.minValue !== undefined)
-    numberConstraints.minValue = Math.max(
-      numberConstraints.minValue ?? -Infinity,
-      outer.minValue,
-    )
-
-  if (outer.maxValue !== undefined)
-    numberConstraints.maxValue = Math.min(
-      numberConstraints.maxValue ?? Infinity,
-      outer.maxValue,
-    )
-
-  if (outer.isInteger) numberConstraints.isInteger = true
-  if (outer.isSafeInteger) numberConstraints.isSafeInteger = true
-
-  return { ...facts, numberConstraints }
-}
-
-function withBigintFacts(
-  facts: StorageFacts,
-  outer: StorageFacts['bigintConstraints'],
-): StorageFacts {
-  const bigintConstraints = { ...facts.bigintConstraints }
-
-  if (
-    outer.minValue !== undefined &&
-    (bigintConstraints.minValue === undefined ||
-      outer.minValue > bigintConstraints.minValue)
-  )
-    bigintConstraints.minValue = outer.minValue
-
-  if (
-    outer.maxValue !== undefined &&
-    (bigintConstraints.maxValue === undefined ||
-      outer.maxValue < bigintConstraints.maxValue)
-  )
-    bigintConstraints.maxValue = outer.maxValue
-
-  return { ...facts, bigintConstraints }
-}
-
 /** Widens compatible branch storage without changing the output family. */
 function inferPostgresCompositeType(
   facts: StorageFacts,
@@ -363,12 +320,21 @@ function inferPostgresCompositeType(
 
   const constrainedBranches =
     kind === 'number'
-      ? branches.map((branch) => withNumberFacts(branch, facts.numberConstraints))
+      ? branches.map((branch) => withNumberConstraints(branch, facts.numberConstraints))
       : kind === 'bigint'
-        ? branches.map((branch) => withBigintFacts(branch, facts.bigintConstraints))
+        ? branches.map((branch) => withBigintConstraints(branch, facts.bigintConstraints))
         : branches
 
-  const types = constrainedBranches.map(inferBranch)
+  const types = constrainedBranches.map((branch) => {
+    const type = inferBranch(branch)
+
+    // Finite strings default to text, but a validation stage can prove the
+    // same native format as the other branches of this composite.
+    if (kind === 'string' && branch.finiteEvidence && type === 'text')
+      return inferPostgresFormatType(branch) ?? type
+
+    return type
+  })
 
   if (types.some((type) => !type)) return unsupportedCompositeType(composite.kind)
 

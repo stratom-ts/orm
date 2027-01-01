@@ -11,33 +11,41 @@ const typescript6CompilerFolder = dirname(
   createRequire(typescript6Package).resolve('@typescript/old/package.json'),
 )
 
+// Preserve relative declaration imports so Zod uses the root table-handle brand.
+async function writeProviderDeclaration(name: string, directory: string) {
+  const entry = resolve(import.meta.dirname, 'src/' + name + '.ts')
+  const source = await readFile(entry, 'utf8')
+  const result = ts.transpileDeclaration(source, {
+    fileName: entry,
+    reportDiagnostics: true,
+  })
+
+  if (result.diagnostics?.length)
+    throw new Error(
+      result.diagnostics
+        .map((diagnostic) =>
+          ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
+        )
+        .join('\n'),
+    )
+
+  if (result.outputText.includes("from '@/"))
+    throw new Error('Unresolved source alias in ' + name + '.d.ts')
+
+  await writeFile(resolve(directory, name + '.d.ts'), result.outputText)
+}
+
 export default defineConfig({
   plugins: [
     dts({
       include: ['src/**/*.ts'],
       async afterBuild(files) {
-        // Keep the optional provider's type imports pointing at the root handle brand.
-        const entry = resolve(import.meta.dirname, 'src/zod.ts')
-        const source = await readFile(entry, 'utf8')
-        const zod = ts.transpileDeclaration(source, {
-          fileName: entry,
-          reportDiagnostics: true,
-        })
-
-        if (zod.diagnostics?.length)
-          throw new Error(
-            zod.diagnostics
-              .map((diagnostic) =>
-                ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
-              )
-              .join('\n'),
-          )
-
         const zodPath = [...files.keys()].find((file) => file.endsWith('/zod.d.ts'))
 
         if (!zodPath) throw new Error('Missing Zod declarations')
 
-        await writeFile(zodPath, zod.outputText)
+        await writeProviderDeclaration('providerTypes', dirname(zodPath))
+        await writeProviderDeclaration('zod', dirname(zodPath))
 
         // Both entries must refer to the same unique-symbol table-handle brand.
         const path = [...files.keys()].find((file) => file.endsWith('/schema.d.ts'))

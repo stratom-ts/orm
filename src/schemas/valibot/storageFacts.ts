@@ -1,5 +1,11 @@
 import type { StorageFacts, StorageOutputKind } from '@/storage'
-import { mergeSameKindFacts, narrowFiniteValues } from '@/storage/scalarConstraints'
+import { compositeOutput, retainScalarFacts } from '@/storage/compositeFacts'
+import { isJsonPrimitive } from '@/storage/jsonFingerprint'
+import {
+  homogeneousOutputKind,
+  narrowFiniteValues,
+  primitiveOutputKind,
+} from '@/storage/scalarConstraints'
 import type { NumberConstraints, StringConstraints } from '@/types'
 import type { AnySchema } from '@/types/schema'
 
@@ -58,43 +64,6 @@ const OUTPUT_KINDS: Readonly<Partial<Record<string, StorageOutputKind>>> = {
   loose_tuple: 'json',
   strict_tuple: 'json',
   tuple_with_rest: 'json',
-}
-
-/**
- * Classifies a literal output as a supported SQL primitive.
- *
- * @param value - Runtime value to validate, normalize, or map.
- *
- * @returns The primitive output kind, or undefined when the value has no supported kind.
- */
-function primitiveOutputKind(value: unknown): StorageOutputKind | undefined {
-  if (typeof value === 'string') return 'string'
-  if (typeof value === 'number') return 'number'
-  if (typeof value === 'bigint') return 'bigint'
-  if (typeof value === 'boolean') return 'boolean'
-
-  return undefined
-}
-
-/**
- * Finds the shared primitive kind of a union's alternatives.
- *
- * @param options - Configuration and dependencies for this operation.
- *
- * @returns The shared output kind, or undefined when branches disagree or are
- *   unsupported.
- */
-function homogeneousOutputKind(
-  options: unknown[] | undefined,
-): StorageOutputKind | undefined {
-  if (!options || options.length === 0) return undefined
-
-  const kind = primitiveOutputKind(options[0])
-
-  if (!kind || !options.every((value) => primitiveOutputKind(value) === kind))
-    return undefined
-
-  return kind
 }
 
 /**
@@ -327,14 +296,6 @@ function changesValue(schema: AnySchema): boolean {
   )
 }
 
-function hasValidFiniteOutput(analysis: RecursiveAnalysis): boolean {
-  return (
-    analysis.finiteValues === undefined ||
-    analysis.outputKind === undefined ||
-    (narrowFiniteValues(analysis.finiteValues, analysis)?.length ?? 0) > 0
-  )
-}
-
 function retainSameKindEvidence(
   previous: RecursiveAnalysis,
   facts: RecursiveAnalysis,
@@ -345,46 +306,11 @@ function retainSameKindEvidence(
   )
     return undefined
 
-  const retained = { ...facts }
-  mergeSameKindFacts(previous, retained)
-  retained.finiteValues = narrowFiniteValues(
-    previous.finiteValues && facts.finiteValues
-      ? previous.finiteValues.filter((value) => facts.finiteValues!.includes(value))
-      : (previous.finiteValues ?? facts.finiteValues),
-    retained,
-  )
-  retained.outputMayBeUndefined = facts.outputMayBeUndefined
-
-  if (previous.composite) {
-    const branchFacts =
-      facts.outputKind === 'bigint' ? { ...facts, bigintConstraints: {} } : facts
-
-    const branches = previous.composite.branches
-      .map((branch) => retainSameKindEvidence(branch, branchFacts))
-      .filter((branch): branch is RecursiveAnalysis => branch !== undefined)
-
-    retained.composite = {
-      ...previous.composite,
-      branches,
-    }
-    retained.finiteEvidence = previous.finiteEvidence
-    retained.singletonValue = previous.singletonValue
-    retained.finiteSourceValues = previous.finiteSourceValues
-    retained.jsonShape = previous.jsonShape
-  } else if (
-    previous.finiteEvidence !== undefined &&
-    facts.finiteEvidence === undefined
-  ) {
-    retained.finiteEvidence = previous.finiteEvidence
-    retained.singletonValue = previous.singletonValue
-    retained.finiteSourceValues = previous.finiteSourceValues
-    retained.jsonShape = previous.jsonShape
-    retained.composite = undefined
-  }
+  const retained = { ...facts, ...retainScalarFacts(previous, { ...facts }) }
 
   if (previous.jsonOutputCompatible === false) retained.jsonOutputCompatible = false
 
-  return hasValidFiniteOutput(retained) ? retained : undefined
+  return retained.finiteValues?.length === 0 ? undefined : retained
 }
 
 function applyTransformation(result: RecursiveAnalysis, action: PipeAction): void {
@@ -623,67 +549,9 @@ function leafEvidence(
   }
 }
 
-function applyCommonNumberConstraints(
-  result: RecursiveAnalysis,
-  type: 'union' | 'variant' | 'intersect',
-  branches: readonly RecursiveAnalysis[],
-): void {
-  const constraints = branches.map((branch) => branch.numberConstraints)
-  const allBounded = (key: 'minValue' | 'maxValue') =>
-    constraints.every((item) => item[key] !== undefined)
-
-  result.numberConstraints = {
-    ...(constraints.every((item) => item.isInteger) ? { isInteger: true } : {}),
-    ...(constraints.every((item) => item.isSafeInteger) ? { isSafeInteger: true } : {}),
-    ...(allBounded('minValue')
-      ? {
-          minValue:
-            type === 'intersect'
-              ? Math.max(...constraints.map((item) => item.minValue!))
-              : Math.min(...constraints.map((item) => item.minValue!)),
-        }
-      : {}),
-    ...(allBounded('maxValue')
-      ? {
-          maxValue:
-            type === 'intersect'
-              ? Math.min(...constraints.map((item) => item.maxValue!))
-              : Math.max(...constraints.map((item) => item.maxValue!)),
-        }
-      : {}),
-  }
-}
-
-function isJsonPrimitiveValue(value: unknown): boolean {
-  return (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'boolean' ||
-    (typeof value === 'number' && Number.isFinite(value))
-  )
-}
-
 function isJsonChoiceSchema(schema: AnySchema): boolean {
   const options = (schema as AnySchema & { options?: unknown[] }).options
-  return !!options?.length && options.every(isJsonPrimitiveValue)
-}
-
-function applyCommonStringFormats(
-  result: RecursiveAnalysis,
-  nonNull: readonly RecursiveAnalysis[],
-): void {
-  if (result.outputKind !== 'string') return
-
-  const formats = nonNull[0].stringFormats
-  const common = nonNull.every(
-    (branch) =>
-      branch.stringFormats.length === formats.length &&
-      branch.stringFormats.every((format) => formats.includes(format)),
-  )
-
-  if (!common) return
-
-  result.stringFormats = [...formats]
+  return !!options?.length && options.every(isJsonPrimitive)
 }
 
 const storageAnalysis = {
@@ -835,37 +703,13 @@ const storageAnalysis = {
     const type = schema.type as 'union' | 'variant' | 'intersect'
     const options = (schema as AnySchema & { options?: readonly AnySchema[] }).options
     const branches = options?.map((branch) => this.analyzeNode(branch)) ?? []
-    const nonNull = branches.filter((branch) => !branch.nullOnly)
-    const commonKind = nonNull[0]?.outputKind
-    result.composite = {
-      kind: type === 'intersect' ? 'intersection' : 'alternatives',
-      branches,
-    }
-    result.nullOnly = branches.length > 0 && branches.every((branch) => branch.nullOnly)
-    const combine = type === 'intersect' ? 'every' : 'some'
-    result.nullable = branches[combine]((branch) => branch.nullable)
+    const intersection = type === 'intersect'
+    const combine = intersection ? 'every' : 'some'
+    Object.assign(result, compositeOutput(branches, intersection))
     result.allowsUndefined = branches[combine]((branch) => branch.allowsUndefined)
     result.outputMayBeUndefined = branches[combine](
       (branch) => branch.outputMayBeUndefined,
     )
-    result.outputState = branches.some((branch) => branch.outputState === 'unresolved')
-      ? 'unresolved'
-      : 'unsupported'
-    result.outputKind =
-      commonKind && nonNull.every((branch) => branch.outputKind === commonKind)
-        ? commonKind
-        : undefined
-
-    if (result.outputState !== 'unresolved' && (result.outputKind || result.nullOnly))
-      result.outputState = 'known'
-
-    if (result.outputKind === 'json') {
-      const shapes = nonNull.map((branch) => branch.jsonShape)
-      result.jsonShape = shapes.every((shape) => shape === shapes[0])
-        ? shapes[0]
-        : 'mixed'
-    }
-
     result.jsonOutputCompatible =
       branches.length > 0 &&
       branches.every(
@@ -873,14 +717,6 @@ const storageAnalysis = {
           branch.nullOnly ||
           (!branch.outputMayBeUndefined && branch.jsonOutputCompatible === true),
       )
-
-    if (result.outputKind === 'number' && nonNull.length)
-      applyCommonNumberConstraints(result, type, nonNull)
-
-    if (type !== 'intersect' && branches.every((branch) => branch.finiteValues))
-      result.finiteValues = branches.flatMap((branch) => branch.finiteValues ?? [])
-
-    applyCommonStringFormats(result, nonNull)
   },
 
   jsonOutputCompatibleForLeaf(schema: AnySchema, result: RecursiveAnalysis): boolean {
@@ -892,7 +728,7 @@ const storageAnalysis = {
       ((schema.type === 'enum' || schema.type === 'picklist') &&
         isJsonChoiceSchema(schema)) ||
       (schema.type === 'literal' &&
-        isJsonPrimitiveValue((schema as AnySchema & { literal?: unknown }).literal)) ||
+        isJsonPrimitive((schema as AnySchema & { literal?: unknown }).literal)) ||
       (result.outputKind === 'json' && this.isJsonShapeSchema(schema, new Set([schema])))
     )
   },
