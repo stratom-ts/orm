@@ -325,7 +325,16 @@ function inferPostgresCompositeType(
         ? branches.map((branch) => withBigintConstraints(branch, facts.bigintConstraints))
         : branches
 
-  const types = constrainedBranches.map(inferBranch)
+  const types = constrainedBranches.map((branch) => {
+    const type = inferBranch(branch)
+
+    // Finite strings default to text, but a validation stage can prove the
+    // same native format as the other branches of this composite.
+    if (kind === 'string' && branch.finiteEvidence && type === 'text')
+      return inferPostgresFormatType(branch) ?? type
+
+    return type
+  })
 
   if (types.some((type) => !type)) return unsupportedCompositeType(composite.kind)
 

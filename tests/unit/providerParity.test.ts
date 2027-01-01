@@ -2,6 +2,8 @@
   bigint,
   getDotPath,
   intersect,
+  ipv4,
+  literal,
   maxLength,
   maxValue,
   minLength,
@@ -222,7 +224,74 @@ const text = pipe(string(), uuid())
 const bounded = pipe(number(), minValue(1), maxValue(5))
 const zBounded = z.number().min(1).max(5)
 const integer = pipe(number(), safeInteger())
+const choices = picklist([1, 2] as number[])
+const zChoices = z.literal([1, 2] as number[])
+const disjoint = picklist([3, 4] as number[])
+const zDisjoint = z.literal([3, 4] as number[])
+const overlap = picklist([2, 4] as number[])
+const zOverlap = z.literal([2, 4] as number[])
+const excluded = picklist([1, 4] as number[])
+const zExcluded = z.literal([1, 4] as number[])
+const id = 'f81d4fae-7dec-11d0-a765-00a0c91e6bf6'
+const ids = picklist([id] as string[])
+const zIds = z.enum([id] as string[])
 const storage = [
+  [
+    'a later union with an unreachable finite choice',
+    pipe(choices, union([choices, disjoint])),
+    zChoices.pipe(z.union([zChoices, zDisjoint])),
+    'smallint',
+    'INTEGER',
+  ],
+  [
+    'a later union with an unreachable singleton',
+    pipe(choices, union([literal<number>(100000), choices])),
+    zChoices.pipe(z.union([z.literal<number>(100000), zChoices])),
+    'smallint',
+    'INTEGER',
+  ],
+  [
+    'a later union with a fully excluded nested union',
+    pipe(choices, union([union([disjoint, disjoint]), choices])),
+    zChoices.pipe(z.union([z.union([zDisjoint, zDisjoint]), zChoices])),
+    'smallint',
+    'INTEGER',
+  ],
+  [
+    'an intersection narrowed to the common finite value',
+    intersect([choices, picklist([2, 100000] as number[])]),
+    z.intersection(zChoices, z.literal([2, 100000] as number[])),
+    'smallint',
+    'INTEGER',
+  ],
+  [
+    'a UUID validator before plain and finite string alternatives',
+    pipe(text, union([string(), ids])),
+    z.uuid().pipe(z.union([z.string(), zIds])),
+    'uuid',
+    'TEXT',
+  ],
+  [
+    'a UUID validator after plain and finite string alternatives',
+    pipe(union([ids, string()]), text),
+    z.union([zIds, z.string()]).pipe(z.uuid()),
+    'uuid',
+    'TEXT',
+  ],
+  [
+    'a UUID validator before a singleton and a plain string',
+    pipe(text, union([literal<string>(id), string()])),
+    z.uuid().pipe(z.union([z.literal<string>(id), z.string()])),
+    'uuid',
+    'TEXT',
+  ],
+  [
+    'plain string alternatives without format evidence',
+    union([string(), ids]),
+    z.union([z.string(), zIds]),
+    'text',
+    'TEXT',
+  ],
   [
     'integer range',
     intersect([integer, bounded]),
@@ -289,6 +358,97 @@ it.each(storage)(
     }
   },
 )
+
+const nullableUnion = union([choices, intersect([nullable(choices), nullable(disjoint)])])
+const zNullableUnion = z.union([
+  zChoices,
+  z.intersection(zChoices.nullable(), zDisjoint.nullable()),
+])
+
+it.each([
+  [
+    'a narrowed choice',
+    pipe(nullable(choices), union([choices, nullable(disjoint)])),
+    zChoices.nullable().pipe(z.union([zChoices, zDisjoint.nullable()])),
+  ],
+  ['an intersection', nullableUnion, zNullableUnion],
+  [
+    'a piped intersection',
+    pipe(nullable(choices), nullableUnion),
+    zChoices.nullable().pipe(zNullableUnion),
+  ],
+] as const)(
+  'should keep a reachable null when %s has no other common value',
+  (_, field, zField) => {
+    const one = defineTable('proofs', { id: string(), field }, primary)
+    const two = zodTable('proofs', { id: z.string(), field: zField }, primary)
+    for (const table of [one, two]) {
+      const facts = tableColumns(table).get('field')!.facts
+      expect(facts.nullable).toBe(true)
+      expect(validateInsertRow(table, { id, field: null })).toEqual({ id, field: null })
+      expect(postgresDialect.schema.inferColumnType(facts)).toBe('smallint')
+      expect(sqliteDialect.schema.inferColumnType(facts)).toBe('INTEGER')
+    }
+  },
+)
+
+it.each([
+  [
+    'all alternatives',
+    pipe(choices, union([disjoint, disjoint])),
+    zChoices.pipe(z.union([zDisjoint, zDisjoint])),
+  ],
+  [
+    'a required singleton',
+    pipe(choices, intersect([literal<number>(1), literal<number>(3)])),
+    zChoices.pipe(z.intersection(z.literal<number>(1), z.literal<number>(3))),
+  ],
+  [
+    'a required earlier intersection member',
+    pipe(intersect([choices, disjoint]), choices),
+    z.intersection(zChoices, zDisjoint).pipe(zChoices),
+  ],
+  [
+    'the finite member of a number intersection with a later bound',
+    pipe(intersect([choices, number()]), minValue(3)),
+    z.intersection(zChoices, z.number()).pipe(z.number().min(3)),
+  ],
+  [
+    'the finite member of a bigint intersection with a later bound',
+    pipe(intersect([picklist([1n, 2n] as bigint[]), bigint()]), minValue(3n)),
+    z.intersection(z.literal([1n, 2n] as bigint[]), z.bigint()).pipe(z.bigint().min(3n)),
+  ],
+  // Each pair overlaps, but no single choice survives all three validators.
+  [
+    'the only common choice of a later intersection',
+    pipe(excluded, intersect([choices, overlap])),
+    zExcluded.pipe(z.intersection(zChoices, zOverlap)),
+  ],
+  [
+    'the only common choice of an earlier intersection',
+    pipe(intersect([choices, overlap]), excluded),
+    z.intersection(zChoices, zOverlap).pipe(zExcluded),
+  ],
+] as const)('should reject a pipeline that excludes %s', (_, field, zod) => {
+  const one = defineTable('proofs', { id: string(), field }, primary)
+  const two = zodTable('proofs', { id: z.string(), field: zod }, primary)
+  for (const table of [one, two]) {
+    const facts = tableColumns(table).get('field')!.facts
+    expect(() => postgresDialect.schema.inferColumnType(facts)).toThrow(SchemaError)
+    expect(() => sqliteDialect.schema.inferColumnType(facts)).toThrow(SchemaError)
+  }
+})
+
+it('should reject conflicting native string formats even on finite alternatives', () => {
+  const field = pipe(text, union([string(), pipe(ids, ipv4())]))
+  const zField = z.uuid().pipe(z.union([z.string(), zIds.pipe(z.ipv4())]))
+  const one = defineTable('proofs', { id: string(), field }, primary)
+  const two = zodTable('proofs', { id: z.string(), field: zField }, primary)
+  for (const table of [one, two]) {
+    const facts = tableColumns(table).get('field')!.facts
+    expect(() => postgresDialect.schema.inferColumnType(facts)).toThrow(SchemaError)
+  }
+})
 
 it('should prove equivalent closed JSON outputs across intersections and validation pipes', () => {
   const first = object({ a: string() })

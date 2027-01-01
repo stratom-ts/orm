@@ -55,14 +55,65 @@ function commonConstraints(
   }
 }
 
+function onlyNull(branch: StorageFacts): StorageFacts {
+  return { ...branch, nullOnly: true, outputKind: undefined, finiteValues: [null] }
+}
+
+/** Finite intersection members must all accept the same value. */
+function intersectChoices(branches: StorageFacts[]): StorageFacts[] {
+  const choices = branches.flatMap((branch) =>
+    branch.finiteValues ? [branch.finiteValues] : [],
+  )
+
+  if (choices.length === 0) return branches
+
+  const common = choices.reduce((values, options) => {
+    const allowed = new Set(options)
+    return values.filter((value) => allowed.has(value))
+  })
+
+  if (!common.length)
+    return branches.every((branch) => branch.nullable) ? branches.map(onlyNull) : []
+
+  // A later bound applies to the intersection's common values, including on a
+  // broader member that supplied no choices of its own.
+  return branches.map((branch) => ({ ...branch, finiteValues: common }))
+}
+
+/** A union can lose a choice. An intersection needs every member to succeed. */
+function reachableBranches(
+  branches: StorageFacts[],
+  intersection: boolean,
+): StorageFacts[] {
+  if (intersection) return intersectChoices(branches)
+
+  return branches.flatMap((branch) => {
+    if (branch.nullOnly || branch.finiteValues?.length !== 0) return [branch]
+
+    return branch.nullable ? [onlyNull(branch)] : []
+  })
+}
+
 /** Preserve each storage alternative so the selected dialect decides compatibility. */
-function compositeOutput(branches: StorageFacts[], intersection: boolean): OutputFacts {
-  const members = branches.filter((b) => !b.nullOnly)
+function compositeOutput(options: StorageFacts[], intersection: boolean): OutputFacts {
+  const branches = reachableBranches(options, intersection)
+
+  // Keep the family of an exhausted pipeline so a later same-kind validator
+  // cannot revive it by erasing its empty finite evidence.
+  const members = (branches.length ? branches : options).filter((b) => !b.nullOnly)
   const first = members.at(0)
   const outputKind =
     first && members.every((b) => b.outputKind === first.outputKind)
       ? first.outputKind
       : undefined
+
+  if (!branches.length)
+    return {
+      ...emptyOutput(),
+      outputKind,
+      composite: { kind: intersection ? 'intersection' : 'alternatives', branches },
+      finiteValues: [],
+    }
 
   const nullOnly = branches.length > 0 && !members.length
   const result: OutputFacts = {
@@ -89,7 +140,7 @@ function compositeOutput(branches: StorageFacts[], intersection: boolean): Outpu
     if (result.jsonShape !== 'mixed') result.defaultJsonShape = result.jsonShape
   }
 
-  if (!intersection && members.every((b) => b.finiteValues))
+  if (members.every((b) => b.finiteValues))
     result.finiteValues = [...new Set(members.flatMap((b) => b.finiteValues!))]
 
   commonConstraints(result, members, intersection)
@@ -127,14 +178,14 @@ function retainScalarFacts(
   if (previous.composite) {
     const { kind, branches } = previous.composite
 
-    const narrowed = branches
+    const retained = branches
       .filter((b) => !b.nullOnly)
       .map((branch) => ({
         ...branch,
         ...retainScalarFacts(branch, { ...current }, budget),
       }))
-      .filter((branch) => !branch.finiteValues || branch.finiteValues.length > 0)
 
+    const narrowed = reachableBranches(retained, kind === 'intersection')
     current.composite = { kind, branches: narrowed }
 
     if (narrowed.every((b) => b.finiteValues))
