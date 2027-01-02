@@ -23,7 +23,8 @@ const browser = {
  export const Rows = defineTable('rows', {id:string(), active:pipe(boolean(),column({name:'is_active'}))}, {primaryKey:'id'})`,
   zod: `import {defineTable, column} from '@stratom/orm/zod'
  import {z} from 'zod'
- export const Rows = defineTable('rows', {id:z.string(), active:column(z.boolean(),{name:'is_active'})}, {primaryKey:'id'})`,
+ const flag = z.codec(z.enum(['y','n']),z.boolean(),{encode:b=>b?'y':'n',decode:s=>s==='y'})
+ export const Rows = defineTable('rows', {id:z.string(), active:column(z.boolean(),{name:'is_active',storage:flag})}, {primaryKey:'id'})`,
 }
 
 const server = `import {createDatabase} from '@stratom/orm'

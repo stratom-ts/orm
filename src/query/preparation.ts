@@ -428,6 +428,17 @@ class SelectPreparation {
     if (pred.kind === 'exists')
       return { kind: 'exists', query: this.inner(pred.query, false, available) }
 
+    if (pred.kind === 'inList') {
+      const left = { kind: 'column' as const, ...this.column(pred.left, available) }
+      const source = projectionValue(left, this.query)
+      const contract = source && this.mapper?.resultContract(source)
+      const values = contract
+        ? pred.values.map((value) => (value === null ? null : contract.mapParam(value)))
+        : pred.values
+
+      return { kind: 'inList', left, values }
+    }
+
     if (pred.kind === 'inQuery') {
       const left = this.expression(pred.left, available)
       const query = this.inner(pred.query, true, available)

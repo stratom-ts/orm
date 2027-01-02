@@ -59,6 +59,7 @@ import { column as zodColumn, defineTable as zodTable } from '@/zod'
 import { assertZodCompositeStorage } from './zodComposites'
 import { assertZodReferences } from './zodReferences'
 import { assertZodScalarStorage } from './zodScalars'
+import { assertZodStorageCodecs } from './zodStorageCodecs'
 
 const integrationCapabilityNames = [
   'lifecycle',
@@ -2253,6 +2254,13 @@ function registerZodWriteIntegration(adapter: DialectIntegrationAdapter): void {
 }
 
 function registerZodStorageIntegration(adapter: DialectIntegrationAdapter): void {
+  registerDialectIntegrationScenario(
+    adapter,
+    ['query', 'migration', 'convergence'],
+    'should round-trip scalar and nested Zod storage codecs',
+    () => assertZodStorageCodecs(adapter),
+  )
+
   registerDialectIntegrationScenario(
     adapter,
     ['query', 'migration', 'convergence'],

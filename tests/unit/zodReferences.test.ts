@@ -213,10 +213,52 @@ it('should still require both mapping directions for an opaque eager reference',
       expect(() => createValueMapper(dialect, {}, [Parent, Child])).toThrow(SchemaError)
   }
 
-  for (const field of [opaque, reference(opaque, () => Parent, 'code')])
-    expect(() => defineTable('bad', { ...id, field }, { primaryKey: 'id' })).toThrow(
-      SchemaError,
-    )
+  expect(() =>
+    defineTable('bad', { ...id, field: opaque }, { primaryKey: 'id' }),
+  ).toThrow(SchemaError)
+
+  const Deferred = defineTable(
+    'deferred',
+    { ...id, field: reference(opaque, () => Parent, 'code') },
+    { primaryKey: 'id' },
+  )
+
+  expect(() => createValueMapper(sqliteDialect, {}, [Deferred, Parent])).toThrow(
+    SchemaError,
+  )
+})
+
+it('should lower lazy references through an opaque application transform using the inherited codec', () => {
+  const key = z.codec(z.string(), z.number(), { encode: String, decode: Number })
+  const Parent = defineTable(
+    'parent',
+    { ...id, code: column(z.string().transform(Number), { storage: key, unique: true }) },
+    { primaryKey: 'id' },
+  )
+
+  const Middle = defineTable(
+    'middle',
+    { ...id, code: column(reference(Parent, 'code'), { unique: true }) },
+    { primaryKey: 'id' },
+  )
+
+  const Child = defineTable(
+    'child',
+    { ...id, code: reference(key, () => Middle, 'code') },
+    { primaryKey: 'id' },
+  )
+
+  const tables = [Child, Middle, Parent]
+  const desired = lowerDesiredSchema(tables, identities(), postgresDialect.schema)
+  const mapper = createValueMapper(postgresDialect, {}, tables)
+
+  for (const table of desired.tables) {
+    const code = table.columns.find((c) => c.identifier.spelling === 'code')
+
+    expect(code?.dataType).toBe('text')
+    expect(mapper.mapParam(table.handle, 'code', 17)).toBe('17')
+    expect(mapper.mapResultValue(table.handle, 'code', '17')).toBe(17)
+  }
 })
 
 it('should keep generated, wrapped and transformed target settings off eager fields', () => {

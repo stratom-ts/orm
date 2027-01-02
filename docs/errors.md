@@ -2,11 +2,11 @@
 
 [Documentation](README.md) | [Quick start](../README.md#quick-start)
 
-| Origin                        | Tags                                                             | Who acts                                                                  |
-| ----------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Caller input or configuration | `SchemaError`, `ValidationError`, `QueryError`, `MigrationError` | Change the input, query, or migration configuration.                      |
-| Database, driver, or db0      | `DriverError`                                                    | Handle `kind` and `retryable`, or report the dependency failure upstream. |
-| Stratom bug                   | `InvariantError` or an unwrapped exception                       | Report the defect to Stratom.                                             |
+| Origin                        | Tags                                                                                  | Who acts                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Caller input or configuration | `SchemaError`, `ValidationError`, `StorageCodecError`, `QueryError`, `MigrationError` | Change the input, query, or migration configuration.                      |
+| Database, driver, or db0      | `DriverError`                                                                         | Handle `kind` and `retryable`, or report the dependency failure upstream. |
+| Stratom bug                   | `InvariantError` or an unwrapped exception                                            | Report the defect to Stratom.                                             |
 
 Catch values are `unknown`. Use `isErrorTag` to narrow one tag, or `isStratomError`
 to inspect the full union. Both guards work when two copies of Stratom are loaded.

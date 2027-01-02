@@ -6,16 +6,22 @@ import type {
 } from '@/dialects'
 import { productionDialects } from '@/dialects/resolve'
 import type { ColumnMetadata, ReferenceMetadata, RelationIdentityInput } from '@/schemas'
-import { createReferenceResolver } from '@/schemas/tableColumns'
+import type { StorageCodec } from '@/schemas/tableColumns'
+import {
+  createReferenceResolver,
+  effectiveCodec,
+  encodedFacts,
+} from '@/schemas/tableColumns'
 import type { StorageFacts } from '@/storage'
 import type { AnyTable } from '@/types/tableHandle'
-import { QueryError, SchemaError, isErrorTag } from '@/utils'
+import { QueryError, SchemaError, StorageCodecError, isErrorTag } from '@/utils'
 
 import { assertJsonParameter } from './jsonParameter'
 import type { ResultContract, ResultValue } from './result'
 
-type ColumnValueMapping = { dataType: string; context: DialectValueMappingContext }
-type MappingContexts = WeakMap<AnyTable, Record<string, DialectValueMappingContext>>
+type ColumnContext = DialectValueMappingContext & { codec?: StorageCodec }
+type ColumnValueMapping = { dataType: string; context: ColumnContext }
+type MappingContexts = WeakMap<AnyTable, Record<string, ColumnContext>>
 
 /** CreateDatabase-level value mapping overrides. */
 type ValueMapConfig = {
@@ -258,19 +264,21 @@ function resolveColumnDataType(
     )
 
     const selected = columnMetadata?.physicalType?.[dialect.id]
+    const codec = effectiveCodec(column, result.context.codec)
     return {
       dataType: selected === undefined ? result.dataType : selected,
-      context: { ...result.context, authoredFacts: column.facts },
+      context: { ...result.context, authoredFacts: encodedFacts(column.facts, codec) },
     }
   }
 
   const selected = columnMetadata?.physicalType?.[dialect.id]
-  const facts = column.facts
+  const codec = effectiveCodec(column)
+  const facts = encodedFacts(column.facts, codec)
 
   try {
     return {
       dataType: selected === undefined ? dialect.schema.inferColumnType(facts) : selected,
-      context: { facts },
+      context: { facts, codec },
     }
   } catch (cause) {
     if (!isErrorTag(cause, 'SchemaError')) throw cause
@@ -329,7 +337,11 @@ function compoundResultContract(
       message: 'Set output requires a built-in dialect result contract',
     })
 
-  if (columnMeta(handle, column)?.mapResult || map?.mapResultValue)
+  if (
+    contexts.get(handle)?.[column]?.codec ||
+    columnMeta(handle, column)?.mapResult ||
+    map?.mapResultValue
+  )
     throw new QueryError({ message: 'Set output cannot use custom result mappings' })
 
   const dataType = columnTypes(handle)[column]
@@ -377,6 +389,7 @@ function columnResultContract(
     dataType,
     outputKind: (context?.authoredFacts ?? context?.facts)?.outputKind,
     standard: !(
+      context?.codec ||
       meta?.mapParam ||
       meta?.mapResult ||
       map?.mapParamValue ||
@@ -479,6 +492,7 @@ function numericAssignmentType(
   const kind = context && dialect.query.numericAssignmentType?.(dataType, context)
 
   if (
+    context?.codec ||
     meta?.mapParam ||
     meta?.mapResult ||
     map?.mapParamValue ||
@@ -492,6 +506,38 @@ function numericAssignmentType(
   }
 
   return kind
+}
+
+/** Enforce the local column's null policy on conversion results before driver adaptation. */
+function convertStorage(
+  context: ColumnContext,
+  direction: 'encode' | 'decode',
+  handle: AnyTable,
+  column: string,
+  value: unknown,
+) {
+  const table = handle.getTableMetadata().name
+  const result = context.codec!.convert(direction, value, table, column)
+
+  if (
+    result === undefined ||
+    (result === null && !(context.authoredFacts ?? context.facts).nullable)
+  )
+    throw new StorageCodecError({
+      table,
+      column,
+      direction,
+      message: `Cannot ${direction} storage value for ${table}.${column}`,
+      issues: [
+        {
+          path: [],
+          code: 'custom',
+          message: 'Storage conversion produced an invalid null or undefined value',
+        },
+      ],
+    })
+
+  return result
 }
 
 /**
@@ -528,11 +574,15 @@ function mapParam(
 
   const dataType = types[column]
 
-  if (map?.mapParamValue) return map.mapParamValue(dataType, value)
+  const context = contexts.get(handle)?.[column]
+
+  if (context?.codec) {
+    if (value === null) return value
+
+    value = convertStorage(context, 'encode', handle, column, value)
+  } else if (map?.mapParamValue) return map.mapParamValue(dataType, value)
 
   if (dialect.query.mapParamValue) {
-    const context = contexts.get(handle)?.[column]
-
     if (context?.facts.checkJsonParameter || context?.authoredFacts?.checkJsonParameter)
       assertJsonParameter(value)
 
@@ -574,13 +624,16 @@ function mapResultValue(
 
   const dataType = types[column]
 
-  if (map?.mapResultValue) return map.mapResultValue(dataType, value)
+  const context = contexts.get(handle)?.[column]
+
+  if (context?.codec && value === null) return null
+  if (!context?.codec && map?.mapResultValue) return map.mapResultValue(dataType, value)
 
   if (dialect.query.mapResultValue) {
-    return dialect.query.mapResultValue(dataType, value, contexts.get(handle)?.[column])
+    value = dialect.query.mapResultValue(dataType, value, context)
   }
 
-  return value
+  return context?.codec ? convertStorage(context, 'decode', handle, column, value) : value
 }
 
 /**
@@ -602,7 +655,7 @@ function cachedColumnTypes(
   if (cached) return cached
 
   const types: Record<string, string> = {}
-  const logical: Record<string, DialectValueMappingContext> = {}
+  const logical: Record<string, ColumnContext> = {}
 
   for (const name of tableColumns(handle).keys()) {
     const dt = resolveColumnDataType(handle, name, dialect, query, [], resolveReference)
@@ -619,7 +672,7 @@ function cachedColumnTypes(
     const customResult =
       typeof meta?.mapResult === 'function' || typeof map?.mapResultValue === 'function'
 
-    if (!customParam || !customResult) {
+    if (dt.context.codec || !customParam || !customResult) {
       dialect.query.validateValueMapping?.(dt.dataType, dt.context)
     }
 

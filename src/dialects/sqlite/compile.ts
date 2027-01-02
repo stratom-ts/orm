@@ -697,39 +697,36 @@ const selectCompiler = {
     switch (predicate.kind) {
       case 'exists':
         return `exists (${this.select(predicate.query, resolveRelation, params).sql})`
+      case 'inList': {
+        // SQLite can resolve FALSE as a column name.
+        if (!predicate.values.length) return '1 = 0'
+
+        const left = this.expression(predicate.left, params, relations, resolveRelation)
+        const bindings = predicate.values.map((value) => {
+          params.push(value)
+          return '?'
+        })
+
+        return `${left} in (${bindings.join(', ')})`
+      }
       case 'inQuery':
         return `${this.expression(predicate.left, params, relations, resolveRelation)} in (${this.singleSubquery(predicate.query, resolveRelation, params)})`
       case 'exprCmp':
         return this.expressionComparison(predicate, params, relations, resolveRelation)
       case 'cmp':
         return compileComparison(predicate, params, relations, resolveRelation)
-      case 'and': {
-        if (!Array.isArray(predicate.preds)) {
-          throw new InvariantError('and predicate requires a predicate array')
-        }
-
-        const predicates: readonly PredicateAst[] = predicate.preds
-
-        if (predicates.length === 0) {
-          throw new InvariantError('and predicate must not be empty')
-        }
-
-        if (predicates.length === 1)
-          return this.predicate(predicates[0], params, relations, resolveRelation)
-
-        return `(${predicates
-          .map((item) => this.predicate(item, params, relations, resolveRelation))
-          .join(' and ')})`
-      }
+      case 'and':
       case 'or': {
         if (!Array.isArray(predicate.preds)) {
-          throw new InvariantError('or predicate requires a predicate array')
+          throw new InvariantError(
+            `${predicate.kind} predicate requires a predicate array`,
+          )
         }
 
         const predicates: readonly PredicateAst[] = predicate.preds
 
         if (predicates.length === 0) {
-          throw new InvariantError('or predicate must not be empty')
+          throw new InvariantError(`${predicate.kind} predicate must not be empty`)
         }
 
         if (predicates.length === 1)
@@ -737,7 +734,7 @@ const selectCompiler = {
 
         return `(${predicates
           .map((item) => this.predicate(item, params, relations, resolveRelation))
-          .join(' or ')})`
+          .join(` ${predicate.kind} `)})`
       }
       case 'not':
         return `(not ${this.predicate(predicate.pred, params, relations, resolveRelation)})`

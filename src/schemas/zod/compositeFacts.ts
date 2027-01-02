@@ -9,6 +9,7 @@ import { jsonOutputFingerprint } from './jsonOutput'
 function structuredFacts(
   schema: z.core.SomeType,
   bypassesChecks: boolean,
+  encoded: boolean,
 ): OutputFacts | undefined {
   if (schema instanceof z.ZodNull)
     return {
@@ -25,7 +26,7 @@ function structuredFacts(
   if (!array && !(schema instanceof z.ZodObject || schema instanceof z.ZodRecord))
     return undefined
 
-  const fingerprint = jsonOutputFingerprint(schema, bypassesChecks)
+  const fingerprint = jsonOutputFingerprint(schema, bypassesChecks, encoded)
 
   // Standalone unsafe JSON must also require both effective mapping directions.
   if (!fingerprint) return emptyOutput()
@@ -48,12 +49,13 @@ function compositeFacts(
   schema: z.ZodUnion | z.ZodIntersection,
   branches: StorageFacts[],
   bypassesChecks: boolean,
+  encoded: boolean,
 ): OutputFacts {
   const result = compositeOutput(branches, schema instanceof z.ZodIntersection)
 
   if (result.outputKind === 'json') {
     result.checkJsonParameter = true
-    result.jsonOutputFingerprint = jsonOutputFingerprint(schema, bypassesChecks)
+    result.jsonOutputFingerprint = jsonOutputFingerprint(schema, bypassesChecks, encoded)
   }
 
   return result

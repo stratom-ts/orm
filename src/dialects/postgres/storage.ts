@@ -565,10 +565,12 @@ function selectPostgresColumnStorage(
   const metadata = column.metadata
   const explicit = metadata?.physicalType?.postgresql
   const hasParameterMapping =
-    context?.hasGlobalParameterMapping || typeof metadata?.mapParam === 'function'
+    (!column.hasStorageCodec && context?.hasGlobalParameterMapping) ||
+    typeof metadata?.mapParam === 'function'
 
   const hasResultMapping =
-    context?.hasGlobalResultMapping || typeof metadata?.mapResult === 'function'
+    (!column.hasStorageCodec && context?.hasGlobalResultMapping) ||
+    typeof metadata?.mapResult === 'function'
 
   const selected = assertSafePostgresDataType(
     explicit ?? inferPostgresColumnTypeFromFacts(facts),

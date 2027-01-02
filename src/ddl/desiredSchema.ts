@@ -17,8 +17,12 @@ import type { ValueMapConfig } from '@/query'
 import type { ReferenceMetadata } from '@/schemas'
 import type { ResolvedColumnNames } from '@/schemas/physicalColumn'
 import { physicalColumnName } from '@/schemas/physicalColumn'
-import type { ResolvedReference, TableColumn } from '@/schemas/tableColumns'
-import { createReferenceResolver } from '@/schemas/tableColumns'
+import type { ResolvedReference, StorageCodec, TableColumn } from '@/schemas/tableColumns'
+import {
+  createReferenceResolver,
+  effectiveCodec,
+  encodedFacts,
+} from '@/schemas/tableColumns'
 import type { AnyTable } from '@/types/tableHandle'
 import { MigrationError, isErrorTag } from '@/utils'
 
@@ -115,11 +119,10 @@ function assertUniqueColumnNames(
   }
 }
 
-/** Rejects deferred targets that disagree with registered columns or local storage. */
+/** Rejects deferred targets that disagree with the registered declaration. */
 function validateLazyReference(
   handles: readonly AnyTable[],
   identities: CanonicalRelationIdentityModule,
-  source: TableColumn,
   selected: ResolvedReference,
 ): void {
   const reference = selected.metadata
@@ -142,14 +145,18 @@ function validateLazyReference(
     throw new MigrationError({
       message: 'Lazy reference target column differs from the registered declaration',
     })
+}
 
-  const sourceFacts = source.facts
-  const targetFacts = registered.facts
+/** Opaque application transforms can inherit a codec through a reference chain. */
+function validateLazyStorage(
+  source: TableColumn,
+  target: AuthoredDesiredColumn,
+  codec?: StorageCodec,
+) {
+  const local = source.facts.outputKind
+  const referenced = target.facts.outputKind
 
-  if (
-    sourceFacts.outputKind === undefined ||
-    sourceFacts.outputKind !== targetFacts.outputKind
-  )
+  if (local === undefined || referenced === undefined ? !codec : local !== referenced)
     throw new MigrationError({
       message: 'Lazy reference has incompatible local and target column types',
     })
@@ -403,6 +410,56 @@ function registerDesiredTables(
   )
 }
 
+function desiredCodecResolver(
+  handles: readonly AnyTable[],
+  identities: CanonicalRelationIdentityModule,
+  registry: CanonicalRelationRegistry<AuthoredDesiredTable>,
+) {
+  const localColumns = new Map<AuthoredDesiredColumn, TableColumn>()
+  for (const handle of handles) {
+    const table = registry.get(identities.resolve(handle.getTableMetadata().relation))!
+    for (const column of table.columns)
+      localColumns.set(column, tableColumns(handle).get(column.name)!)
+  }
+
+  const resolved = new Map<AuthoredDesiredColumn, StorageCodec | undefined>()
+  const visiting = new Set<AuthoredDesiredColumn>()
+  function resolveCodec(column: AuthoredDesiredColumn): StorageCodec | undefined {
+    if (resolved.has(column)) return resolved.get(column)
+
+    // The physical type lowerer diagnoses reference-only cycles.
+    if (visiting.has(column)) return undefined
+
+    visiting.add(column)
+    const reference = column.reference
+    const target =
+      reference &&
+      registry
+        .get(reference.targetRelation)
+        ?.columns.find(
+          (candidate) =>
+            candidate.identifier.comparisonKey === reference.targetColumn.comparisonKey,
+        )
+
+    const source = localColumns.get(column)!
+    const codec = effectiveCodec(source, target && resolveCodec(target))
+
+    if (source.reference?.kind === 'lazy-reference' && target)
+      validateLazyStorage(source, target, codec)
+
+    visiting.delete(column)
+    resolved.set(column, codec)
+    return codec
+  }
+
+  return (column: AuthoredDesiredColumn): AuthoredDesiredColumn => {
+    const codec = resolveCodec(column)
+    return codec
+      ? { ...column, facts: encodedFacts(column.facts, codec), hasStorageCodec: true }
+      : column
+  }
+}
+
 /**
  * Resolves every authored relation/reference against canonical identity before an
  * adapter sees the graph. Cycles are retained; dangling and non-key targets fail here.
@@ -422,8 +479,8 @@ function registerDesiredSchema(
   columnNames?: ResolvedColumnNames,
 ): AuthoredDesiredSchema {
   const registry = identities.createRegistry<AuthoredDesiredTable>()
-  const resolveReference = createReferenceResolver((source, selected) =>
-    validateLazyReference(handles, identities, source, selected),
+  const resolveReference = createReferenceResolver((_, selected) =>
+    validateLazyReference(handles, identities, selected),
   )
 
   const tables = registerDesiredTables(
@@ -454,10 +511,14 @@ function registerDesiredSchema(
       )
   }
 
+  const resolveStorage = desiredCodecResolver(handles, identities, registry)
   return Object.freeze({
     tables: Object.freeze(
       tables.map((table) =>
-        Object.freeze({ ...table, columns: Object.freeze([...table.columns]) }),
+        Object.freeze({
+          ...table,
+          columns: Object.freeze(table.columns.map(resolveStorage)),
+        }),
       ),
     ),
   })

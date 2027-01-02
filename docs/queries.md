@@ -28,6 +28,15 @@ const actives = await db.from(User).where({ active: true }).execute()
 const one = await db.from(User).where(User.id, 'eq', user.id).executeTakeFirstOrThrow()
 ```
 
+Use `where(column, 'in', values)` to bind a list of application values. Each
+value uses the column's parameter mapping. An empty list matches no rows.
+SQL NULL keeps its SQL
+comparison semantics, so use a separate equality check to match nulls.
+
+```typescript
+const users = await db.from(User).where(User.id, 'in', [1, 2]).execute()
+```
+
 ### Joins and aggregates
 
 Omit `on` from `innerJoin(Table)`, `leftJoin(Table)`, or `rightJoin(Table)` to infer

@@ -244,10 +244,12 @@ function selectSqliteColumnStorage(
   const facts = column.facts
   const explicit = column.metadata?.physicalType?.sqlite
   const hasParameterMapping =
-    context?.hasGlobalParameterMapping || typeof column.metadata?.mapParam === 'function'
+    (!column.hasStorageCodec && context?.hasGlobalParameterMapping) ||
+    typeof column.metadata?.mapParam === 'function'
 
   const hasResultMapping =
-    context?.hasGlobalResultMapping || typeof column.metadata?.mapResult === 'function'
+    (!column.hasStorageCodec && context?.hasGlobalResultMapping) ||
+    typeof column.metadata?.mapResult === 'function'
 
   if (
     explicit !== undefined &&

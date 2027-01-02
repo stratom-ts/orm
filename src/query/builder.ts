@@ -263,6 +263,12 @@ type SelectBuilder<
     op: ComparisonOp,
     value: InferColumnValue<TCol>,
   ): SelectBuilder<THandle, TResult, HasSelection, TNullable, TProjection>
+  /** Bind each application value separately. An empty list matches no rows. */
+  where<TCol extends ColumnRef | string>(
+    column: TCol,
+    op: 'in',
+    values: readonly InferColumnValue<NoInfer<TCol>>[],
+  ): SelectBuilder<THandle, TResult, HasSelection, TNullable, TProjection>
   /**
    * Adds a filter and combines it with any existing predicate using AND.
    *
@@ -768,6 +774,12 @@ type QueryBuilder<THandle extends AnySource = TableHandle> = SetOperations<
     column: TCol,
     op: ComparisonOp,
     value: InferColumnValue<TCol>,
+  ): SelectBuilder<THandle, InferSelect<THandle>>
+  /** Bind each application value separately. An empty list matches no rows. */
+  where<TCol extends ColumnRef | string>(
+    column: TCol,
+    op: 'in',
+    values: readonly InferColumnValue<NoInfer<TCol>>[],
   ): SelectBuilder<THandle, InferSelect<THandle>>
   /**
    * Adds a filter and combines it with any existing predicate using AND.

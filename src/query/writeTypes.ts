@@ -185,6 +185,12 @@ type UpdateBuilder<THandle extends AnyTable = TableHandle, TResult = NoReturning
     op: ComparisonOp,
     value: InferColumnValue<TCol>,
   ): UpdateBuilder<THandle, TResult>
+  /** Bind each application value separately. An empty list matches no rows. */
+  where<TCol extends ColumnRef | string>(
+    column: TCol,
+    op: 'in',
+    values: readonly InferColumnValue<NoInfer<TCol>>[],
+  ): UpdateBuilder<THandle, TResult>
   /**
    * Adds a filter and combines it with any existing predicate using AND.
    *
@@ -281,6 +287,12 @@ type DeleteBuilder<THandle extends AnyTable = TableHandle, TResult = NoReturning
     column: TCol,
     op: ComparisonOp,
     value: InferColumnValue<TCol>,
+  ): DeleteBuilder<THandle, TResult>
+  /** Bind each application value separately. An empty list matches no rows. */
+  where<TCol extends ColumnRef | string>(
+    column: TCol,
+    op: 'in',
+    values: readonly InferColumnValue<NoInfer<TCol>>[],
   ): DeleteBuilder<THandle, TResult>
   /**
    * Adds a filter and combines it with any existing predicate using AND.

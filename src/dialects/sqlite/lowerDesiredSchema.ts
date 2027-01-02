@@ -283,7 +283,7 @@ export function lowerSqliteDesiredSchema(
         column,
         dataType,
         column.facts,
-        options?.hasGlobalResultMapping ?? false,
+        !column.hasStorageCodec && (options?.hasGlobalResultMapping ?? false),
       ),
   })
 }
