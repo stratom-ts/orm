@@ -115,13 +115,15 @@ function alternatives(
   schema: Schema,
   nested: Nested,
   bypass: boolean,
+  encoded: boolean,
 ): string[] | undefined {
-  if (schema instanceof z.ZodPipe) return nested(schema.out)
+  if (schema instanceof z.ZodPipe) return nested(encoded ? schema.in : schema.out)
 
   if (schema instanceof z.ZodDefault)
     return nested(schema.unwrap())?.filter((s) => s !== UNDEFINED)
 
-  if (schema instanceof z.ZodPrefault) return nested(schema.unwrap())
+  if (schema instanceof z.ZodPrefault || schema instanceof z.ZodReadonly)
+    return nested(schema.unwrap())
 
   if (schema instanceof z.ZodNullable || schema instanceof z.ZodOptional) {
     const values = nested(schema.unwrap())
@@ -150,6 +152,7 @@ function alternatives(
 function jsonOutputFingerprint(
   schema: Schema,
   bypassesChecks: boolean,
+  encoded: boolean,
 ): string | undefined {
   return fingerprint(schema, bypassesChecks, (item, bypass, visit) => {
     const widened =
@@ -158,7 +161,7 @@ function jsonOutputFingerprint(
       (item instanceof z.ZodType &&
         item.def.checks?.some((check) => check._zod.def.check === 'overwrite') === true)
 
-    return alternatives(item, (child) => visit(child, widened), widened)
+    return alternatives(item, (child) => visit(child, widened), widened, encoded)
   })
 }
 

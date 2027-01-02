@@ -401,6 +401,15 @@ class ValidationError extends TaggedError('ValidationError')<{
   }
 }
 
+/** A storage schema rejected the application's value or the stored representation. */
+class StorageCodecError extends TaggedError('StorageCodecError')<{
+  table: string
+  column: string
+  direction: 'encode' | 'decode'
+  issues: readonly { path: readonly PropertyKey[]; message: string; code: string }[]
+  message: string
+}> {}
+
 /** Error thrown when an internal contract or invariant is violated. */
 class InvariantError extends TaggedError('InvariantError')<{
   message: string
@@ -414,6 +423,7 @@ class InvariantError extends TaggedError('InvariantError')<{
 /** Errors exposed by Stratom's public API. */
 type StratomError =
   | SchemaError
+  | StorageCodecError
   | ValidationError
   | QueryError
   | MigrationError
@@ -423,6 +433,7 @@ type StratomError =
 const errorTags = new Set<StratomError['_tag']>([
   'SchemaError',
   'ValidationError',
+  'StorageCodecError',
   'QueryError',
   'MigrationError',
   'DriverError',
@@ -510,6 +521,7 @@ export {
   driverError,
   classifyDriverError,
   ValidationError,
+  StorageCodecError,
   InvariantError,
   isStratomError,
   isErrorTag,

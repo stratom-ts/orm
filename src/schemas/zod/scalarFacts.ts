@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import type { StorageFacts, StorageStringFormat } from '@/storage'
+import { emptyOutput } from '@/storage/compositeFacts'
 import type { OutputFacts } from '@/storage/facts'
 import { homogeneousOutputKind } from '@/storage/scalarConstraints'
 import { SchemaError } from '@/utils'
@@ -153,6 +154,8 @@ function scalarFacts(
   name: string,
   bypassesChecks: boolean,
 ): OutputFacts | undefined {
+  if (schema instanceof z.ZodCustom) return emptyOutput()
+
   const common = {
     stringConstraints: {},
     stringFormats: [],

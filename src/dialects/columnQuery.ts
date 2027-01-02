@@ -146,6 +146,8 @@ class ColumnQuery {
     if (pred.kind === 'exists')
       return { ...pred, query: this.statement(pred.query, undefined, true) as SelectAst }
 
+    if (pred.kind === 'inList') return { ...pred, left: this.column(pred.left, relation) }
+
     if (pred.kind === 'inQuery')
       return {
         ...pred,

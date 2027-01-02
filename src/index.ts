@@ -85,6 +85,7 @@ export {
   MigrationError,
   QueryError,
   ValidationError,
+  StorageCodecError,
   isErrorTag,
   isStratomError,
 } from './utils'

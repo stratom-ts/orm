@@ -90,6 +90,7 @@ export type AuthoredDesiredColumn = Readonly<{
   name: string
   identifier: CanonicalIdentifier
   facts: StorageFacts
+  hasStorageCodec?: boolean
   metadata?: ColumnMetadata
   reference?: Readonly<{
     metadata: ReferenceMetadata
@@ -479,6 +480,11 @@ export type QualifiedColumnAst = {
  */
 export type PredicateAst =
   | { readonly kind: 'exists'; readonly query: SelectAst }
+  | {
+      readonly kind: 'inList'
+      readonly left: ColumnExprAst
+      readonly values: readonly unknown[]
+    }
   | { readonly kind: 'inQuery'; readonly left: SqlExprAst; readonly query: SelectAst }
   | {
       readonly kind: 'exprCmp'

@@ -747,6 +747,13 @@ const selectCompiler = {
     switch (pred.kind) {
       case 'exists':
         return `exists (${this.select(pred.query, resolveRelation, params).sql})`
+      case 'inList': {
+        if (!pred.values.length) return '1 = 0'
+
+        const left = this.expression(pred.left, params, relations, resolveRelation)
+        const bindings = pred.values.map((value) => `$${params.push(value)}`)
+        return `${left} in (${bindings.join(', ')})`
+      }
       case 'inQuery':
         return `${this.expression(pred.left, params, relations, resolveRelation)} in (${this.singleSubquery(pred.query, resolveRelation, params)})`
       case 'exprCmp':
@@ -1030,8 +1037,10 @@ function queryPredicateRelations(
 ): RelationIdentityInput[] {
   if (predicate === undefined) return []
 
-  if (predicate.kind === 'exists' || predicate.kind === 'inQuery')
-    return predicate.kind === 'inQuery' ? queryExpressionRelations(predicate.left) : []
+  if (predicate.kind === 'exists') return []
+
+  if (predicate.kind === 'inList' || predicate.kind === 'inQuery')
+    return queryExpressionRelations(predicate.left)
 
   if (predicate.kind === 'exprCmp')
     return [

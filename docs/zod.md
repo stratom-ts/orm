@@ -140,8 +140,9 @@ Register both Zod table handles with the client. Use application keys
 even when the physical column name differs. The target must be a primary
 key or independently unique through `unique: true` or a single-column
 unique index. Both forms inherit the target's selected physical type.
-References do not inherit storage codecs or custom mapping hooks. If an
-eager reference borrows a transform whose output Stratom cannot infer,
+References inherit storage codecs through eager and deferred chains. Conflicting
+local storage selections fail. Custom mapping hooks remain local. If an eager
+reference has no storage codec and borrows a transform whose output Stratom cannot infer,
 provide both `mapParam` and `mapResult` on the referencing column or the
 corresponding client hooks. Cross-provider references are unsupported.
 
@@ -240,7 +241,8 @@ const Documents = defineTable(
   Intersections combine constraints from both branches. A union of an object
   and an array can use JSON, while a union of a string and an object needs
   an explicit conversion.
-- Nested Dates, bigints, unknown values, unrestricted extra keys and transforms
+- Use nested codecs for Dates and bigints. Without codecs, nested Dates,
+  bigints, unknown values, unrestricted extra keys and transforms
   without a known output need an explicit physical type and mappings in both
   directions. Built-in JSON writes also reject negative zero, non-finite numbers,
   hidden properties and Dates introduced by defaults or overwrites. Stratom does not infer
@@ -249,6 +251,92 @@ const Documents = defineTable(
   For PostgreSQL, use the spelling returned by `jsonb` for non-empty defaults,
   such as `'{"tag": "x"}'`. Migration planning compares default text, so a
   different spelling can produce a repeated change.
+
+## Storage codecs
+
+With Zod 4.6.7 or a compatible 4.x release, a native codec on a field selects
+bidirectional storage automatically. Its input schema describes the stored
+representation. Its output describes the values returned to JavaScript and
+accepted by filters. Objects and arrays can contain native codecs.
+
+```ts
+class Decimal {
+  constructor(readonly value: string) {}
+}
+const decimal = z.codec(z.string().regex(/^-?\d+(\.\d+)?$/), z.instanceof(Decimal), {
+  decode: (value) => new Decimal(value),
+  encode: (amount) => amount.value,
+})
+const isoDate = z.codec(z.iso.datetime(), z.date(), {
+  decode: (text) => new Date(text),
+  encode: (date) => date.toISOString(),
+})
+const Prices = defineTable(
+  'prices',
+  {
+    id: z.string(),
+    price: decimal.nullable(),
+    fee: column(z.instanceof(Decimal), {
+      storage: decimal,
+      physicalType: { postgresql: 'numeric' },
+    }),
+    schedule: z.object({ reminders: z.array(isoDate) }),
+    createdAt: column(isoDate, { storage: 'native' }),
+  },
+  { primaryKey: 'id' },
+)
+```
+
+Here `price` accepts a decimal string on insert or update, stores text and
+returns a Decimal. The explicit `fee` field accepts a Decimal directly.
+The database stores the reminders as ISO strings in JSON and queries return
+Date objects. Selecting `storage: 'native'` applies the ordinary output-based
+mapping, so `createdAt` uses PostgreSQL `timestamptz`.
+
+You can query both prices with one list of decoded application values.
+
+```ts
+const matches = await db
+  .from(Prices)
+  .where(Prices.price, 'in', [new Decimal('1.30'), new Decimal('2.50')])
+  .execute()
+```
+
+Insert and update parse the application input, encode its output, then apply the
+dialect's parameter mapping. Filters take the application output and encode it
+directly. Results with column provenance, including aliases and RETURNING, pass
+through dialect adaptation and decoding. Raw SQL retains its driver values.
+A codec takes precedence over client mapping overrides. Column mapping hooks
+conflict with a selected codec. SQL ordering and comparisons use stored values,
+so decimal strings in a text column use text ordering. Arithmetic assignments
+and set outputs require standard mappings.
+
+When upgrading, check fields that already use codecs to parse input. For example,
+`z.stringbool()` infers text storage and encodes booleans as `'true'` or `'false'`.
+Use `column(z.stringbool(), { storage: 'native' })` to keep a boolean column.
+Before changing storage, review the Migration Plan and verify that the decoder
+accepts existing values after conversion.
+
+Automatic inference requires an inspectable, bidirectional schema for the whole
+field. If a field combines a codec with a one-way application transform, Stratom
+uses ordinary output mapping. Selecting that same schema explicitly for
+`storage` raises `SchemaError` during configuration.
+
+Column-level SQL NULL bypasses conversion. Nested JSON nulls pass through the
+storage schema. Omitted values follow the application's normal default rules.
+A concrete application default is encoded. Database defaults and generation
+describe stored values. Schema analysis and migration planning run no codec
+callbacks or default factories.
+
+Storage validation failures raise `StorageCodecError` with `table`, `column`,
+`direction` and `issues`. Each issue retains its nested path. Application validation
+failures raise `ValidationError`. Unexpected callback exceptions retain their
+identity. Use synchronous callbacks in both directions. Zod cannot prove their
+synchrony during planning. When Zod detects an asynchronous result during
+conversion, Stratom raises `SchemaError`. A decoder
+can first run after SELECT or RETURNING has executed. In particular, a RETURNING
+decode failure can follow a database write. Check whether the write took effect
+before retrying it.
 
 ## Overrides
 

@@ -5,6 +5,8 @@ import type { WriteParser } from '@/schemas/writeParser'
 import type { ValidationError } from '@/utils'
 import type { Field } from '@/zod'
 
+import { synchronous } from './storageCodec'
+
 type Issue = ValidationError['issues'][number]
 
 /** Preserve the existing path and message surface alongside the native ZodError. */
@@ -31,16 +33,19 @@ function validationIssue(issue: z.core.$ZodIssue, input: Record<string, unknown>
   }
 }
 
-function zodWriteParser(shape: Record<string, Field>, table: TableColumns): WriteParser {
+function requiredInsertOutputs(table: TableColumns): string[] {
   // A prefault or transform can still produce undefined. Only SQL can supply
   // such a missing value, and only when the column has a database source.
-  const requiredOutputs = [...table]
+  return [...table]
     .filter(
       ([, { facts, metadata }]) =>
         !facts.nullable && !metadata?.databaseDefault && !metadata?.generation,
     )
     .map(([name]) => name)
+}
 
+function zodWriteParser(shape: Record<string, Field>, table: TableColumns): WriteParser {
+  const requiredOutputs = requiredInsertOutputs(table)
   return ({ columns, input, operation }) => {
     const fields: Record<string, Field> = {}
     for (const [name, requirement] of columns) {
@@ -55,21 +60,24 @@ function zodWriteParser(shape: Record<string, Field>, table: TableColumns): Writ
     }
 
     const schema = z.object(fields)
-    const result =
+    const validator =
       operation === 'insert'
-        ? schema
-            .superRefine((row, ctx) => {
-              for (const name of requiredOutputs) {
-                if (row[name] === undefined)
-                  ctx.addIssue({
-                    code: 'custom',
-                    path: [name],
-                    message: 'expected a defined value for a NOT NULL column',
-                  })
-              }
-            })
-            .safeParse(input)
-        : schema.safeParse(input)
+        ? schema.superRefine((row, ctx) => {
+            for (const name of requiredOutputs) {
+              if (row[name] === undefined)
+                ctx.addIssue({
+                  code: 'custom',
+                  path: [name],
+                  message: 'expected a defined value for a NOT NULL column',
+                })
+            }
+          })
+        : schema
+
+    const result = synchronous(
+      () => validator.safeParse(input, { jitless: true }),
+      operation,
+    )
 
     if (result.success) {
       // An absent value leaves the database in charge of its default.

@@ -16,7 +16,10 @@ import type {
   TableOptions,
 } from './index.js'
 
-import type { ColumnOptions, CompatibleReference } from './providerTypes.js'
+import type {
+  ColumnOptions as BaseColumnOptions,
+  CompatibleReference,
+} from './providerTypes.js'
 
 type Field =
   | z.ZodObject<z.core.$ZodLooseShape, z.core.$ZodObjectConfig>
@@ -37,7 +40,18 @@ type Field =
   | z.ZodNullable
   | z.ZodDefault
   | z.ZodPrefault
-  | z.ZodPipe
+  | (z.ZodType & { type: 'pipe'; in: z.core.SomeType; out: z.core.SomeType })
+  | z.ZodInstanceOf
+
+type ColumnOptions = BaseColumnOptions & ({ storage?: 'native' } | { storage: z.ZodType })
+
+type IncompatibleCodec<S extends Field, C extends z.ZodType> = C extends z.ZodType
+  ? [NonNullable<z.output<S>>] extends [NonNullable<z.output<C>>]
+    ? [NonNullable<z.output<C>>] extends [NonNullable<z.output<S>>]
+      ? never
+      : C
+    : C
+  : never
 
 declare const columnMetadata: unique symbol
 
@@ -57,11 +71,18 @@ type Column<S extends Field, O extends ColumnOptions> = NativeField<S> & {
 }
 
 /** Attach storage and write options to a fresh schema without affecting other uses. */
-function column<S extends Field, const O extends ColumnOptions>(
+function column<
+  S extends Field,
+  const O extends BaseColumnOptions & { storage?: 'native' },
+>(field: S, options: O): Column<S, O>
+function column<S extends Field, const O extends ColumnOptions & { storage: z.ZodType }>(
   field: S,
-  options: O,
-): Column<S, O> {
-  return withColumnMetadata(field, options) as Column<S, O>
+  options: O &
+    ([IncompatibleCodec<NoInfer<S>, O['storage']>] extends [never] ? unknown : never),
+): Column<S, O>
+
+function column(field: Field, options: ColumnOptions): Field {
+  return withColumnMetadata(field, options)
 }
 
 type Shape = Record<string, Field>
