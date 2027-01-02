@@ -74,6 +74,44 @@ it('should infer native and explicit storage while preserving the application ty
   column(z.enum(['a', 'b']), { storage: z.literal('a') })
 })
 
+it('should infer text for stringbool and preserve boolean storage with native', () => {
+  const flag = z.stringbool()
+  const Flags = defineTable(
+    'flags',
+    { id: z.int(), auto: flag, native: column(flag, { storage: 'native' }) },
+    { primaryKey: 'id' },
+  )
+
+  const mapper = createValueMapper(postgresDialect, {}, [Flags])
+  expect(mapper.columnTypes(Flags)).toMatchObject({ auto: 'text', native: 'boolean' })
+  expect(mapper.mapParam(Flags, 'auto', true)).toBe('true')
+  expect(mapper.mapParam(Flags, 'native', true)).toBe(true)
+  expect(mapper.mapResultValue(Flags, 'native', false)).toBe(false)
+})
+
+it('should keep output mapping for a codec followed by a one-way application transform', () => {
+  const timestamp = iso.transform((date) => date.getTime()).pipe(z.number())
+  const Rows = rows(timestamp)
+  const mapper = createValueMapper(postgresDialect, {}, [Rows])
+  const value = '2026-01-01T00:00:00.000Z'
+  expect(validateInsertRow(Rows, { id: 'a', value })).toEqual({
+    id: 'a',
+    value: Date.parse(value),
+  })
+
+  expect(mapper.mapParam(Rows, 'value', Date.parse(value))).toBe(Date.parse(value))
+  expect(() => rows(column(z.number(), { storage: timestamp }))).toThrow(/bidirectional/)
+})
+
+it('should round-trip a nested readonly codec through JSON', () => {
+  const Rows = rows(z.object({ at: iso.readonly() }))
+  const mapper = createValueMapper(sqliteDialect, {}, [Rows])
+  const at = new Date('2026-01-01T00:00:00.000Z')
+  const stored = mapper.mapParam(Rows, 'value', { at })
+  expect(stored).toBe(JSON.stringify({ at: at.toISOString() }))
+  expect(mapper.mapResultValue(Rows, 'value', stored)).toEqual({ at })
+})
+
 it('should retain native nested issues and callback defect identity', () => {
   const fault = Object.freeze({ bad: true })
   const nested = z.object({ dates: z.array(iso) })

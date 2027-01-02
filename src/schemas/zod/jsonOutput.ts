@@ -122,7 +122,8 @@ function alternatives(
   if (schema instanceof z.ZodDefault)
     return nested(schema.unwrap())?.filter((s) => s !== UNDEFINED)
 
-  if (schema instanceof z.ZodPrefault) return nested(schema.unwrap())
+  if (schema instanceof z.ZodPrefault || schema instanceof z.ZodReadonly)
+    return nested(schema.unwrap())
 
   if (schema instanceof z.ZodNullable || schema instanceof z.ZodOptional) {
     const values = nested(schema.unwrap())

@@ -56,6 +56,7 @@ function storageChildren(schema: Schema): readonly Schema[] | undefined {
   if (
     schema instanceof z.ZodOptional ||
     schema instanceof z.ZodNullable ||
+    schema instanceof z.ZodReadonly ||
     schema instanceof z.ZodDefault ||
     schema instanceof z.ZodPrefault
   )
@@ -99,7 +100,7 @@ function storageSchema(
   const schema = selection ?? field
   const inspection = inspectStorage(schema)
 
-  if (!selection && !inspection.codec) return undefined
+  if (!selection && (!inspection.codec || inspection.unsupported)) return undefined
 
   if (inspection.unsupported)
     throw new SchemaError({

@@ -291,12 +291,9 @@ Here `price` accepts a decimal string on insert or update, stores text and
 returns a Decimal. The explicit `fee` field accepts a Decimal directly.
 The database stores the reminders as ISO strings in JSON and queries return
 Date objects. Selecting `storage: 'native'` applies the ordinary output-based
-mapping, so `createdAt` uses PostgreSQL `timestamptz`. Existing dated columns
-that used a native codec for input parsing can use this option to retain their
-physical type. Review the Migration Plan before changing their storage.
-A plain one-way application transform continues to use its output for mapping.
+mapping, so `createdAt` uses PostgreSQL `timestamptz`.
 
-For example, query both prices with one list of decoded application values.
+You can query both prices with one list of decoded application values.
 
 ```ts
 const matches = await db
@@ -314,6 +311,17 @@ conflict with a selected codec. SQL ordering and comparisons use stored values,
 so decimal strings in a text column use text ordering. Arithmetic assignments
 and set outputs require standard mappings.
 
+When upgrading, check fields that already use codecs to parse input. For example,
+`z.stringbool()` infers text storage and encodes booleans as `'true'` or `'false'`.
+Use `column(z.stringbool(), { storage: 'native' })` to keep a boolean column.
+Before changing storage, review the Migration Plan and verify that the decoder
+accepts existing values after conversion.
+
+Automatic inference requires an inspectable, bidirectional schema for the whole
+field. If a field combines a codec with a one-way application transform, Stratom
+uses ordinary output mapping. Selecting that same schema explicitly for
+`storage` raises `SchemaError` during configuration.
+
 Column-level SQL NULL bypasses conversion. Nested JSON nulls pass through the
 storage schema. Omitted values follow the application's normal default rules.
 A concrete application default is encoded. Database defaults and generation
@@ -323,12 +331,12 @@ callbacks or default factories.
 Storage validation failures raise `StorageCodecError` with `table`, `column`,
 `direction` and `issues`. Each issue retains its nested path. Application validation
 failures raise `ValidationError`. Unexpected callback exceptions retain their
-identity. Storage schemas must be inspectable and bidirectional. One-way transforms
-inside a storage schema fail during configuration. Use synchronous callbacks in
-both directions. Zod cannot prove their synchrony during planning. When Zod detects
-an asynchronous result during conversion, Stratom raises `SchemaError`. A decoder
+identity. Use synchronous callbacks in both directions. Zod cannot prove their
+synchrony during planning. When Zod detects an asynchronous result during
+conversion, Stratom raises `SchemaError`. A decoder
 can first run after SELECT or RETURNING has executed. In particular, a RETURNING
-decode failure can follow a database write.
+decode failure can follow a database write. Check whether the write took effect
+before retrying it.
 
 ## Overrides
 

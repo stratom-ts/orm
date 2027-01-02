@@ -41,6 +41,7 @@ function withColumnMetadata<S extends Field>(field: S, options: ColumnOptions): 
 function isWrapper(schema: z.core.SomeType) {
   return (
     schema instanceof z.ZodOptional ||
+    schema instanceof z.ZodReadonly ||
     schema instanceof z.ZodNullable ||
     schema instanceof z.ZodDefault ||
     schema instanceof z.ZodPrefault
@@ -125,7 +126,10 @@ function inputMode(
 // Opt-out inspection must not force lazy branches in a union or pipe.
 function outputOptional(schema: z.core.SomeType): boolean {
   if (schema instanceof z.ZodPipe) return outputOptional(schema.out)
-  if (schema instanceof z.ZodNullable) return outputOptional(schema.unwrap())
+
+  if (schema instanceof z.ZodNullable || schema instanceof z.ZodReadonly)
+    return outputOptional(schema.unwrap())
+
   if (schema instanceof z.ZodUnion) return members(schema).some(outputOptional)
   if (schema instanceof z.ZodIntersection) return members(schema).every(outputOptional)
 

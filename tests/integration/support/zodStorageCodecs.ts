@@ -2,7 +2,7 @@ import { expect, vi } from 'vitest'
 import { z } from 'zod'
 
 import type { Db } from '@/index'
-import { alias } from '@/index'
+import { SchemaError, alias } from '@/index'
 import { column, defineTable, reference } from '@/zod'
 
 import type { DialectIntegrationAdapter } from './dialectIntegrationContract'
@@ -36,7 +36,7 @@ function fixture() {
       booked: column(iso, {
         databaseDefault: { kind: 'literal', value: '2026-01-02T00:00:00.000Z' },
       }),
-      schedule: z.object({ reminders: z.array(iso.nullable()) }),
+      schedule: z.object({ reminders: z.array(iso.readonly().nullable()) }),
     },
     { primaryKey: 'id' },
   )
@@ -157,5 +157,32 @@ export async function assertZodStorageCodecs(
     await checkWrites(db, tables)
     await checkJoin(db, tables)
     expect(await db.migrate().plan()).toEqual({ steps: [] })
+  })
+}
+
+export async function assertAsyncReturningDecoder(
+  adapter: DialectIntegrationAdapter,
+): Promise<void> {
+  const decode = vi.fn<(value: string) => string | Promise<string>>((value) =>
+    value === 'delayed' ? Promise.resolve(value) : value,
+  )
+
+  const storage = z.codec(z.string(), z.string(), { encode: (value) => value, decode })
+  const Items = defineTable(
+    'codec_items',
+    { id: z.int(), label: column(z.string(), { storage }) },
+    { primaryKey: 'id' },
+  )
+
+  await adapter.withDatabase([Items], async ({ db }) => {
+    await db.migrate().execute()
+    expect(decode).not.toHaveBeenCalled()
+
+    await expect(
+      db.insert(Items).values({ id: 1, label: 'delayed' }).returningAll().execute(),
+    ).rejects.toThrow(SchemaError)
+
+    expect(decode).toHaveBeenCalledTimes(1)
+    expect(await db.from(Items).select([Items.id]).execute()).toEqual([{ id: 1 }])
   })
 }

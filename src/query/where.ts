@@ -57,19 +57,6 @@ function isNonEmptyArray(value: unknown): value is readonly unknown[] {
   return Array.isArray(value) && value.length > 0
 }
 
-function hasListOperands({ left, values }: Record<string, unknown>): boolean {
-  return (
-    isNode(left) &&
-    left.kind === 'column' &&
-    typeof left.column === 'string' &&
-    Array.isArray(values)
-  )
-}
-
-function hasExpressionOperands({ left, op, right }: Record<string, unknown>): boolean {
-  return isNode(left) && isComparisonOp(op) && isNode(right)
-}
-
 /** A filter may have a kind column. Only consume it as a node with the matching fields. */
 function isPredicateAst(value: unknown): value is PredicateAst {
   if (!isNode(value)) return false
@@ -87,12 +74,15 @@ function isPredicateAst(value: unknown): value is PredicateAst {
       return only('pred') && isPredicateAst(value.pred)
     case 'exists':
       return isSelect(value.query) && only('query')
-    case 'inList':
-      return hasListOperands(value) && only('left', 'values')
     case 'inQuery':
       return isNode(value.left) && isSelect(value.query) && only('left', 'query')
     case 'exprCmp':
-      return hasExpressionOperands(value) && only('left', 'op', 'right')
+      return (
+        isNode(value.left) &&
+        isComparisonOp(value.op) &&
+        isNode(value.right) &&
+        only('left', 'op', 'right')
+      )
     case 'cmp':
       return (
         isComparisonOp(value.op) &&

@@ -25,6 +25,8 @@ const Events = defineTable(
   {
     id: pipe(number(), integer()),
     kind: string(),
+    left: object({ kind: string(), column: string() }),
+    values: array(number()),
     column: string(),
     op: string(),
     value: number(),
@@ -65,6 +67,23 @@ for (const dialect of ['postgresql', 'sqlite'] as const) {
       expect(compiled.params).toEqual(
         query === update ? ['changed', 'and', 7] : ['and', 7],
       )
+    }
+  })
+
+  it(`should ${dialect}: preserve object filters shaped like IN predicates`, () => {
+    const filter = { kind: 'inList', left: { kind: 'column', column: 'id' }, values: [7] }
+    const predicate = and(
+      eq(Events.kind, filter.kind),
+      eq(Events.left, filter.left),
+      eq(Events.values, filter.values),
+    )
+
+    for (const query of [
+      db.from(Events),
+      db.update(Events).set({ kind: 'changed' }),
+      db.delete(Events),
+    ]) {
+      expect(query.where(filter).compile()).toEqual(query.where(predicate).compile())
     }
   })
 
@@ -174,12 +193,6 @@ for (const dialect of ['postgresql', 'sqlite'] as const) {
     const events = db.from(Events)
     const ids = events.select([Events.id]).where({ id: 7 })
     const same = eq(Events.id, Events.id)
-
-    expect(
-      events
-        .where({ kind: 'inList', left: { kind: 'column', column: 'id' }, values: [7] })
-        .compile(),
-    ).toEqual(events.where(Events.id, 'in', [7]).compile())
 
     for (const predicate of [
       same,
